@@ -1,4 +1,5 @@
 import { startBattle } from '../core/combat.js';
+import { advancePartyLevel, getLevelUpSummary } from '../core/levelUp.js';
 import {
   beginNextAct,
   campaignState,
@@ -16,6 +17,12 @@ const NODE_PRESENTATION = {
   elite: { label: '精英戰', icon: 'fa-crown', color: 'border-fuchsia-400/60 text-fuchsia-200' },
   shop: { label: '黑市商人', icon: 'fa-store', color: 'border-emerald-400/60 text-emerald-200' },
   boss: { label: '幕末首領', icon: 'fa-dragon', color: 'border-red-400/70 text-red-200' }
+};
+
+const ACT_TITLES = {
+  1: '暗影地牢外圍',
+  2: '腐化地穴',
+  3: '龍炎祭壇'
 };
 
 const LAYER_X = [100, 360, 620, 880];
@@ -51,6 +58,7 @@ function getNodePosition(node) {
 
 function renderPartyCards() {
   const container = document.getElementById('campaign-party');
+  container.className = `grid grid-cols-1 sm:grid-cols-2 ${campaignState.partySize === 6 ? 'xl:grid-cols-3' : 'xl:grid-cols-4'} gap-3`;
   container.innerHTML = campaignState.party.map(member => {
     const hpPercent = Math.max(0, Math.min(100, Math.round(member.hp / member.maxHp * 100)));
     const hpColor = hpPercent <= 25 ? 'bg-rose-400' : hpPercent <= 55 ? 'bg-amber-400' : 'bg-emerald-400';
@@ -142,9 +150,9 @@ function renderMapNodes() {
 
 function renderMapHeader() {
   const title = document.getElementById('campaign-act-title');
-  title.textContent = campaignState.act === 1
-    ? '第 1 幕：暗影地牢外圍'
-    : `第 ${campaignState.act} 幕：暗影地牢`;
+  title.textContent = `第 ${campaignState.act} 幕：${ACT_TITLES[campaignState.act] || '暗影地牢'}`;
+  document.getElementById('campaign-act-description').textContent =
+    `隊伍 Lv.${campaignState.level} · ${campaignState.partySize} 人編制；生命、法術位與職業資源會延續至下一場戰鬥。`;
   document.getElementById('campaign-gold').textContent = campaignState.gold;
   document.getElementById('campaign-short-rests').textContent = campaignState.shortRests;
   document.getElementById('campaign-short-rest-cap').textContent = campaignState.maxShortRests;
@@ -280,9 +288,14 @@ export function claimCampaignReward() {
   if (node) markNodeComplete(node);
   campaignState.pendingReward = null;
   if (node?.type === 'boss') {
-    if (campaignState.act === 1) {
+    if (campaignState.act < 3) {
+      const nextLevel = campaignState.level + 1;
+      const levelSummary = getLevelUpSummary(campaignState.party, nextLevel);
+      advancePartyLevel(campaignState.party, nextLevel);
+      campaignState.level = nextLevel;
+      campaignState.shortRests = Math.min(campaignState.maxShortRests, campaignState.shortRests + 1);
       beginNextAct();
-      showToast('第 1 幕完成！進入第 2 幕時，全隊生命、法術位與職業資源已恢復。');
+      showToast(`第 ${campaignState.act - 1} 幕完成！全隊升至 Lv.${nextLevel}，完成長休並進入第 ${campaignState.act} 幕。${levelSummary.join('；')}`);
     } else {
       campaignState.isComplete = true;
     }
@@ -324,14 +337,12 @@ function showPreparationScreen() {
   document.getElementById('screen-prep').classList.remove('hidden');
 }
 
-export function returnToPreparation() {
-  showPreparationScreen();
-}
-
 export function endCampaign() {
   showPreparationScreen();
   campaignState.isCampaignMode = false;
   campaignState.act = 1;
+  campaignState.level = 3;
+  campaignState.partySize = 4;
   campaignState.gold = 50;
   campaignState.shortRests = campaignState.maxShortRests;
   campaignState.mapLayers = [];
@@ -340,6 +351,9 @@ export function endCampaign() {
   campaignState.party = [];
   campaignState.pendingReward = null;
   campaignState.isComplete = false;
+  prepState.partySize = 4;
+  prepState.activeHeroIds = ['fighter', 'wizard', 'cleric', 'rogue'];
+  prepState.selectedSkills = {};
   showToast('遠征已結束。');
 }
 

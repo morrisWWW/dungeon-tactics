@@ -2,12 +2,96 @@
 import { runGoblinAI } from './ai.js';
 import { campaignState } from './campaignState.js';
 import { getDiceRollCount, rollDiceSet, rollDie } from './dice.js';
+import { getLevelCombatBonuses, getLevelUpSkills, getLevelUpSummary } from './levelUp.js';
 import { chebyshevDist, computeReachableTiles, evaluateLineAndCover, formatMove, getAffectedTilesForAoe, getAoeShapeLabel, hasLineOfSight } from './geometry.js';
 import { battleState, getCurrentUnit, getOccupyingUnitAt, getUnitAt, isPillar, prepState } from './state.js';
 import { BOARD_SIZE, DIFFICULTY_PRESETS, PILLAR_PRESETS } from '../data/constants.js';
 import { HERO_TEMPLATES } from '../data/heroes.js';
+import { generateEncounterForNode } from '../data/enemies.js';
 import { playSfx } from '../ui/audio.js';
 import { addCombatLog, formatStatusDuration, renderAllBattleUI, showToast, spawnFloatingText, updateD20Display } from '../ui/hudView.js';
+
+function adjustSavingStatus(status, bonus) {
+  if (!status || !bonus || !Number.isFinite(status.saveDc)) return status;
+  return { ...status, saveDc: status.saveDc + bonus };
+}
+
+function scaleSkillForLevel(skill, levelBonuses) {
+  const isSpell = Boolean(skill.isSpell || skill.spellLevel || skill.isRangedSpell);
+  const dcBonus = isSpell
+    ? levelBonuses.spellSaveDcBonus
+    : levelBonuses.proficiencyBonus - 2;
+  return {
+    ...skill,
+    atkMod: Number.isFinite(skill.atkMod)
+      ? skill.atkMod + (isSpell ? levelBonuses.spellAttackBonus : levelBonuses.weaponAttackBonus)
+      : skill.atkMod,
+    saveDc: Number.isFinite(skill.saveDc) ? skill.saveDc + dcBonus : skill.saveDc,
+    applyStatus: adjustSavingStatus(skill.applyStatus, dcBonus),
+    applyStatusOnHit: adjustSavingStatus(skill.applyStatusOnHit, dcBonus),
+    applyStatusOnFail: adjustSavingStatus(skill.applyStatusOnFail, dcBonus)
+  };
+}
+
+function getEnemySpawnCells() {
+  const cells = [];
+  for (let x = 10; x < BOARD_SIZE; x++) {
+    for (let y = 0; y < BOARD_SIZE; y++) cells.push({ x, y });
+  }
+  return cells;
+}
+
+function placeEnemiesWithoutOverlap(enemies, heroSpawns, pillars) {
+  const occupied = new Set(
+    [...heroSpawns, ...pillars].map(point => `${point.x},${point.y}`)
+  );
+  const availableCells = getEnemySpawnCells();
+  return enemies.map(enemy => {
+    const originalKey = `${enemy.x},${enemy.y}`;
+    const spawn = !occupied.has(originalKey)
+      ? { x: enemy.x, y: enemy.y }
+      : availableCells.find(point => !occupied.has(`${point.x},${point.y}`));
+    if (!spawn) throw new Error('棋盤沒有可用的敵軍出生格。');
+    occupied.add(`${spawn.x},${spawn.y}`);
+    return { ...enemy, ...spawn };
+  });
+}
+
+function getSpellSlotLevel(unit, skill) {
+  const requestedLevel = skill.slotLevel || skill.spellLevel;
+  if (!requestedLevel) return null;
+  if (unit.id !== 'warlock') return requestedLevel;
+  return Math.max(
+    requestedLevel,
+    ...Object.entries(unit.spellSlots || {})
+      .filter(([, count]) => count > 0)
+      .map(([level]) => Number(level))
+  );
+}
+
+function applyWarlockUpcast(unit, skill) {
+  if (unit.id !== 'warlock' || !skill.spellLevel) return skill;
+  const slotLevel = getSpellSlotLevel(unit, skill);
+  const upcastLevels = Math.max(0, slotLevel - skill.spellLevel);
+  if (upcastLevels === 0) return skill;
+  if (skill.id === 'wl_scorching') {
+    return { ...skill, rays: (skill.rays || 3) + upcastLevels };
+  }
+  if (skill.id === 'wl_shatter') {
+    return { ...skill, diceCount: skill.diceCount + upcastLevels };
+  }
+  if (skill.id === 'wl_agathys') {
+    return {
+      ...skill,
+      applyStatus: {
+        ...skill.applyStatus,
+        tempHp: (skill.applyStatus.tempHp || 0) + upcastLevels * 5,
+        thornsDmg: (skill.applyStatus.thornsDmg || 0) + upcastLevels * 5
+      }
+    };
+  }
+  return skill;
+}
 
 export function beginActionUndoCapture() {
   const diceRollCount = getDiceRollCount();
@@ -97,12 +181,24 @@ export function checkBattleOutcome() {
     if (campaignState.isCampaignMode && node) {
       const gold = node.type === 'boss' ? 150 : node.type === 'elite' ? 80 : 40;
       campaignState.pendingReward = { nodeId: node.id, gold };
-      document.getElementById('result-title').textContent = node.type === 'boss'
-        ? `第 ${campaignState.act} 幕首領戰勝利！`
-        : '戰鬥勝利！';
-      document.getElementById('result-desc').textContent = `你的冒險小隊成功擊潰敵軍，獲得 ${gold} G。領取獎勵後可返回路線圖。`;
       const primary = document.getElementById('result-primary-button');
-      primary.textContent = '領取獎勵並返回路線圖';
+      if (node.type === 'boss' && campaignState.act < 3) {
+        const nextLevel = campaignState.level + 1;
+        const abilities = getLevelUpSummary(campaignState.party, nextLevel);
+        document.getElementById('result-title').textContent = `第 ${campaignState.act} 幕通關！`;
+        document.getElementById('result-desc').textContent =
+          `獲得 ${gold} G。領取獎勵後，全隊升至 Lv.${nextLevel} 並完成長休。解鎖能力：${abilities.join('；')}。`;
+        primary.textContent = `升級並進入第 ${campaignState.act + 1} 幕`;
+      } else if (node.type === 'boss') {
+        document.getElementById('result-title').textContent = '榮耀大通關！';
+        document.getElementById('result-desc').textContent =
+          `征服暗影地牢三幕試煉，獲得 ${gold} G。領取獎勵後完成遠征。`;
+        primary.textContent = '領取獎勵並完成戰役';
+      } else {
+        document.getElementById('result-title').textContent = '戰鬥勝利！';
+        document.getElementById('result-desc').textContent = `你的冒險小隊成功擊潰敵軍，獲得 ${gold} G。領取獎勵後可返回路線圖。`;
+        primary.textContent = '領取獎勵並返回路線圖';
+      }
       primary.setAttribute('onclick', 'claimCampaignReward()');
       document.getElementById('result-secondary-button').classList.add('hidden');
     } else {
@@ -337,8 +433,11 @@ export function startUnitTurn() {
 }
 
 export function startBattle() {
-  if (prepState.activeHeroIds.length !== 4) {
-    showToast('請先選擇滿 4 名冒險者再進入地牢！');
+  const expectedPartySize = campaignState.isCampaignMode && campaignState.party.length
+    ? campaignState.partySize
+    : prepState.partySize;
+  if (prepState.activeHeroIds.length !== expectedPartySize) {
+    showToast(`請先選擇滿 ${expectedPartySize} 名冒險者再進入地牢！`);
     return;
   }
 
@@ -357,32 +456,46 @@ export function startBattle() {
     { x: 3, y: 7 },
     { x: 1, y: 9 },
     { x: 2, y: 8 },
-    { x: 3, y: 10 }
+    { x: 3, y: 10 },
+    { x: 1, y: 6 },
+    { x: 2, y: 11 }
   ];
 
   const units = [];
   prepState.activeHeroIds.forEach((heroId, idx) => {
     const tpl = HERO_TEMPLATES.find(h => h.id === heroId);
+    if (!tpl) throw new RangeError(`找不到英雄模板：${heroId}`);
     const campaignMember = campaignState.isCampaignMode
       ? campaignState.party.find(member => member.id === heroId)
       : null;
+    const level = campaignMember?.level || 3;
+    const levelBonuses = getLevelCombatBonuses(tpl.id, level);
+    const levelStats = campaignMember?.stats ? { ...campaignMember.stats } : { ...tpl.stats };
     const pickedIds = campaignMember?.selectedSkills || prepState.selectedSkills[heroId] || tpl.defaultSkills;
-    const skills = tpl.skills
+    const skills = [...tpl.skills, ...getLevelUpSkills(tpl.id)]
       .filter(s => pickedIds.includes(s.id))
-      .map(s => ({ ...s, usedInEncounter: false }));
-    const spawn = heroSpawns[idx] || { x: 2, y: 6 + idx };
+      .map(s => ({ ...scaleSkillForLevel(s, levelBonuses), usedInEncounter: false }));
+    const spawn = heroSpawns[idx];
 
     units.push({
       ...tpl,
       uid: `hero_${tpl.id}_${idx}`,
       faction: 'player',
+      className: campaignMember?.className || tpl.className,
+      level,
+      profBonus: levelBonuses.proficiencyBonus,
+      stats: levelStats,
+      basicAttack: tpl.basicAttack
+        ? scaleSkillForLevel(tpl.basicAttack, levelBonuses)
+        : tpl.basicAttack,
+      extraAttack: Boolean(campaignMember?.extraAttack),
+      sneakDiceCount: campaignMember?.sneakDiceCount ?? tpl.sneakDiceCount,
       x: spawn.x,
       y: spawn.y,
       hp: campaignMember?.hp ?? tpl.maxHp,
       maxHp: campaignMember?.maxHp ?? tpl.maxHp,
       ac: campaignMember?.ac ?? tpl.ac,
       move: campaignMember?.move ?? tpl.move,
-      stats: campaignMember?.stats ? { ...campaignMember.stats } : { ...tpl.stats },
       remainingMove: campaignMember?.move ?? tpl.move,
       hasAction: true,
       hasBonusAction: true,
@@ -408,12 +521,22 @@ export function startBattle() {
         ? { ...campaignMember.resourcePool }
         : tpl.resourcePool ? { ...tpl.resourcePool } : null,
       skills,
-      initiative: rollDie(20) + (tpl.stats?.dex || 0)
+      initiative: rollDie(20) + (levelStats.dex || 0)
     });
   });
 
   const diffMeta = DIFFICULTY_PRESETS[prepState.difficulty] || DIFFICULTY_PRESETS.normal;
-  diffMeta.enemies.forEach((en, idx) => {
+  const campaignNode = campaignState.mapLayers.flat().find(node => node.id === campaignState.currentNodeId);
+  const isCampaignEncounter = Boolean(campaignState.isCampaignMode && campaignNode);
+  const encounterTemplates = isCampaignEncounter
+    ? generateEncounterForNode(campaignState.act, campaignNode.type, campaignState.partySize)
+    : diffMeta.enemies;
+  const enemies = placeEnemiesWithoutOverlap(
+    encounterTemplates,
+    heroSpawns.slice(0, expectedPartySize),
+    pillarPreset
+  );
+  enemies.forEach((en, idx) => {
     units.push({
       ...en,
       uid: `enemy_${en.templateId}_${idx}`,
@@ -451,8 +574,12 @@ export function startBattle() {
   battleState.hoverTile = null;
 
   document.getElementById('round-number').textContent = '1';
+  const encounterLabel = isCampaignEncounter
+    ? `${campaignNode.type === 'combat' ? '普通戰鬥' : campaignNode.type === 'elite' ? '精英戰' : '首領戰'} · 第 ${campaignState.act} 幕`
+    : diffMeta.label;
+  const partyName = `${expectedPartySize} 名冒險者`;
   addCombatLog(
-    `<span class="text-amber-300 font-bold">⚔️ 戰鬥開始（${diffMeta.label}）！</span>${diffMeta.desc}，4 名冒險者對陣 ${diffMeta.enemies.length} 隻敵軍。`,
+    `<span class="text-amber-300 font-bold">⚔️ 戰鬥開始（${encounterLabel}）！</span>${isCampaignEncounter ? `本場敵軍：${enemies.map(enemy => enemy.name).join('、')}。` : diffMeta.desc}，${partyName}對陣 ${enemies.length} 隻敵軍。`,
     'border-amber-400 bg-amber-950/25'
   );
 
@@ -495,13 +622,14 @@ export function canUseSkill(unit, skill) {
       target.hp <= 0 && target.statuses.some(status => status.hexTarget && status.sourceUid === unit.uid)
     );
   if (skill.spellLevel && !spiritualWeaponActive && !canTransferCurse) {
-    const slotLevel = skill.slotLevel || skill.spellLevel;
+    const slotLevel = getSpellSlotLevel(unit, skill);
     if (!unit.spellSlots || (unit.spellSlots[slotLevel] || 0) <= 0) return false;
     if (unit.bonusActionSpellCastThisTurn) return false;
     if (skill.isBonusAction && unit.leveledSpellCastThisTurn) return false;
   }
   if (skill.slotLevel && !skill.spellLevel) {
-    if (!unit.spellSlots || (unit.spellSlots[skill.slotLevel] || 0) <= 0) return false;
+    const slotLevel = getSpellSlotLevel(unit, skill);
+    if (!unit.spellSlots || (unit.spellSlots[slotLevel] || 0) <= 0) return false;
   }
   return true;
 }
@@ -758,6 +886,21 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
       } else {
         showToast('目前動作或資源不足，無法使用此技能！');
       }
+      return;
+    }
+
+    if (skill.type === 'mass_heal') {
+      const undoDiceCount = beginActionUndoCapture();
+      consumeSkillResources(unit, skill);
+      const healing = rollDiceSet(skill.diceCount || 1, skill.diceSides || 4).total + (skill.healMod || 4);
+      battleState.units
+        .filter(ally =>
+          ally.faction === 'player' && !ally.isDead &&
+          chebyshevDist(unit.x, unit.y, ally.x, ally.y) <= skill.range
+        )
+        .forEach(ally => applyHealToUnit(unit, ally, healing, skill.name));
+      finishPlayerStep(unit);
+      finishActionUndoCapture(undoDiceCount);
       return;
     }
 
@@ -1018,7 +1161,7 @@ export function consumeSkillResources(unit, skill) {
     unit.resourcePool.current = Math.max(0, unit.resourcePool.current - (skill.poolCost || 1));
   }
   if ((skill.spellLevel || skill.slotLevel) && unit.spellSlots) {
-    const slotLevel = skill.slotLevel || skill.spellLevel;
+    const slotLevel = getSpellSlotLevel(unit, skill);
     unit.spellSlots[slotLevel] = Math.max(0, (unit.spellSlots[slotLevel] || 0) - 1);
   }
   if (skill.spellLevel) {
@@ -1667,6 +1810,26 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
     battleState.moveAnchorPos = { x: unit.x, y: unit.y };
     battleState.moveAnchorMove = unit.remainingMove;
     const result = resolveSingleAttack(unit, target, unit.basicAttack, false, false);
+    if (unit.extraAttack && battleState.active && !checkBattleOutcome()) {
+      const legalTargets = computeValidTargetTiles(unit, 'basic')
+        .map(tile => getUnitAt(tile.x, tile.y))
+        .filter(candidate => candidate && candidate.faction !== unit.faction)
+        .sort((a, b) =>
+          Number(b.uid === target.uid) - Number(a.uid === target.uid) ||
+          chebyshevDist(unit.x, unit.y, a.x, a.y) - chebyshevDist(unit.x, unit.y, b.x, b.y)
+        );
+      const extraTarget = legalTargets[0];
+      if (extraTarget) {
+        addCombatLog(
+          `<span class="text-amber-300 font-bold">⚔️【${unit.name}】</span>發動《額外攻擊》，對【${extraTarget.name}】進行第 2 次武器攻擊。`,
+          'border-amber-400 bg-amber-950/25'
+        );
+        resolveSingleAttack(unit, extraTarget, {
+          ...unit.basicAttack,
+          name: `${unit.basicAttack.name}（額外攻擊）`
+        }, false, false);
+      }
+    }
     if (result.hit && unit.basicAttack.isWildWolfBite && target.hp > 0 && !target.isDead) {
       applySavingEffectOnTarget(unit, target, {
         name: '恐狼撲咬',
@@ -1684,6 +1847,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
   const skillId = mode.slice(6);
   let skill = unit.skills.find(s => s.id === skillId);
   if (!skill) return;
+  skill = applyWarlockUpcast(unit, skill);
 
   if (skill.type === 'multi_buff' && battleState.multiSelectState?.skillId === skill.id) {
     const target = getUnitAt(tx, ty);

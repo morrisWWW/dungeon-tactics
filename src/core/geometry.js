@@ -163,6 +163,7 @@ export function getAoeShapeLabel(shape) {
   if (shape === 'cube15_self') return '15 呎立方體 (3×3 鄰接)';
   if (shape === 'line30') return '30 呎直線 (6×1 格)';
   if (shape === 'radius10') return '10 呎半徑 (2-4-4-2 切角)';
+  if (shape === 'radius20') return '20 呎半徑 (4×4 格戰棋近似)';
   if (shape === 'cube20') return '20 呎方形 (4×4 格)';
   return '5 呎半徑 (2×2 格)';
 }
@@ -243,6 +244,15 @@ export function getAffectedTilesForAoe(caster, ability, tx, ty) {
       for (let py = startY; py < startY + 4; py++) {
         addTile(px, py);
       }
+    }
+    return tiles;
+  }
+
+  if (shape === 'radius20') {
+    const startX = Math.max(0, Math.min(tx - 2, BOARD_SIZE - 4));
+    const startY = Math.max(0, Math.min(ty - 2, BOARD_SIZE - 4));
+    for (let px = startX; px < startX + 4; px++) {
+      for (let py = startY; py < startY + 4; py++) addTile(px, py);
     }
     return tiles;
   }

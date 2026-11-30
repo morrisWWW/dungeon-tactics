@@ -202,6 +202,9 @@ export function renderActiveUnitPanel() {
     if (unit.spellSlots[2] !== undefined && unit.spellSlots[2] > 0) {
       resChips.push(`<span class="px-2 py-0.5 rounded bg-purple-500/20 border border-purple-500/40 text-purple-200 font-bold">2環法術位: ${unit.spellSlots[2]}</span>`);
     }
+    if (unit.spellSlots[3] !== undefined && unit.spellSlots[3] > 0) {
+      resChips.push(`<span class="px-2 py-0.5 rounded bg-fuchsia-500/20 border border-fuchsia-500/40 text-fuchsia-200 font-bold">3環法術位: ${unit.spellSlots[3]}</span>`);
+    }
   }
   if (unit.resourcePool) {
     resChips.push(`<span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-200 font-bold">${unit.resourcePool.name}: ${unit.resourcePool.current}/${unit.resourcePool.max}</span>`);

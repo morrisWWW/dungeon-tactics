@@ -1,0 +1,209 @@
+/** 三幕戰役的 Lv.3 至 Lv.5 角色成長。 */
+const PRIMARY_STATS = {
+  fighter: 'str',
+  wizard: 'int',
+  cleric: 'wis',
+  rogue: 'dex',
+  barbarian: 'str',
+  warlock: 'cha',
+  bard: 'cha',
+  ranger: 'dex',
+  druid: 'wis',
+  monk: 'dex',
+  paladin: 'str',
+  sorcerer: 'cha'
+};
+
+const SPELLCASTING_STATS = {
+  wizard: 'int',
+  cleric: 'wis',
+  warlock: 'cha',
+  bard: 'cha',
+  ranger: 'wis',
+  druid: 'wis',
+  paladin: 'cha',
+  sorcerer: 'cha'
+};
+
+const HIT_DIE_AVERAGES = {
+  fighter: 6,
+  wizard: 4,
+  cleric: 5,
+  rogue: 5,
+  barbarian: 7,
+  warlock: 5,
+  bard: 5,
+  ranger: 6,
+  druid: 5,
+  monk: 5,
+  paladin: 6,
+  sorcerer: 4
+};
+
+const FULL_CASTER_IDS = new Set(['wizard', 'cleric', 'bard', 'druid', 'sorcerer']);
+const EXTRA_ATTACK_IDS = new Set(['fighter', 'barbarian', 'paladin', 'ranger', 'monk']);
+
+const LEVEL_UP_SKILLS = {
+  wizard: [
+    {
+      id: 'w_fireball', name: '火球術 (Fireball)', icon: 'fa-fire', minLevel: 5,
+      spellLevel: 3, isSpell: true, type: 'aoe_save', range: 24, aoeShape: 'radius20',
+      saveStat: 'dex', saveDc: 13, halfOnSave: true, diceCount: 8, diceSides: 6, dmgType: '火焰',
+      durationText: '即時 · 20 呎半徑',
+      desc: '【3 環塑能 · 射程 120 呎 · 20 呎半徑】目標區域爆發火焰，範圍內生物進行敏捷豁免（DC 依智力與熟練加值計算），失敗受 8d6 火焰傷害，成功減半。'
+    }
+  ],
+  sorcerer: [
+    {
+      id: 'sr_fireball', name: '火球術 (Fireball)', icon: 'fa-fire', minLevel: 5,
+      spellLevel: 3, isSpell: true, type: 'aoe_save', range: 24, aoeShape: 'radius20',
+      saveStat: 'dex', saveDc: 13, halfOnSave: true, diceCount: 8, diceSides: 6, dmgType: '火焰',
+      durationText: '即時 · 20 呎半徑',
+      desc: '【3 環塑能 · 射程 120 呎 · 20 呎半徑】目標區域爆發火焰，範圍內生物進行敏捷豁免（DC 依魅力與熟練加值計算），失敗受 8d6 火焰傷害，成功減半。'
+    }
+  ],
+  cleric: [
+    {
+      id: 'c_mass_healing_word', name: '群體治癒真言 (Mass Healing Word)', icon: 'fa-heart-circle-plus',
+      minLevel: 5, spellLevel: 3, isSpell: true, isBonusAction: true, targetSelfOnly: true,
+      type: 'mass_heal', range: 12, diceCount: 1, diceSides: 4, healMod: 4,
+      durationText: '即時 · 射程 60 呎',
+      desc: '【3 環塑能 · 附贈動作 · 射程 60 呎】射程內所有友軍各恢復 1d4+4 HP。'
+    }
+  ],
+  druid: [
+    {
+      id: 'dr_mass_healing_word', name: '群體治癒真言 (Mass Healing Word)', icon: 'fa-heart-circle-plus',
+      minLevel: 5, spellLevel: 3, isSpell: true, isBonusAction: true, targetSelfOnly: true,
+      type: 'mass_heal', range: 12, diceCount: 1, diceSides: 4, healMod: 4,
+      durationText: '即時 · 射程 60 呎',
+      desc: '【3 環塑能 · 附贈動作 · 射程 60 呎】射程內所有友軍各恢復 1d4+4 HP。'
+    }
+  ],
+  bard: [
+    {
+      id: 'bd_hypnotic_pattern', name: '催眠圖紋 (Hypnotic Pattern)', icon: 'fa-eye',
+      minLevel: 5, spellLevel: 3, isSpell: true, concentration: true,
+      type: 'aoe_save', range: 24, aoeShape: 'cube20', saveStat: 'wis', saveDc: 13,
+      diceCount: 0, diceSides: 0, dmgType: '心靈',
+      applyStatus: { id: 'hypnotic_pattern', name: '催眠圖紋：震懾', duration: 2, incapacitated: true, charmed: true },
+      durationText: '專注，最長 1 分鐘 · 20 呎立方',
+      desc: '【3 環幻術 · 射程 120 呎 · 20 呎立方 · 專注】範圍內生物進行感知豁免（DC 依魅力與熟練加值計算），失敗者受魅惑並失能 2 輪。'
+    }
+  ]
+};
+
+export function getLevelUpSkills(heroId) {
+  return LEVEL_UP_SKILLS[heroId] || [];
+}
+
+export function getLevelCombatBonuses(heroId, level) {
+  const proficiencyBonus = level >= 5 ? 3 : 2;
+  const proficiencyIncrease = proficiencyBonus - 2;
+  const primaryStatIncrease = level >= 4 ? 1 : 0;
+  const primaryStat = PRIMARY_STATS[heroId];
+  const spellcastingStat = SPELLCASTING_STATS[heroId];
+  const spellcastingStatIncrease = primaryStat && primaryStat === spellcastingStat
+    ? primaryStatIncrease
+    : 0;
+  return {
+    proficiencyBonus,
+    weaponAttackBonus: primaryStatIncrease + proficiencyIncrease,
+    spellAttackBonus: spellcastingStatIncrease + proficiencyIncrease,
+    spellSaveDcBonus: spellcastingStatIncrease + proficiencyIncrease
+  };
+}
+
+function spellSlotsFor(member, level) {
+  if (member.id === 'warlock') {
+    return level >= 5 ? { 1: 0, 2: 0, 3: 2 } : { 1: 0, 2: 2 };
+  }
+  if (['paladin', 'ranger'].includes(member.id)) {
+    return level >= 5 ? { 1: 4, 2: 2 } : { 1: 3, 2: 2 };
+  }
+  if (FULL_CASTER_IDS.has(member.id)) {
+    return level >= 5 ? { 1: 4, 2: 3, 3: 2 } : { 1: 4, 2: 3 };
+  }
+  return member.maxSpellSlots ? { ...member.maxSpellSlots } : null;
+}
+
+function applyResourceProgression(member, level) {
+  if (!member.resourcePool) return;
+
+  let maximum = member.maxResourcePool ?? member.resourcePool.max;
+  if (member.id === 'paladin') maximum = level * 5;
+  if (member.id === 'monk' || member.id === 'sorcerer') maximum = level;
+  if (member.id === 'bard') {
+    maximum = level >= 5 ? 4 : 3;
+    member.resourcePool.name = `詩人激勵骰 (d${level >= 5 ? 8 : 6})`;
+  }
+
+  member.maxResourcePool = maximum;
+  member.resourcePool = {
+    ...member.resourcePool,
+    current: maximum,
+    max: maximum
+  };
+}
+
+function advanceMember(member, level) {
+  const primaryStat = PRIMARY_STATS[member.id];
+  if (level === 4 && primaryStat && typeof member.stats?.[primaryStat] === 'number') {
+    member.stats[primaryStat] += 1;
+  }
+
+  const conModifier = member.stats?.con || 0;
+  const hpGain = Math.max(7, Math.min(10, HIT_DIE_AVERAGES[member.id] + conModifier));
+  member.maxHp += hpGain;
+  member.level = level;
+  member.profBonus = level >= 5 ? 3 : 2;
+  member.className = member.className.replace(/Lv\.\d+/, `Lv.${level}`);
+
+  const spellSlots = spellSlotsFor(member, level);
+  if (spellSlots) {
+    member.maxSpellSlots = spellSlots;
+    member.spellSlots = { ...spellSlots };
+  }
+
+  applyResourceProgression(member, level);
+
+  if (level === 5 && EXTRA_ATTACK_IDS.has(member.id)) member.extraAttack = true;
+  if (level === 5 && member.id === 'rogue') member.sneakDiceCount = 3;
+  if (level === 5) {
+    member.selectedSkills ||= [];
+    getLevelUpSkills(member.id).forEach(skill => {
+      if (!member.selectedSkills.includes(skill.id)) member.selectedSkills.push(skill.id);
+    });
+  }
+  member.hp = member.maxHp;
+}
+
+export function getLevelUpSummary(party, newLevel) {
+  if (![4, 5].includes(newLevel)) throw new RangeError('只支援升至 Lv.4 或 Lv.5。');
+  const summaries = new Set();
+  if (newLevel === 4) {
+    summaries.add('主屬性 +1、生命值提升、法術位成長');
+  } else {
+    summaries.add('熟練加值提升至 +3、生命值提升');
+    party.forEach(member => {
+      if (EXTRA_ATTACK_IDS.has(member.id)) summaries.add('戰士、野蠻人、聖武士、遊俠與武僧獲得額外攻擊');
+      if (member.id === 'rogue') summaries.add('盜賊偷襲提升至 3d6');
+      getLevelUpSkills(member.id).forEach(skill => summaries.add(`解鎖《${skill.name}》`));
+      if (member.id === 'warlock') summaries.add('邪術師契約法術位提升至 3 環');
+    });
+  }
+  return [...summaries];
+}
+
+export function advancePartyLevel(party, newLevel) {
+  if (!Array.isArray(party) || !party.length) throw new TypeError('升級隊伍必須是非空陣列。');
+  if (![4, 5].includes(newLevel)) throw new RangeError('只支援升至 Lv.4 或 Lv.5。');
+  party.forEach(member => {
+    const currentLevel = member.level || 3;
+    if (newLevel <= currentLevel) return;
+    for (let level = currentLevel + 1; level <= newLevel; level++) {
+      advanceMember(member, level);
+    }
+  });
+  return getLevelUpSummary(party, newLevel);
+}

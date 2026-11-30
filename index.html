@@ -52,19 +52,23 @@
       <div>
         <div class="flex items-center gap-2 mb-1">
           <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
-            戰前整備 · 全 12 大 Lv.3 職業（任選 4 人）
+            戰前整備 · 12 大職業（Lv.3 起始）
           </span>
           <span id="prep-enemy-badge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">
             敵軍：4 隻怪物
           </span>
         </div>
-        <h2 class="text-xl sm:text-2xl font-black text-white">編組你的四人冒險小隊，為每位成員選擇 3 個能力／法術</h2>
+        <h2 class="text-xl sm:text-2xl font-black text-white">編組冒險小隊，為每位成員選擇 3 個能力／法術</h2>
         <p class="text-xs sm:text-sm text-slate-400 mt-1">
-          點擊卡片右上角「加入隊伍」挑選 4 名 3 級職業角色，再為每人選擇 3 個能力或法術（<span class="text-amber-300 font-bold">長按能力</span>可查看效果、射程與持續時間）。
+          選擇 4 人或 6 人編制，再點擊卡片右上角「加入隊伍」組隊（<span class="text-amber-300 font-bold">長按能力</span>可查看效果、射程與持續時間）。
         </p>
       </div>
 
       <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div class="flex items-center gap-1 p-1 rounded-xl bg-slate-950 border border-amber-500/40" id="party-size-selector" aria-label="小隊規模">
+          <button type="button" class="party-size-btn px-3 py-1.5 rounded-lg text-xs font-bold transition" data-party-size="4" onclick="selectPartySize(4)">4 人精銳小隊</button>
+          <button type="button" class="party-size-btn px-3 py-1.5 rounded-lg text-xs font-bold transition" data-party-size="6" onclick="selectPartySize(6)">6 人軍團編制</button>
+        </div>
         <div class="flex items-center gap-1 p-1 rounded-xl bg-slate-950 border border-amber-500/40" id="difficulty-selector">
           <button type="button" data-diff="easy" onclick="selectDifficulty('easy')" class="diff-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">
             簡單
@@ -104,7 +108,7 @@
       <div>
         <span class="text-[11px] font-bold text-amber-300">ROGUELIKE EXPEDITION</span>
         <h2 id="campaign-act-title" class="font-fantasy text-xl sm:text-2xl font-black text-white mt-1">第 1 幕：暗影地牢外圍</h2>
-        <p class="text-xs text-slate-400 mt-1">選擇路線節點前進；隊伍生命、法術位與職業資源會延續至下一場戰鬥。</p>
+        <p id="campaign-act-description" class="text-xs text-slate-400 mt-1">隊伍 Lv.3 · 4 人編制；生命、法術位與職業資源會延續至下一場戰鬥。</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <span class="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 font-bold text-sm">
@@ -116,8 +120,7 @@
         <button id="btn-campaign-short-rest" type="button" class="px-3 py-2 rounded-xl bg-orange-950/60 hover:bg-orange-900/70 border border-orange-400/40 text-orange-200 text-xs font-bold transition">
           短休
         </button>
-        <button type="button" onclick="returnToPreparation()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-bold transition">返回整備</button>
-        <button type="button" onclick="endCampaign()" class="px-3 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-200 text-xs font-bold transition">結束遠征</button>
+        <button type="button" onclick="endCampaign()" class="px-3 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-200 text-xs font-bold transition">結束遠征並返回整備</button>
       </div>
     </div>
 

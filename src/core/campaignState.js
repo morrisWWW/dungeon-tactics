@@ -5,6 +5,8 @@ const MAX_SHORT_RESTS = 3;
 export const campaignState = {
   isCampaignMode: true,
   act: 1,
+  level: 3,
+  partySize: 4,
   gold: 50,
   shortRests: MAX_SHORT_RESTS,
   maxShortRests: MAX_SHORT_RESTS,
@@ -86,8 +88,8 @@ function restoreParty(percent) {
 }
 
 export function startNewCampaign(heroIds, selectedSkillsMap = {}) {
-  if (!Array.isArray(heroIds) || heroIds.length !== 4 || new Set(heroIds).size !== 4) {
-    throw new RangeError('遠征需要恰好 4 名不同的英雄。');
+  if (!Array.isArray(heroIds) || ![4, 6].includes(heroIds.length) || new Set(heroIds).size !== heroIds.length) {
+    throw new RangeError('遠征需要恰好 4 名或 6 名不同的英雄。');
   }
 
   const party = heroIds.map(id => {
@@ -98,7 +100,9 @@ export function startNewCampaign(heroIds, selectedSkillsMap = {}) {
     return {
       id: hero.id,
       name: hero.name,
-      className: hero.className,
+      className: hero.className.replace(/Lv\.\d+/, 'Lv.3'),
+      level: 3,
+      profBonus: hero.profBonus,
       icon: hero.icon,
       tokenBg: hero.tokenBg,
       maxHp: hero.maxHp,
@@ -116,6 +120,8 @@ export function startNewCampaign(heroIds, selectedSkillsMap = {}) {
 
   campaignState.isCampaignMode = true;
   campaignState.act = 1;
+  campaignState.level = 3;
+  campaignState.partySize = party.length;
   campaignState.gold = 50;
   campaignState.shortRests = MAX_SHORT_RESTS;
   campaignState.mapLayers = createMapLayers(campaignState.act);
@@ -164,7 +170,7 @@ export function beginNextAct() {
   campaignState.act += 1;
   campaignState.mapLayers = createMapLayers(campaignState.act);
   campaignState.currentNodeId = null;
-  campaignState.shortRests = MAX_SHORT_RESTS;
+  campaignState.completedNodeIds = [];
   campaignState.party.forEach(member => {
     member.hp = member.maxHp;
     member.spellSlots = copySpellSlots(member.maxSpellSlots);

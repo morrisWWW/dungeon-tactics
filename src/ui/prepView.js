@@ -34,13 +34,36 @@ export function renderDifficultyButtons() {
 
 export function applyRecommendedBuild() {
   playSfx('click');
-  prepState.activeHeroIds = ['fighter', 'wizard', 'cleric', 'rogue'];
+  prepState.activeHeroIds = prepState.partySize === 6
+    ? ['fighter', 'wizard', 'cleric', 'rogue', 'bard', 'ranger']
+    : ['fighter', 'wizard', 'cleric', 'rogue'];
   prepState.selectedSkills = {};
   HERO_TEMPLATES.forEach(h => {
     prepState.selectedSkills[h.id] = [...h.defaultSkills];
   });
   renderPrepCards();
-  showToast('已套用預設經典四人陣容（戰士、法師、牧師、盜賊）！');
+  showToast(prepState.partySize === 6
+    ? '已套用六人推薦陣容！'
+    : '已套用預設經典四人陣容（戰士、法師、牧師、盜賊）！');
+}
+
+export function selectPartySize(size) {
+  if (![4, 6].includes(size)) return;
+  prepState.partySize = size;
+  if (prepState.activeHeroIds.length > size) {
+    prepState.activeHeroIds = prepState.activeHeroIds.slice(0, size);
+  }
+  renderPartySizeButtons();
+  renderPrepCards();
+}
+
+function renderPartySizeButtons() {
+  document.querySelectorAll('.party-size-btn').forEach(button => {
+    const selected = Number(button.dataset.partySize) === prepState.partySize;
+    button.className = `party-size-btn px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+      selected ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-300 hover:bg-slate-800'
+    }`;
+  });
 }
 
 export function toggleHeroSelection(heroId) {
@@ -53,8 +76,8 @@ export function toggleHeroSelection(heroId) {
     }
     prepState.activeHeroIds.splice(idx, 1);
   } else {
-    if (prepState.activeHeroIds.length >= 4) {
-      showToast('出戰小隊最多 4 人，請先取消其中一位！');
+    if (prepState.activeHeroIds.length >= prepState.partySize) {
+      showToast(`目前編制最多 ${prepState.partySize} 人，請先調整小隊規模或取消一位！`);
       return;
     }
     prepState.activeHeroIds.push(heroId);
@@ -92,9 +115,11 @@ export function renderPrepCards() {
   const startBtn = document.getElementById('btn-start-battle');
   if (!grid) return;
 
-  counter.textContent = `出戰小隊：${prepState.activeHeroIds.length} / 4 人`;
-  startBtn.disabled = prepState.activeHeroIds.length !== 4;
-  startBtn.classList.toggle('opacity-50', prepState.activeHeroIds.length !== 4);
+  renderPartySizeButtons();
+  const isFull = prepState.activeHeroIds.length === prepState.partySize;
+  counter.textContent = `出戰小隊：${prepState.activeHeroIds.length} / ${prepState.partySize} 人`;
+  startBtn.disabled = !isFull;
+  startBtn.classList.toggle('opacity-50', !isFull);
 
   grid.innerHTML = '';
   HERO_TEMPLATES.forEach(tpl => {
@@ -170,8 +195,8 @@ export function renderPrepCards() {
 }
 
 export function startCampaign() {
-  if (prepState.activeHeroIds.length !== 4) {
-    showToast('請先選擇滿 4 名冒險者再開始遠征！');
+  if (prepState.activeHeroIds.length !== prepState.partySize) {
+    showToast(`請先選擇滿 ${prepState.partySize} 名冒險者再開始遠征！`);
     return;
   }
   startNewCampaign(prepState.activeHeroIds, prepState.selectedSkills);

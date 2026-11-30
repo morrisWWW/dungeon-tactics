@@ -4,6 +4,7 @@
    ===================================================================== */
 export const prepState = {
   difficulty: 'normal',
+  partySize: 4,
   activeHeroIds: ['fighter', 'wizard', 'cleric', 'rogue'],
   selectedSkills: {}
 };
