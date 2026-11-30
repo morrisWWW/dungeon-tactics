@@ -41,7 +41,7 @@ export async function runGoblinAI(goblin) {
 
     const targets = battleState.units.filter(u => u.faction === 'player' && !u.isDead && u.hp > 0);
     if (targets.length === 0) {
-      checkBattleOutcome();
+      if (!checkBattleOutcome()) advanceTurnIndex();
       return;
     }
 

@@ -1,14 +1,57 @@
 /** 動作經濟、攻擊、豁免、傷害與玩家技能結算。 */
 import { runGoblinAI } from './ai.js';
-import { rollDiceSet, rollDie } from './dice.js';
+import { campaignState } from './campaignState.js';
+import { getDiceRollCount, rollDiceSet, rollDie } from './dice.js';
 import { chebyshevDist, computeReachableTiles, evaluateLineAndCover, formatMove, getAffectedTilesForAoe, getAoeShapeLabel, hasLineOfSight } from './geometry.js';
-import { battleState, getCurrentUnit, getUnitAt, isPillar, prepState } from './state.js';
+import { battleState, getCurrentUnit, getOccupyingUnitAt, getUnitAt, isPillar, prepState } from './state.js';
 import { BOARD_SIZE, DIFFICULTY_PRESETS, PILLAR_PRESETS } from '../data/constants.js';
 import { HERO_TEMPLATES } from '../data/heroes.js';
 import { playSfx } from '../ui/audio.js';
 import { addCombatLog, formatStatusDuration, renderAllBattleUI, showToast, spawnFloatingText, updateD20Display } from '../ui/hudView.js';
 
+export function beginActionUndoCapture() {
+  const diceRollCount = getDiceRollCount();
+  if (battleState.lastUndoDiceRollCount !== diceRollCount) {
+    battleState.undoHistory = [];
+  }
+  battleState.lastUndoDiceRollCount = diceRollCount;
+  const log = document.getElementById('combat-log-list');
+  battleState.undoHistory.push({
+    diceRollCount,
+    units: structuredClone(battleState.units),
+    pillars: structuredClone(battleState.pillars),
+    activeZones: structuredClone(battleState.activeZones),
+    active: battleState.active,
+    round: battleState.round,
+    turnIndex: battleState.turnIndex,
+    selectedActionMode: battleState.selectedActionMode,
+    reachableTiles: structuredClone(battleState.reachableTiles),
+    validTargetTiles: structuredClone(battleState.validTargetTiles),
+    multiSelectState: structuredClone(battleState.multiSelectState),
+    hoverTile: structuredClone(battleState.hoverTile),
+    moveAnchorPos: structuredClone(battleState.moveAnchorPos),
+    moveAnchorMove: battleState.moveAnchorMove,
+    pendingReward: structuredClone(campaignState.pendingReward),
+    boardHintHtml: document.getElementById('board-hint')?.innerHTML || '',
+    combatLogCount: log?.children.length || 0
+  });
+  return diceRollCount;
+}
+
+export function finishActionUndoCapture(startDiceRollCount) {
+  const diceRollCount = getDiceRollCount();
+  if (diceRollCount !== startDiceRollCount || !battleState.active) {
+    battleState.undoHistory = [];
+  }
+  battleState.lastUndoDiceRollCount = diceRollCount;
+}
+
+export function hasUndoableAction() {
+  return battleState.undoHistory.at(-1)?.diceRollCount === getDiceRollCount();
+}
+
 export function advanceTurnIndex() {
+  battleState.undoHistory = [];
   const endingUnit = getCurrentUnit();
   if (endingUnit && endingUnit.hp > 0 && !endingUnit.isDead) resolveRepeatSaves(endingUnit);
   const rageStatus = endingUnit?.statuses.find(status => status.id === 'raging');
@@ -42,14 +85,30 @@ export function endCurrentUnitTurn() {
 export function checkBattleOutcome() {
   if (!battleState.active) return false;
   const aliveEnemies = battleState.units.filter(u => u.faction === 'enemy' && u.hp > 0);
-  const activeHeroes = battleState.units.filter(u => u.faction === 'player' && !u.isDead);
+  const activeHeroes = battleState.units.filter(u =>
+    u.faction === 'player' && !u.isDead && (u.hp > 0 || !u.isStabilized)
+  );
 
   if (aliveEnemies.length === 0) {
     battleState.active = false;
     playSfx('heal');
     document.getElementById('result-icon').innerHTML = '<i class="fa-solid fa-trophy"></i>';
-    document.getElementById('result-title').textContent = '試煉勝利！';
-    document.getElementById('result-desc').textContent = '你的冒險小隊成功擊潰了地牢中的敵軍，凱旋而歸！';
+    const node = campaignState.mapLayers.flat().find(candidate => candidate.id === campaignState.currentNodeId);
+    if (campaignState.isCampaignMode && node) {
+      const gold = node.type === 'boss' ? 150 : node.type === 'elite' ? 80 : 40;
+      campaignState.pendingReward = { nodeId: node.id, gold };
+      document.getElementById('result-title').textContent = node.type === 'boss'
+        ? `第 ${campaignState.act} 幕首領戰勝利！`
+        : '戰鬥勝利！';
+      document.getElementById('result-desc').textContent = `你的冒險小隊成功擊潰敵軍，獲得 ${gold} G。領取獎勵後可返回路線圖。`;
+      const primary = document.getElementById('result-primary-button');
+      primary.textContent = '領取獎勵並返回路線圖';
+      primary.setAttribute('onclick', 'claimCampaignReward()');
+      document.getElementById('result-secondary-button').classList.add('hidden');
+    } else {
+      document.getElementById('result-title').textContent = '試煉勝利！';
+      document.getElementById('result-desc').textContent = '你的冒險小隊成功擊潰了地牢中的敵軍，凱旋而歸！';
+    }
     document.getElementById('result-modal').classList.remove('hidden');
     return true;
   }
@@ -59,7 +118,15 @@ export function checkBattleOutcome() {
     playSfx('hit');
     document.getElementById('result-icon').innerHTML = '<i class="fa-solid fa-skull-crossbones text-rose-400"></i>';
     document.getElementById('result-title').textContent = '全軍覆沒';
-    document.getElementById('result-desc').textContent = '冒險小隊倒在了暗影地牢深處，調整戰術或陣容後再試一次吧！';
+    if (campaignState.isCampaignMode && campaignState.currentNodeId) {
+      document.getElementById('result-desc').textContent = '冒險小隊全員倒下；保存目前隊伍狀態後可返回路線圖重新挑戰。';
+      const primary = document.getElementById('result-primary-button');
+      primary.textContent = '保存隊伍並返回路線圖';
+      primary.setAttribute('onclick', 'returnToCampaignMap()');
+      document.getElementById('result-secondary-button').classList.remove('hidden');
+    } else {
+      document.getElementById('result-desc').textContent = '冒險小隊倒在了暗影地牢深處，調整戰術或陣容後再試一次吧！';
+    }
     document.getElementById('result-modal').classList.remove('hidden');
     return true;
   }
@@ -187,6 +254,7 @@ export function startUnitTurn() {
   if (unit.faction === 'player' && unit.hp <= 0) {
     if (unit.isStabilized) {
       addCombatLog(`<span class="text-sky-300 font-bold">🩺【${unit.name}】</span>傷勢穩定，維持昏迷狀態。`, 'border-sky-500/60 bg-slate-900/70');
+      if (checkBattleOutcome()) return;
       renderAllBattleUI();
       setTimeout(() => { if (battleState.active && getCurrentUnit()?.uid === unit.uid) advanceTurnIndex(); }, 500);
       return;
@@ -280,6 +348,7 @@ export function startBattle() {
   playSfx('dice');
   document.getElementById('result-modal').classList.add('hidden');
   document.getElementById('screen-prep').classList.add('hidden');
+  document.getElementById('screen-map').classList.add('hidden');
   document.getElementById('screen-battle').classList.remove('hidden');
   document.getElementById('combat-log-list').innerHTML = '';
 
@@ -294,7 +363,10 @@ export function startBattle() {
   const units = [];
   prepState.activeHeroIds.forEach((heroId, idx) => {
     const tpl = HERO_TEMPLATES.find(h => h.id === heroId);
-    const pickedIds = prepState.selectedSkills[heroId] || tpl.defaultSkills;
+    const campaignMember = campaignState.isCampaignMode
+      ? campaignState.party.find(member => member.id === heroId)
+      : null;
+    const pickedIds = campaignMember?.selectedSkills || prepState.selectedSkills[heroId] || tpl.defaultSkills;
     const skills = tpl.skills
       .filter(s => pickedIds.includes(s.id))
       .map(s => ({ ...s, usedInEncounter: false }));
@@ -306,8 +378,12 @@ export function startBattle() {
       faction: 'player',
       x: spawn.x,
       y: spawn.y,
-      hp: tpl.maxHp,
-      remainingMove: tpl.move,
+      hp: campaignMember?.hp ?? tpl.maxHp,
+      maxHp: campaignMember?.maxHp ?? tpl.maxHp,
+      ac: campaignMember?.ac ?? tpl.ac,
+      move: campaignMember?.move ?? tpl.move,
+      stats: campaignMember?.stats ? { ...campaignMember.stats } : { ...tpl.stats },
+      remainingMove: campaignMember?.move ?? tpl.move,
       hasAction: true,
       hasBonusAction: true,
       hasReaction: true,
@@ -325,8 +401,12 @@ export function startBattle() {
       hasTakenTurnThisCombat: false,
       rageAttackedThisTurn: false,
       rageTookDamageThisTurn: false,
-      spellSlots: tpl.spellSlots ? { ...tpl.spellSlots } : null,
-      resourcePool: tpl.resourcePool ? { ...tpl.resourcePool } : null,
+      spellSlots: campaignMember?.spellSlots
+        ? { ...campaignMember.spellSlots }
+        : tpl.spellSlots ? { ...tpl.spellSlots } : null,
+      resourcePool: campaignMember?.resourcePool
+        ? { ...campaignMember.resourcePool }
+        : tpl.resourcePool ? { ...tpl.resourcePool } : null,
       skills,
       initiative: rollDie(20) + (tpl.stats?.dex || 0)
     });
@@ -366,6 +446,8 @@ export function startBattle() {
   battleState.reachableTiles = [];
   battleState.validTargetTiles = [];
   battleState.multiSelectState = null;
+  battleState.undoHistory = [];
+  battleState.lastUndoDiceRollCount = getDiceRollCount();
   battleState.hoverTile = null;
 
   document.getElementById('round-number').textContent = '1';
@@ -456,7 +538,7 @@ export function computeValidTargetTiles(unit, mode) {
     if (skill.type === 'teleport') {
       for (let x = 0; x < BOARD_SIZE; x++) {
         for (let y = 0; y < BOARD_SIZE; y++) {
-          if (isPillar(x, y) || getUnitAt(x, y)) continue;
+          if (isPillar(x, y) || getOccupyingUnitAt(x, y)) continue;
           if (chebyshevDist(unit.x, unit.y, x, y) <= skill.range) {
             tiles.push({ x, y });
           }
@@ -479,11 +561,14 @@ export function computeValidTargetTiles(unit, mode) {
     }
 
     if (skill.type === 'multi_buff') {
+      const selectedUids = battleState.multiSelectState?.skillId === skillId
+        ? battleState.multiSelectState.targetUids
+        : [];
       for (let x = 0; x < BOARD_SIZE; x++) {
         for (let y = 0; y < BOARD_SIZE; y++) {
           const ally = getUnitAt(x, y);
           if (!ally || ally.faction !== unit.faction) continue;
-          if (skill.applyStatus?.mageArmor && ally.wearsArmor) continue;
+          if (selectedUids.includes(ally.uid)) continue;
           if (chebyshevDist(unit.x, unit.y, x, y) <= skill.range && hasLineOfSight(unit.x, unit.y, x, y)) {
             tiles.push({ x, y });
           }
@@ -577,6 +662,7 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
       showToast('本回合主要動作已用盡，無法執行標準閃避！');
       return;
     }
+    const undoDiceCount = beginActionUndoCapture();
     unit.hasAction = false;
     unit.statuses = unit.statuses.filter(s => s.id !== 'dodging');
     unit.statuses.push({ id: 'dodging', name: '閃避姿態 (受攻劣勢)', duration: 1, incomingDisadvantage: true, dexSaveAdvantage: true });
@@ -584,6 +670,7 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
     spawnFloatingText(unit.x, unit.y, '閃避姿態！', 'text-amber-300');
     addCombatLog(`<span class="text-amber-300 font-bold">🛡️【${unit.name}】</span>消耗主要動作執行<b>閃避 (Dodge)</b>，持續 1 輪敵人攻擊皆承受劣勢。`, 'border-amber-400 bg-slate-900/75');
     finishPlayerStep(unit);
+    finishActionUndoCapture(undoDiceCount);
     return;
   }
 
@@ -592,12 +679,14 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
       showToast('本回合主要動作已用盡，無法執行標準疾走！');
       return;
     }
+    const undoDiceCount = beginActionUndoCapture();
     unit.hasAction = false;
     unit.remainingMove += unit.move;
     playSfx('click');
     spawnFloatingText(unit.x, unit.y, `疾走 +${unit.move}格`, 'text-sky-300');
     addCombatLog(`<span class="text-sky-300 font-bold">💨【${unit.name}】</span>消耗主要動作執行<b>疾走 (Dash)</b>，移動力翻倍（額外獲得 <b>+${unit.move}</b> 格）！`, 'border-sky-400 bg-slate-900/75');
     selectActionMode('move');
+    finishActionUndoCapture(undoDiceCount);
     return;
   }
 
@@ -606,18 +695,21 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
       showToast('本回合主要動作已用盡，無法執行標準撤離！');
       return;
     }
+    const undoDiceCount = beginActionUndoCapture();
     unit.hasAction = false;
     unit.isDisengaged = true;
     playSfx('click');
     spawnFloatingText(unit.x, unit.y, '安全撤離', 'text-teal-300');
     addCombatLog(`<span class="text-teal-300 font-bold">🏃【${unit.name}】</span>消耗主要動作執行<b>撤離 (Disengage)</b>，本回合移動不會觸發敵人借機攻擊。`, 'border-teal-400 bg-slate-900/75');
     selectActionMode('move');
+    finishActionUndoCapture(undoDiceCount);
     return;
   }
 
   if (mode === 'std_escape') {
     const restrained = unit.statuses.find(status => status.rooted && status.escapeDc);
     if (!unit.hasAction || !restrained) return;
+    const undoDiceCount = beginActionUndoCapture();
     unit.hasAction = false;
     const die = rollDie(20);
     const total = die + (unit.stats?.str || 0);
@@ -628,6 +720,7 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
       addCombatLog(`<span class="text-rose-300 font-bold">⛓️【${unit.name}】</span>力量檢定 ${total} 未能掙脫《${restrained.name}》（DC ${restrained.escapeDc}）。`, 'border-rose-400 bg-slate-900/75');
     }
     finishPlayerStep(unit);
+    finishActionUndoCapture(undoDiceCount);
     return;
   }
 
@@ -635,6 +728,7 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
     const prone = unit.statuses.find(status => status.id === 'prone' || status.prone);
     const movementCost = Math.ceil(unit.move / 2);
     if (!prone || unit.remainingMove < movementCost) return;
+    const undoDiceCount = beginActionUndoCapture();
     unit.remainingMove -= movementCost;
     if (prone.id === 'prone') {
       unit.statuses = unit.statuses.filter(status => status !== prone);
@@ -645,6 +739,7 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
     }
     addCombatLog(`<span class="text-sky-300 font-bold">🧍【${unit.name}】</span>花費 ${movementCost} 格移動力站起身。`, 'border-sky-400 bg-slate-900/75');
     selectActionMode('move');
+    finishActionUndoCapture(undoDiceCount);
     return;
   }
 
@@ -667,46 +762,55 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
     }
 
     if (skill.type === 'action_surge') {
+      const undoDiceCount = beginActionUndoCapture();
       consumeSkillResources(unit, skill);
       unit.hasAction = true;
       playSfx('heal');
       spawnFloatingText(unit.x, unit.y, '動作如潮！+1 主要動作', 'text-amber-300');
       addCombatLog(`<span class="text-amber-300 font-bold">⚡【${unit.name}】</span>發動《${skill.name}》，立即額外獲得 1 個主要動作！`, 'border-amber-400 bg-amber-950/30');
       finishPlayerStep(unit);
+      finishActionUndoCapture(undoDiceCount);
       return;
     }
 
     if (skill.type === 'self_heal') {
+      const undoDiceCount = beginActionUndoCapture();
       consumeSkillResources(unit, skill);
       const rolled = rollDiceSet(skill.diceCount || 1, skill.diceSides || 10);
       applyHealToUnit(unit, unit, rolled.total + (skill.healMod || 3), skill.name);
       finishPlayerStep(unit);
+      finishActionUndoCapture(undoDiceCount);
       return;
     }
 
     if (skill.type === 'disengage') {
+      const undoDiceCount = beginActionUndoCapture();
       consumeSkillResources(unit, skill);
       unit.isDisengaged = true;
       playSfx('click');
       spawnFloatingText(unit.x, unit.y, '靈巧撤離', 'text-teal-300');
       addCombatLog(`<span class="text-teal-300 font-bold">🏃【${unit.name}】</span>發動《${skill.name}》，本回合移動不會觸發敵人借機攻擊！`, 'border-teal-400 bg-slate-900/75');
       selectActionMode('move', true);
+      finishActionUndoCapture(undoDiceCount);
       return;
     }
 
     if (skill.type === 'dash') {
+      const undoDiceCount = beginActionUndoCapture();
       consumeSkillResources(unit, skill);
       unit.remainingMove += unit.move;
       playSfx('click');
       spawnFloatingText(unit.x, unit.y, `疾走 +${unit.move}格`, 'text-sky-300');
       addCombatLog(`<span class="text-sky-300 font-bold">💨【${unit.name}】</span>發動《${skill.name}》，額外獲得 +${unit.move} 格移動力！`, 'border-sky-400 bg-slate-900/75');
       selectActionMode('move', true);
+      finishActionUndoCapture(undoDiceCount);
       return;
     }
 
     if (skill.type === 'monk_step') {
       const option = window.prompt('踏風步選擇：1 疾走、2 撤離。輸入 1 或 2：', '1');
       if (!['1', '2'].includes(option)) return;
+      const undoDiceCount = beginActionUndoCapture();
       consumeSkillResources(unit, skill);
       if (option === '1') unit.remainingMove += unit.move;
       else unit.isDisengaged = true;
@@ -714,10 +818,12 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
       spawnFloatingText(unit.x, unit.y, option === '1' ? `踏風步 +${unit.move}格` : '踏風步：撤離', 'text-orange-300');
       addCombatLog(`<span class="text-orange-300 font-bold">🌪️【${unit.name}】</span>發動《${skill.name}》，選擇${option === '1' ? '疾走' : '撤離'}。`, 'border-orange-400 bg-slate-900/75');
       selectActionMode('move', true);
+      finishActionUndoCapture(undoDiceCount);
       return;
     }
 
     if (skill.type === 'dodge') {
+      const undoDiceCount = beginActionUndoCapture();
       consumeSkillResources(unit, skill);
       unit.statuses = unit.statuses.filter(s => s.id !== 'dodging');
       unit.statuses.push({ id: 'dodging', name: '閃避姿態 (受攻劣勢)', duration: 1, incomingDisadvantage: true, dexSaveAdvantage: true });
@@ -725,10 +831,12 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
       spawnFloatingText(unit.x, unit.y, '戒備閃避！', 'text-amber-300');
       addCombatLog(`<span class="text-amber-300 font-bold">🛡️【${unit.name}】</span>發動《${skill.name}》，持續 1 輪敵人攻擊皆承受劣勢。`, 'border-amber-400 bg-slate-900/75');
       finishPlayerStep(unit);
+      finishActionUndoCapture(undoDiceCount);
       return;
     }
 
     if (skill.type === 'buff' && skill.targetSelfOnly && skill.id === 'dr_wild_shape') {
+      const undoDiceCount = beginActionUndoCapture();
       if (unit.wildShapeOriginal) {
         const original = unit.wildShapeOriginal;
         Object.assign(unit, original);
@@ -770,10 +878,12 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
         addCombatLog(`<span class="text-teal-300 font-bold">🐺【${unit.name}】</span>使用荒野形態變成恐狼（AC 14、HP 37、速度 50 呎）。`, 'border-teal-400 bg-slate-900/75');
       }
       finishPlayerStep(unit);
+      finishActionUndoCapture(undoDiceCount);
       return;
     }
 
     if (skill.type === 'buff' && skill.targetSelfOnly) {
+      const undoDiceCount = beginActionUndoCapture();
       consumeSkillResources(unit, skill);
       if (skill.applyStatus) {
         unit.statuses = unit.statuses.filter(s => s.id !== skill.applyStatus.id);
@@ -791,10 +901,12 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
         addCombatLog(`<span class="text-amber-300 font-bold">🔥【${unit.name}】</span>發動《${skill.name}》（${skill.applyStatus.name}，${formatStatusDuration(skill.applyStatus)}）！`, 'border-amber-400 bg-amber-950/30');
       }
       finishPlayerStep(unit);
+      finishActionUndoCapture(undoDiceCount);
       return;
     }
 
     if (['hail_of_thorns', 'ensnaring_strike', 'thunderous_smite'].includes(skill.type)) {
+      const undoDiceCount = beginActionUndoCapture();
       consumeSkillResources(unit, skill);
       const preparedStatus = skill.type === 'thunderous_smite'
         ? skill.applyStatus
@@ -820,6 +932,7 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
         'border-amber-400 bg-amber-950/25'
       );
       finishPlayerStep(unit);
+      finishActionUndoCapture(undoDiceCount);
       return;
     }
   }
@@ -851,15 +964,42 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
 export function undoPlayerMove() {
   if (!battleState.active || battleState.isAnimating) return;
   const unit = getCurrentUnit();
-  if (!unit || unit.faction !== 'player' || !battleState.moveAnchorPos) return;
-  if (unit.x === battleState.moveAnchorPos.x && unit.y === battleState.moveAnchorPos.y) return;
+  const snapshot = battleState.undoHistory.at(-1);
+  if (!unit || unit.faction !== 'player' || !snapshot) return;
+  if (snapshot.diceRollCount !== getDiceRollCount()) {
+    battleState.undoHistory = [];
+    renderAllBattleUI();
+    return;
+  }
 
   playSfx('click');
-  unit.x = battleState.moveAnchorPos.x;
-  unit.y = battleState.moveAnchorPos.y;
-  unit.remainingMove = battleState.moveAnchorMove;
-  showToast('已撤銷本段移動並恢復移動力！');
-  selectActionMode('move');
+  battleState.undoHistory.pop();
+  battleState.units = structuredClone(snapshot.units);
+  battleState.pillars = structuredClone(snapshot.pillars);
+  battleState.activeZones = structuredClone(snapshot.activeZones);
+  battleState.active = snapshot.active;
+  battleState.round = snapshot.round;
+  battleState.turnIndex = snapshot.turnIndex;
+  battleState.selectedActionMode = snapshot.selectedActionMode;
+  battleState.reachableTiles = structuredClone(snapshot.reachableTiles);
+  battleState.validTargetTiles = structuredClone(snapshot.validTargetTiles);
+  battleState.multiSelectState = structuredClone(snapshot.multiSelectState);
+  battleState.hoverTile = structuredClone(snapshot.hoverTile);
+  battleState.moveAnchorPos = structuredClone(snapshot.moveAnchorPos);
+  battleState.moveAnchorMove = snapshot.moveAnchorMove;
+  battleState.isAnimating = false;
+  campaignState.pendingReward = structuredClone(snapshot.pendingReward);
+  battleState.lastUndoDiceRollCount = getDiceRollCount();
+
+  const boardHint = document.getElementById('board-hint');
+  if (boardHint) boardHint.innerHTML = snapshot.boardHintHtml;
+
+  const log = document.getElementById('combat-log-list');
+  while (log && log.children.length > snapshot.combatLogCount) {
+    log.firstElementChild.remove();
+  }
+  renderAllBattleUI();
+  showToast('已還原上一個未擲骰行動；動作與資源已恢復。');
 }
 
 export function consumeSkillResources(unit, skill) {
@@ -900,7 +1040,11 @@ export function finishPlayerStep(unit) {
   if (!battleState.active || !unit) return;
   if (checkBattleOutcome()) return;
   if (unit.hp <= 0 || unit.isDead) {
-    endCurrentUnitTurn();
+    const advanceDownedUnit = () => {
+      if (battleState.active && getCurrentUnit()?.uid === unit.uid) endCurrentUnitTurn();
+    };
+    if (battleState.isAnimating) setTimeout(advanceDownedUnit, 0);
+    else advanceDownedUnit();
     return;
   }
   battleState.multiSelectState = null;
@@ -961,6 +1105,16 @@ export function finishPlayerStep(unit) {
 
   if (canStillMove) {
     selectActionMode('move', true);
+    return;
+  }
+
+  if (hasUndoableAction()) {
+    battleState.selectedActionMode = null;
+    battleState.reachableTiles = [];
+    battleState.validTargetTiles = [];
+    document.getElementById('board-hint').innerHTML =
+      `<i class="fa-solid fa-rotate-left text-sky-300"></i> <b>${unit.name}</b> 本回合可悔棋還原未擲骰行動，或按「結束本回合」繼續。`;
+    renderAllBattleUI();
     return;
   }
 
@@ -1442,7 +1596,7 @@ export function applySavingEffectOnTarget(caster, target, skill, coverBonus = 0,
       for (let step = 0; step < pushDistance; step++) {
         const nx = target.x + dx;
         const ny = target.y + dy;
-        if (nx < 0 || nx >= BOARD_SIZE || ny < 0 || ny >= BOARD_SIZE || isPillar(nx, ny) || getUnitAt(nx, ny)) break;
+        if (nx < 0 || nx >= BOARD_SIZE || ny < 0 || ny >= BOARD_SIZE || isPillar(nx, ny) || getOccupyingUnitAt(nx, ny)) break;
         target.x = nx;
         target.y = ny;
       }
@@ -1531,6 +1685,28 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
   let skill = unit.skills.find(s => s.id === skillId);
   if (!skill) return;
 
+  if (skill.type === 'multi_buff' && battleState.multiSelectState?.skillId === skill.id) {
+    const target = getUnitAt(tx, ty);
+    if (!target || target.faction !== unit.faction) return;
+    const selection = battleState.multiSelectState;
+    if (selection.targetUids.includes(target.uid)) return;
+    selection.targetUids.push(target.uid);
+    const selectedNames = selection.targetUids
+      .map(uid => battleState.units.find(candidate => candidate.uid === uid)?.name)
+      .filter(Boolean);
+    const maximum = skill.targetCount || 3;
+    if (selection.targetUids.length >= maximum) {
+      confirmMultiBuffSelection();
+      return;
+    }
+    battleState.validTargetTiles = computeValidTargetTiles(unit, mode);
+    document.getElementById('board-hint').innerHTML =
+      `<i class="fa-solid fa-hands-praying text-emerald-300"></i> <b>${skill.name}</b>：已選 ${selectedNames.map(name => `【${name}】`).join('、')}（${selection.targetUids.length}/${maximum}）。` +
+      `<button type="button" onclick="confirmMultiBuffSelection()" class="ml-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 px-2 py-1 text-[10px] font-bold text-white">完成選取</button> 請繼續選擇，或完成施法。`;
+    renderAllBattleUI();
+    return;
+  }
+
   if (battleState.multiSelectState && battleState.multiSelectState.skillId === skill.id) {
     const multiSelectState = battleState.multiSelectState;
     if (battleState.multiSelectState.dmgType) {
@@ -1570,6 +1746,24 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
   }
 
   if (!canUseSkill(unit, skill)) return;
+
+  if (skill.type === 'multi_buff') {
+    const target = getUnitAt(tx, ty);
+    if (!target || target.faction !== unit.faction) return;
+    consumeSkillResources(unit, skill);
+    battleState.multiSelectState = { skillId: skill.id, targetUids: [target.uid] };
+    const maximum = skill.targetCount || 3;
+    if (maximum === 1) {
+      confirmMultiBuffSelection();
+      return;
+    }
+    battleState.validTargetTiles = computeValidTargetTiles(unit, mode);
+    document.getElementById('board-hint').innerHTML =
+      `<i class="fa-solid fa-hands-praying text-emerald-300"></i> <b>${skill.name}</b>：已選【${target.name}】（1/${maximum}）。` +
+      `<button type="button" onclick="confirmMultiBuffSelection()" class="ml-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 px-2 py-1 text-[10px] font-bold text-white">完成選取</button> 請繼續選擇，或完成施法。`;
+    renderAllBattleUI();
+    return;
+  }
 
   if (skill.type === 'teleport') {
     consumeSkillResources(unit, skill);
@@ -1624,31 +1818,6 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
       spawnFloatingText(ally.x, ally.y, skill.applyStatus.name, 'text-amber-300');
       addCombatLog(`<span class="text-amber-300 font-bold">✨【${unit.name}】</span>對【${ally.name}】施放《${skill.name}》（${skill.applyStatus.name}，${formatStatusDuration(skill.applyStatus)}）！`, 'border-amber-400 bg-slate-900/75');
     }
-    finishPlayerStep(unit);
-    return;
-  }
-
-  if (skill.type === 'multi_buff') {
-    const firstTarget = getUnitAt(tx, ty);
-    if (!firstTarget || firstTarget.faction !== unit.faction) return;
-    consumeSkillResources(unit, skill);
-    const candidates = [
-      firstTarget,
-      ...battleState.units.filter(ally =>
-        ally.faction === unit.faction && ally.uid !== firstTarget.uid && !ally.isDead && ally.hp > 0 &&
-        chebyshevDist(unit.x, unit.y, ally.x, ally.y) <= skill.range &&
-        hasLineOfSight(unit.x, unit.y, ally.x, ally.y)
-      )
-    ].slice(0, skill.targetCount || 3);
-    candidates.forEach(ally => {
-      ally.statuses = ally.statuses.filter(s => s.id !== skill.applyStatus.id);
-      ally.statuses.push({ ...skill.applyStatus, concentration: Boolean(skill.concentration), sourceUid: unit.uid });
-      spawnFloatingText(ally.x, ally.y, skill.applyStatus.name, 'text-emerald-300');
-    });
-    addCombatLog(
-      `<span class="text-emerald-300 font-bold">【${unit.name}】</span>施放《${skill.name}》，祝福 ${candidates.map(ally => `【${ally.name}】`).join('、')}。`,
-      'border-emerald-400 bg-emerald-950/25'
-    );
     finishPlayerStep(unit);
     return;
   }
@@ -1897,7 +2066,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
         if (dx === 0 && dy === 0) continue;
         const nx = target.x + dx;
         const ny = target.y + dy;
-        if (nx >= 0 && nx < BOARD_SIZE && ny >= 0 && ny < BOARD_SIZE && !isPillar(nx, ny) && !getUnitAt(nx, ny)) {
+        if (nx >= 0 && nx < BOARD_SIZE && ny >= 0 && ny < BOARD_SIZE && !isPillar(nx, ny) && !getOccupyingUnitAt(nx, ny)) {
           dest = { x: nx, y: ny };
         }
       }
@@ -1942,6 +2111,31 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
 
   consumeSkillResources(unit, skill);
   resolveSingleAttack(unit, target, skill, false, false);
+  finishPlayerStep(unit);
+}
+
+export function confirmMultiBuffSelection() {
+  const selection = battleState.multiSelectState;
+  const unit = getCurrentUnit();
+  const skill = unit?.skills.find(candidate => candidate.id === selection?.skillId);
+  if (!selection || !unit || !skill || skill.type !== 'multi_buff' || !selection.targetUids.length) return;
+
+  const targets = selection.targetUids
+    .map(uid => battleState.units.find(candidate => candidate.uid === uid))
+    .filter(target => target && target.faction === unit.faction && !target.isDead && target.hp > 0);
+  if (!targets.length) return;
+
+  targets.forEach(ally => {
+    ally.statuses = ally.statuses.filter(status => status.id !== skill.applyStatus.id);
+    ally.statuses.push({ ...skill.applyStatus, concentration: Boolean(skill.concentration), sourceUid: unit.uid });
+    spawnFloatingText(ally.x, ally.y, skill.applyStatus.name, 'text-emerald-300');
+  });
+  playSfx('heal');
+  addCombatLog(
+    `<span class="text-emerald-300 font-bold">【${unit.name}】</span>施放《${skill.name}》，祝福 ${targets.map(ally => `【${ally.name}】`).join('、')}。`,
+    'border-emerald-400 bg-emerald-950/25'
+  );
+  battleState.multiSelectState = null;
   finishPlayerStep(unit);
 }
 

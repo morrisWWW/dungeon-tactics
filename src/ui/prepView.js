@@ -1,5 +1,6 @@
 /** 戰前組隊與難度選擇畫面。 */
 import { battleState, prepState } from '../core/state.js';
+import { startNewCampaign } from '../core/campaignState.js';
 import { DIFFICULTY_PRESETS } from '../data/constants.js';
 import { HERO_TEMPLATES } from '../data/heroes.js';
 import { playSfx } from './audio.js';
@@ -168,6 +169,22 @@ export function renderPrepCards() {
   });
 }
 
+export function startCampaign() {
+  if (prepState.activeHeroIds.length !== 4) {
+    showToast('請先選擇滿 4 名冒險者再開始遠征！');
+    return;
+  }
+  startNewCampaign(prepState.activeHeroIds, prepState.selectedSkills);
+  document.getElementById('result-modal').classList.add('hidden');
+  document.getElementById('screen-prep').classList.add('hidden');
+  document.getElementById('screen-battle').classList.add('hidden');
+  document.getElementById('screen-map').classList.remove('hidden');
+  if (typeof window.renderCampaignMap !== 'function') {
+    throw new Error('遠征路線圖尚未初始化。');
+  }
+  window.renderCampaignMap();
+}
+
 export function returnToPrep() {
   const oldOa = document.getElementById('dynamic-oa-overlay');
   if (oldOa) oldOa.remove();
@@ -176,6 +193,7 @@ export function returnToPrep() {
   battleState.multiSelectState = null;
   battleState.activeZones = [];
   document.getElementById('result-modal').classList.add('hidden');
+  document.getElementById('screen-map').classList.add('hidden');
   document.getElementById('screen-battle').classList.add('hidden');
   document.getElementById('screen-prep').classList.remove('hidden');
   renderDifficultyButtons();

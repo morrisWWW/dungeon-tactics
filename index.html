@@ -85,7 +85,7 @@
         </button>
         <button id="btn-start-battle" onclick="startBattle()" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-sm sm:text-base shadow-lg shadow-amber-500/25 flex items-center gap-2 transition active:scale-95">
           <i class="fa-solid fa-swords"></i>
-          <span>踏入 16×16 地牢</span>
+          <span>開始第 1 幕遠征</span>
         </button>
       </div>
     </div>
@@ -97,7 +97,61 @@
   </main>
 
   <!-- =========================================================
-       畫面二：16x16 戰棋戰場
+       畫面二：地牢遠征路線圖
+       ========================================================= -->
+  <section id="screen-map" class="hidden flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 flex flex-col gap-4">
+    <div class="fantasy-panel rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div>
+        <span class="text-[11px] font-bold text-amber-300">ROGUELIKE EXPEDITION</span>
+        <h2 id="campaign-act-title" class="font-fantasy text-xl sm:text-2xl font-black text-white mt-1">第 1 幕：暗影地牢外圍</h2>
+        <p class="text-xs text-slate-400 mt-1">選擇路線節點前進；隊伍生命、法術位與職業資源會延續至下一場戰鬥。</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 font-bold text-sm">
+          <i class="fa-solid fa-coins mr-1.5"></i><span id="campaign-gold">50</span> G
+        </span>
+        <span class="px-3 py-2 rounded-xl bg-slate-950 border border-sky-500/35 text-sky-200 font-bold text-sm">
+          短休 <b id="campaign-short-rests">3</b>/<span id="campaign-short-rest-cap">3</span>
+        </span>
+        <button id="btn-campaign-short-rest" type="button" class="px-3 py-2 rounded-xl bg-orange-950/60 hover:bg-orange-900/70 border border-orange-400/40 text-orange-200 text-xs font-bold transition">
+          短休
+        </button>
+        <button type="button" onclick="returnToPreparation()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-bold transition">返回整備</button>
+        <button type="button" onclick="endCampaign()" class="px-3 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-200 text-xs font-bold transition">結束遠征</button>
+      </div>
+    </div>
+
+    <div id="campaign-complete-banner" class="hidden fantasy-panel rounded-2xl p-4 border border-amber-400/60 bg-amber-950/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div>
+        <div class="font-bold text-amber-200">🏆 恭喜完成遠征！</div>
+        <p class="text-xs text-slate-300 mt-1">整備隊伍後，可使用目前英雄開啟新一輪遠征。</p>
+      </div>
+      <button type="button" onclick="startNewExpedition()" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition">開啟新一輪遠征</button>
+    </div>
+
+    <div id="campaign-party" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3"></div>
+
+    <div class="fantasy-panel rounded-2xl p-3 sm:p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h3 class="font-bold text-white"><i class="fa-solid fa-route text-amber-300 mr-1.5"></i>暗影地牢路線</h3>
+        <div class="flex flex-wrap items-center gap-3 text-[10px] text-slate-400">
+          <span><i class="fa-solid fa-skull text-rose-300 mr-1"></i>戰鬥</span>
+          <span><i class="fa-solid fa-crown text-fuchsia-300 mr-1"></i>精英</span>
+          <span><i class="fa-solid fa-store text-emerald-300 mr-1"></i>商店</span>
+          <span><i class="fa-solid fa-dragon text-red-300 mr-1"></i>首領</span>
+        </div>
+      </div>
+      <div class="overflow-x-auto">
+        <div id="campaign-map-layers" class="relative min-w-[980px] h-[420px] rounded-xl border border-slate-800 bg-slate-950/70 overflow-hidden">
+          <!-- 路線與節點由 mapView.js 動態生成 -->
+        </div>
+      </div>
+      <p class="text-[11px] text-slate-500 mt-2">已完成節點會標示勾選；只可前往目前路線相連的節點。</p>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       畫面三：16x16 戰棋戰場
        ========================================================= -->
   <section id="screen-battle" class="hidden flex-1 max-w-7xl w-full mx-auto px-2.5 sm:px-5 py-3 flex flex-col gap-3">
     
@@ -170,12 +224,12 @@
           <!-- 技能與通用動作按鈕區 -->
           <div id="action-buttons-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3"></div>
 
-          <!-- 底部功能列：撤銷移動（悔棋）與結束回合 -->
+          <!-- 底部功能列：悔棋與結束回合 -->
           <div class="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-800">
             <div class="flex items-center gap-2">
               <button id="btn-undo-move" onclick="undoPlayerMove()" disabled class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-600 text-sky-300 text-xs font-bold flex items-center gap-1.5 transition">
                 <i class="fa-solid fa-rotate-left"></i>
-                <span id="undo-move-label">撤銷移動（悔棋）</span>
+                <span id="undo-move-label">悔棋（限未擲骰行動）</span>
               </button>
               <span id="turn-step-status" class="text-[11px] text-slate-400 hidden sm:inline"></span>
             </div>
@@ -238,13 +292,30 @@
       <h2 id="result-title" class="font-fantasy text-2xl font-black text-white mb-2">試煉勝利！</h2>
       <p id="result-desc" class="text-sm text-slate-300 mb-5 leading-relaxed">你的冒險小隊成功擊潰了地牢中的哥布林大軍！</p>
       <div class="flex gap-3 justify-center">
-        <button onclick="startBattle()" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition">
-          再戰一場
+        <button id="result-primary-button" onclick="claimCampaignReward()" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition">
+          領取獎勵並返回路線圖
         </button>
-        <button onclick="returnToPrep()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-sm transition">
+        <button id="result-secondary-button" onclick="returnToPrep()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-sm transition">
           返回調整陣容
         </button>
       </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       黑市商人彈窗
+       ========================================================= -->
+  <div id="campaign-shop-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="leaveCampaignShop()">
+    <div class="fantasy-panel max-w-lg w-full rounded-2xl p-5 border border-emerald-400/50" onclick="event.stopPropagation()">
+      <div class="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-slate-800">
+        <div>
+          <span class="text-[11px] font-bold text-emerald-300">BLACK MARKET</span>
+          <h2 class="font-fantasy text-xl font-black text-white mt-1">黑市商人</h2>
+        </div>
+        <span class="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 font-bold text-xs"><i class="fa-solid fa-coins mr-1"></i><span id="shop-gold">50</span> G</span>
+      </div>
+      <div id="campaign-shop-content" class="space-y-3"></div>
+      <button type="button" onclick="leaveCampaignShop()" class="w-full mt-4 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-sm transition">離開商店並繼續</button>
     </div>
   </div>
 

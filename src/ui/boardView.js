@@ -1,5 +1,5 @@
 /** 16×16 棋盤渲染、範圍預覽與格子點擊。 */
-import { checkBattleOutcome, endCurrentUnitTurn, executePlayerAbilityOnTile, resolveSingleAttack, selectActionMode, triggerZoneEffectsOnUnit } from '../core/combat.js';
+import { beginActionUndoCapture, checkBattleOutcome, endCurrentUnitTurn, executePlayerAbilityOnTile, finishActionUndoCapture, resolveSingleAttack, selectActionMode, triggerZoneEffectsOnUnit } from '../core/combat.js';
 import { sleep } from '../core/dice.js';
 import { getAffectedTilesForAoe, getPathOpportunityAttackers } from '../core/geometry.js';
 import { battleState, getCurrentUnit, getUnitAt, isPillar } from '../core/state.js';
@@ -21,6 +21,7 @@ export async function handleTileClick(x, y) {
       return;
     }
 
+    const undoDiceCount = beginActionUndoCapture();
     battleState.isAnimating = true;
     try {
       const oaAttackers = getPathOpportunityAttackers(unit, moveOption.path);
@@ -47,7 +48,9 @@ export async function handleTileClick(x, y) {
         await sleep(320);
         if (checkBattleOutcome()) return;
         if (unit.hp <= 0 || unit.isDead) {
-          endCurrentUnitTurn();
+          setTimeout(() => {
+            if (battleState.active && getCurrentUnit()?.uid === unit.uid) endCurrentUnitTurn();
+          }, 0);
           return;
         }
       }
@@ -57,6 +60,8 @@ export async function handleTileClick(x, y) {
       selectActionMode('move', true);
     } finally {
       battleState.isAnimating = false;
+      finishActionUndoCapture(undoDiceCount);
+      if (battleState.active) renderAllBattleUI();
     }
     return;
   }
@@ -67,11 +72,20 @@ export async function handleTileClick(x, y) {
     return;
   }
 
+  const skillId = battleState.selectedActionMode?.startsWith('skill:')
+    ? battleState.selectedActionMode.slice(6)
+    : null;
+  const selectedSkill = unit.skills.find(skill => skill.id === skillId);
+  const isContinuingMultiBuffSelection = selectedSkill?.type === 'multi_buff' &&
+    battleState.multiSelectState?.skillId === selectedSkill.id;
+  const undoDiceCount = isContinuingMultiBuffSelection ? null : beginActionUndoCapture();
   battleState.isAnimating = true;
   try {
     executePlayerAbilityOnTile(unit, x, y);
   } finally {
     battleState.isAnimating = false;
+    if (undoDiceCount !== null) finishActionUndoCapture(undoDiceCount);
+    if (battleState.active) renderAllBattleUI();
   }
 }
 

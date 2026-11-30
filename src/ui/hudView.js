@@ -1,5 +1,5 @@
 /** 先攻條、骰盅、檢視器、行動面板與戰鬥日誌。 */
-import { canUseSkill, getEffectiveAC, selectActionMode } from '../core/combat.js';
+import { canUseSkill, getEffectiveAC, hasUndoableAction, selectActionMode } from '../core/combat.js';
 import { evaluateLineAndCover, formatMove } from '../core/geometry.js';
 import { battleState, getCurrentUnit, isPillar } from '../core/state.js';
 import { renderBoard } from './boardView.js';
@@ -319,7 +319,8 @@ export function renderActiveUnitPanel() {
     btnGrid.appendChild(saBtn);
   });
 
-  const canUndo = battleState.moveAnchorPos && (unit.x !== battleState.moveAnchorPos.x || unit.y !== battleState.moveAnchorPos.y);
+  const canUndo = hasUndoableAction() && !battleState.isAnimating;
+  document.getElementById('undo-move-label').textContent = '悔棋（可還原未擲骰行動）';
   undoBtn.disabled = !canUndo;
 
   const hasAnyBonus = (unit.skills || []).some(sk => sk.isBonusAction && canUseSkill(unit, sk));

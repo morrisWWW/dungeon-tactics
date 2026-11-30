@@ -1,5 +1,5 @@
 /** 距離、視線、掩體、移動範圍與法術作用幾何。 */
-import { battleState, getUnitAt, isPillar } from './state.js';
+import { battleState, getOccupyingUnitAt, getUnitAt, isPillar } from './state.js';
 import { BOARD_SIZE } from '../data/constants.js';
 
 export function chebyshevDist(x1, y1, x2, y2) {
@@ -30,7 +30,8 @@ export function computeReachableTiles(unit, maxMove) {
         if (nx < 0 || nx >= BOARD_SIZE || ny < 0 || ny >= BOARD_SIZE) continue;
         if (isPillar(nx, ny)) continue;
 
-        const occupant = getUnitAt(nx, ny);
+        const occupant = getOccupyingUnitAt(nx, ny);
+        if (occupant && occupant.hp <= 0) continue;
         if (occupant && occupant.faction !== unit.faction) continue;
 
         const isDiag = dx !== 0 && dy !== 0;
@@ -61,7 +62,7 @@ export function computeReachableTiles(unit, maxMove) {
   for (const [key, cost] of bestCost.entries()) {
     if (cost <= 0) continue;
     const [x, y] = key.split(',').map(Number);
-    if (getUnitAt(x, y)) continue;
+    if (getOccupyingUnitAt(x, y)) continue;
 
     const path = [];
     let traceKey = key;

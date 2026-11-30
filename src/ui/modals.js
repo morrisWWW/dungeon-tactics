@@ -66,3 +66,12 @@ export function openSkillDetailModal(ownerName, ability) {
 export function closeSkillDetailModal() {
   document.getElementById('skill-detail-modal').classList.add('hidden');
 }
+
+export function openCampaignShopModal() {
+  playSfx('click');
+  document.getElementById('campaign-shop-modal').classList.remove('hidden');
+}
+
+export function closeCampaignShopModal() {
+  document.getElementById('campaign-shop-modal').classList.add('hidden');
+}

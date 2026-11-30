@@ -22,7 +22,9 @@ export const battleState = {
   multiSelectState: null,
   hoverTile: null,
   moveAnchorPos: null,
-  moveAnchorMove: 0
+  moveAnchorMove: 0,
+  undoHistory: [],
+  lastUndoDiceRollCount: 0
 };
 
 export function getCurrentUnit() {
@@ -35,6 +37,10 @@ export function isPillar(x, y) {
 
 export function getUnitAt(x, y) {
   return battleState.units.find(u => !u.isDead && u.hp > 0 && u.x === x && u.y === y) || null;
+}
+
+export function getOccupyingUnitAt(x, y) {
+  return battleState.units.find(u => !u.isDead && u.x === x && u.y === y) || null;
 }
 
 export function getDownedHeroAt(x, y) {

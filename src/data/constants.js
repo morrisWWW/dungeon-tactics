@@ -77,6 +77,19 @@ export const DIFFICULTY_PRESETS = {
   }
 };
 
+DIFFICULTY_PRESETS.elite = {
+  label: '精英戰',
+  desc: '精英敵軍：大地精步兵、長弓手、戰祭司、熊地精酋長與戰領主',
+  enemies: DIFFICULTY_PRESETS.hard.enemies
+};
+
+const actOneBoss = DIFFICULTY_PRESETS.hard.enemies.find(enemy => enemy.isBoss);
+DIFFICULTY_PRESETS.boss = {
+  label: '幕末首領',
+  desc: '幕末首領戰：直面大地精戰領主巴爾加斯',
+  enemies: [{ ...actOneBoss, templateId: 'act1_final_boss', name: '巴爾加斯 · 大地精戰領主' }]
+};
+
 export const PILLAR_PRESETS = [
   [ {x:5,y:4},{x:5,y:11},{x:6,y:7},{x:6,y:8},{x:8,y:3},{x:8,y:6},{x:8,y:9},{x:8,y:12},{x:10,y:7},{x:10,y:8},{x:11,y:4},{x:11,y:11},{x:4,y:8},{x:12,y:7} ],
   [ {x:4,y:5},{x:4,y:10},{x:6,y:3},{x:6,y:12},{x:7,y:6},{x:7,y:9},{x:9,y:6},{x:9,y:9},{x:10,y:3},{x:10,y:12},{x:12,y:5},{x:12,y:10},{x:8,y:4},{x:8,y:11} ],
