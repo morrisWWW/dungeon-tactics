@@ -1,0 +1,42 @@
+/** 整備與戰鬥的共享可變狀態，以及棋盤佔位查詢。 */
+/* =====================================================================
+   三、戰前組隊狀態與長按典籍系統
+   ===================================================================== */
+export const prepState = {
+  difficulty: 'normal',
+  activeHeroIds: ['fighter', 'wizard', 'cleric', 'rogue'],
+  selectedSkills: {}
+};
+
+export const battleState = {
+  active: false,
+  isAnimating: false,
+  round: 1,
+  turnIndex: 0,
+  units: [],
+  pillars: [],
+  activeZones: [],
+  selectedActionMode: 'move',
+  reachableTiles: [],
+  validTargetTiles: [],
+  multiSelectState: null,
+  hoverTile: null,
+  moveAnchorPos: null,
+  moveAnchorMove: 0
+};
+
+export function getCurrentUnit() {
+  return battleState.units[battleState.turnIndex] || null;
+}
+
+export function isPillar(x, y) {
+  return battleState.pillars.some(p => p.x === x && p.y === y);
+}
+
+export function getUnitAt(x, y) {
+  return battleState.units.find(u => !u.isDead && u.hp > 0 && u.x === x && u.y === y) || null;
+}
+
+export function getDownedHeroAt(x, y) {
+  return battleState.units.find(u => u.faction === 'player' && !u.isDead && u.hp <= 0 && u.x === x && u.y === y) || null;
+}

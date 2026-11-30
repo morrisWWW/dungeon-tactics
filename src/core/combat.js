@@ -1,0 +1,1984 @@
+/** 動作經濟、攻擊、豁免、傷害與玩家技能結算。 */
+import { runGoblinAI } from './ai.js';
+import { rollDiceSet, rollDie } from './dice.js';
+import { chebyshevDist, computeReachableTiles, evaluateLineAndCover, formatMove, getAffectedTilesForAoe, getAoeShapeLabel, hasLineOfSight } from './geometry.js';
+import { battleState, getCurrentUnit, getUnitAt, isPillar, prepState } from './state.js';
+import { BOARD_SIZE, DIFFICULTY_PRESETS, PILLAR_PRESETS } from '../data/constants.js';
+import { HERO_TEMPLATES } from '../data/heroes.js';
+import { playSfx } from '../ui/audio.js';
+import { addCombatLog, formatStatusDuration, renderAllBattleUI, showToast, spawnFloatingText, updateD20Display } from '../ui/hudView.js';
+
+export function advanceTurnIndex() {
+  const endingUnit = getCurrentUnit();
+  if (endingUnit && endingUnit.hp > 0 && !endingUnit.isDead) resolveRepeatSaves(endingUnit);
+  const rageStatus = endingUnit?.statuses.find(status => status.id === 'raging');
+  if (rageStatus?.rageJustStarted) {
+    rageStatus.rageJustStarted = false;
+  } else if (rageStatus &&
+    !endingUnit.rageAttackedThisTurn && !endingUnit.rageTookDamageThisTurn) {
+    if (rageStatus.frenzied) endingUnit.exhaustion = Math.min(6, (endingUnit.exhaustion || 0) + 1);
+    endingUnit.statuses = endingUnit.statuses.filter(status => status.id !== 'raging');
+  }
+  battleState.turnIndex++;
+  if (battleState.turnIndex >= battleState.units.length) {
+    battleState.turnIndex = 0;
+    battleState.round++;
+    document.getElementById('round-number').textContent = battleState.round;
+  }
+  startUnitTurn();
+}
+
+export function endCurrentUnitTurn() {
+  if (!battleState.active || battleState.isAnimating) return;
+  const curr = getCurrentUnit();
+  if (!curr || curr.faction !== 'player') return;
+  playSfx('click');
+  battleState.reachableTiles = [];
+  battleState.validTargetTiles = [];
+  battleState.multiSelectState = null;
+  advanceTurnIndex();
+}
+
+export function checkBattleOutcome() {
+  if (!battleState.active) return false;
+  const aliveEnemies = battleState.units.filter(u => u.faction === 'enemy' && u.hp > 0);
+  const activeHeroes = battleState.units.filter(u => u.faction === 'player' && !u.isDead);
+
+  if (aliveEnemies.length === 0) {
+    battleState.active = false;
+    playSfx('heal');
+    document.getElementById('result-icon').innerHTML = '<i class="fa-solid fa-trophy"></i>';
+    document.getElementById('result-title').textContent = '試煉勝利！';
+    document.getElementById('result-desc').textContent = '你的冒險小隊成功擊潰了地牢中的敵軍，凱旋而歸！';
+    document.getElementById('result-modal').classList.remove('hidden');
+    return true;
+  }
+
+  if (activeHeroes.length === 0) {
+    battleState.active = false;
+    playSfx('hit');
+    document.getElementById('result-icon').innerHTML = '<i class="fa-solid fa-skull-crossbones text-rose-400"></i>';
+    document.getElementById('result-title').textContent = '全軍覆沒';
+    document.getElementById('result-desc').textContent = '冒險小隊倒在了暗影地牢深處，調整戰術或陣容後再試一次吧！';
+    document.getElementById('result-modal').classList.remove('hidden');
+    return true;
+  }
+
+  return false;
+}
+
+function resolveRepeatSaves(unit) {
+  if (unit.hp <= 0 || unit.isDead) return;
+  unit.statuses.filter(status => status.repeatSave).forEach(status => {
+    const die = rollDie(20);
+    const statMod = unit.stats?.[status.repeatSave] || 0;
+    const blessVal = unit.statuses.some(current => current.blessDice) ? rollDie(4) : 0;
+    const total = die + statMod + blessVal;
+    if (total >= status.saveDc) {
+      unit.statuses = unit.statuses.filter(current => current !== status);
+      const caster = battleState.units.find(candidate => candidate.uid === status.sourceUid);
+      if (caster) endConcentration(caster);
+      addCombatLog(
+        `<span class="text-emerald-300 font-bold">✨【${unit.name}】</span>回合結束時 ${status.repeatSave.toUpperCase()} 豁免 ${total} 成功，終止《${status.name}》。`,
+        'border-emerald-400 bg-slate-900/75'
+      );
+    } else {
+      addCombatLog(
+        `<span class="text-purple-300 font-bold">✨【${unit.name}】</span>回合結束時 ${status.repeatSave.toUpperCase()} 豁免 ${total} 失敗，仍受《${status.name}》影響。`,
+        'border-purple-400 bg-slate-900/75'
+      );
+    }
+  });
+}
+
+/* 持續地形領域觸發判定（單位踏入或於領域內開始回合時） */
+export function triggerZoneEffectsOnUnit(unit, triggerLabel = '處於領域中') {
+  if (!unit || unit.isDead || unit.hp <= 0 || !battleState.activeZones.length) return;
+  const zonesHere = battleState.activeZones.filter(z => z.tiles.some(pt => pt.x === unit.x && pt.y === unit.y));
+  for (const z of zonesHere) {
+    if (z.type === 'moonbeam') {
+      if (z.triggeredThisRound?.[unit.uid] === battleState.round) continue;
+      z.triggeredThisRound ||= {};
+      z.triggeredThisRound[unit.uid] = battleState.round;
+      const die = rollDie(20);
+      const conMod = unit.stats?.con || 0;
+      const blessVal = unit.statuses.some(status => status.blessDice) ? rollDie(4) : 0;
+      const total = die + conMod + blessVal;
+      const saved = total >= z.saveDc;
+      const dmgRoll = rollDiceSet(2, 10);
+      const dmg = saved ? Math.floor(dmgRoll.total / 2) : dmgRoll.total;
+      applyDamageToUnit({ name: z.casterName }, unit, dmg, '光耀', false, '《月華之光領域》');
+      addCombatLog(
+        `<span class="text-sky-200 font-bold">🌙【${unit.name}】</span>${triggerLabel}觸發《月華之光》（剩 ${z.duration} 輪），體質豁免 <b>${total}</b> vs DC ${z.saveDc}（${saved ? '成功減半' : '失敗'}），受到 <b>${dmg}</b> 點光耀傷害！`,
+        'border-sky-300 bg-slate-900/80'
+      );
+    }
+  }
+}
+
+export function startUnitTurn() {
+  if (!battleState.active) return;
+  const unit = getCurrentUnit();
+  if (!unit) return;
+
+  if (unit.isDead || (unit.faction === 'enemy' && unit.hp <= 0)) {
+    advanceTurnIndex();
+    return;
+  }
+
+  battleState.isAnimating = false;
+  unit.remainingMove = unit.move;
+  unit.hasAction = true;
+  unit.hasBonusAction = true;
+  unit.hasReaction = true;
+  unit.isDisengaged = false;
+  unit.leveledSpellCastThisTurn = false;
+  unit.bonusActionSpellCastThisTurn = false;
+  unit.attackActionUsedThisTurn = false;
+  unit.sneakAttackUsedThisTurn = false;
+  unit.colossusUsedThisTurn = false;
+  unit.rageAttackedThisTurn = false;
+  unit.rageTookDamageThisTurn = false;
+  unit.hasTakenTurnThisCombat = true;
+  battleState.multiSelectState = null;
+
+  unit.statuses.forEach(s => { if (typeof s.duration === 'number') s.duration -= 1; });
+  unit.statuses = unit.statuses.filter(s => typeof s.duration !== 'number' || s.duration > 0);
+  if (unit.statuses.some(status => status.incapacitated)) {
+    unit.hasAction = false;
+    unit.hasBonusAction = false;
+  }
+  if (unit.statuses.some(status => status.incapacitated || status.noReactions)) {
+    unit.hasReaction = false;
+  }
+
+  for (const status of unit.statuses.filter(current => current.periodicDamage)) {
+    const source = battleState.units.find(candidate => candidate.uid === status.sourceUid) || { name: status.name };
+    const roll = rollDiceSet(status.periodicDamage.count, status.periodicDamage.sides);
+    applyDamageToUnit(source, unit, roll.total, status.periodicDamage.type, false, status.name);
+    addCombatLog(
+      `<span class="text-emerald-300 font-bold">🌿【${unit.name}】</span>因《${status.name}》在回合開始時受到 <b>${roll.total}</b> 點${status.periodicDamage.type}傷害。`,
+      'border-emerald-400 bg-slate-900/75'
+    );
+    if (unit.hp <= 0 || unit.isDead) break;
+  }
+  if (unit.isDead || (unit.faction === 'enemy' && unit.hp <= 0)) {
+    if (checkBattleOutcome()) return;
+    advanceTurnIndex();
+    return;
+  }
+
+  battleState.activeZones.forEach(z => {
+    if (z.casterUid === unit.uid) z.duration -= 1;
+  });
+  const expiredZones = battleState.activeZones.filter(z => z.duration <= 0);
+  if (expiredZones.length > 0) {
+    expiredZones.forEach(z => {
+      addCombatLog(`<span class="text-slate-400">⏳【${z.casterName}】施放的持續領域《${z.name}》持續時間結束已消散。</span>`, 'border-slate-700 bg-slate-900/60');
+    });
+    battleState.activeZones = battleState.activeZones.filter(z => z.duration > 0);
+  }
+
+  if (unit.hp > 0 && !unit.isDead) {
+    triggerZoneEffectsOnUnit(unit, '在領域內開始回合');
+    if (checkBattleOutcome()) return;
+  }
+
+  if (unit.faction === 'player' && unit.hp <= 0) {
+    if (unit.isStabilized) {
+      addCombatLog(`<span class="text-sky-300 font-bold">🩺【${unit.name}】</span>傷勢穩定，維持昏迷狀態。`, 'border-sky-500/60 bg-slate-900/70');
+      renderAllBattleUI();
+      setTimeout(() => { if (battleState.active && getCurrentUnit()?.uid === unit.uid) advanceTurnIndex(); }, 500);
+      return;
+    }
+
+    const dsDie = rollDie(20);
+    const total = dsDie;
+
+    if (dsDie === 20) {
+      unit.hp = 1;
+      unit.deathSaves = { success: 0, failure: 0 };
+      unit.isStabilized = false;
+      playSfx('heal');
+      updateD20Display(dsDie, `${unit.name} · 死亡豁免`, `1d20(20) 自然大成功！`, `奇蹟甦醒，恢復 1 HP！`, true, false);
+      spawnFloatingText(unit.x, unit.y, '奇蹟甦醒 +1 HP！', 'text-emerald-300');
+      addCombatLog(`<span class="text-emerald-300 font-black">🌟 死亡豁免大成功！【${unit.name}】擲出自然 20，奇蹟恢復 1 HP 並可立即行動！</span>`, 'border-emerald-400 bg-emerald-950/30');
+      battleState.moveAnchorPos = { x: unit.x, y: unit.y };
+      battleState.moveAnchorMove = unit.remainingMove;
+      selectActionMode('move');
+      return;
+    } else if (dsDie === 1) {
+      unit.deathSaves.failure += 2;
+      playSfx('hit');
+      updateD20Display(dsDie, `${unit.name} · 死亡豁免`, `1d20(1) 自然大失敗！`, `累積 2 次死亡豁免失敗 (${unit.deathSaves.failure}/3)`, false, true);
+      addCombatLog(`<span class="text-rose-400 font-bold">💀 死亡豁免大失敗！【${unit.name}】擲出 1，累積 2 次失敗（${unit.deathSaves.failure}/3）！</span>`, 'border-rose-500 bg-rose-950/35');
+    } else if (total >= 10) {
+      unit.deathSaves.success += 1;
+      playSfx('click');
+      updateD20Display(dsDie, `${unit.name} · 死亡豁免`, `1d20(${dsDie}) = ${total} (≥10)`, `死亡豁免成功 (${unit.deathSaves.success}/3)`, true, false);
+      addCombatLog(`<span class="text-sky-300 font-bold">🎲【${unit.name}】死亡豁免成功（${total}），進度：${unit.deathSaves.success}/3 成功。</span>`, 'border-sky-500 bg-slate-900/75');
+    } else {
+      unit.deathSaves.failure += 1;
+      playSfx('hit');
+      updateD20Display(dsDie, `${unit.name} · 死亡豁免`, `1d20(${dsDie}) = ${total} (<10)`, `死亡豁免失敗 (${unit.deathSaves.failure}/3)`, false, true);
+      addCombatLog(`<span class="text-rose-400 font-bold">🎲【${unit.name}】死亡豁免失敗（${total}），進度：${unit.deathSaves.failure}/3 失敗。</span>`, 'border-rose-500 bg-rose-950/30');
+    }
+
+    if (unit.deathSaves.success >= 3) {
+      unit.isStabilized = true;
+      addCombatLog(`<span class="text-emerald-300 font-bold">🩺【${unit.name}】累積 3 次死亡豁免成功，傷勢已穩定！</span>`, 'border-emerald-500 bg-slate-900/75');
+    } else if (unit.deathSaves.failure >= 3) {
+      unit.isDead = true;
+      addCombatLog(`<span class="text-rose-500 font-black">⚰️【${unit.name}】累積 3 次死亡豁免失敗，正式陣亡！</span>`, 'border-rose-600 bg-rose-950/50');
+    }
+
+    renderAllBattleUI();
+    if (checkBattleOutcome()) return;
+    setTimeout(() => { if (battleState.active && getCurrentUnit()?.uid === unit.uid) advanceTurnIndex(); }, 650);
+    return;
+  }
+
+  if (unit.statuses.some(s => s.stunned)) {
+    addCombatLog(`<span class="text-purple-300 font-bold">💫【${unit.name}】</span>受控制狀態影響，本回合無法行動。`, 'border-purple-500 bg-slate-900/75');
+    renderAllBattleUI();
+    setTimeout(() => {
+      if (battleState.active && getCurrentUnit()?.uid === unit.uid) {
+        advanceTurnIndex();
+      }
+    }, 550);
+    return;
+  }
+
+  battleState.moveAnchorPos = { x: unit.x, y: unit.y };
+  battleState.moveAnchorMove = unit.remainingMove;
+
+  if (unit.faction === 'player') {
+    battleState.selectedActionMode = 'move';
+    battleState.reachableTiles = computeReachableTiles(unit, unit.remainingMove);
+    battleState.validTargetTiles = [];
+    document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-shoe-prints"></i> <b>${unit.name}</b> 的回合：剩餘 <b>${formatMove(unit.remainingMove)}</b> 格可移動，或選擇下方技能／攻擊`;
+    renderAllBattleUI();
+  } else {
+    battleState.selectedActionMode = null;
+    battleState.reachableTiles = [];
+    battleState.validTargetTiles = [];
+    document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-skull text-rose-400"></i> 敵軍 <b>${unit.name}</b> 正在行動中...`;
+    renderAllBattleUI();
+    runGoblinAI(unit);
+  }
+}
+
+export function startBattle() {
+  if (prepState.activeHeroIds.length !== 4) {
+    showToast('請先選擇滿 4 名冒險者再進入地牢！');
+    return;
+  }
+
+  const oldOa = document.getElementById('dynamic-oa-overlay');
+  if (oldOa) oldOa.remove();
+
+  playSfx('dice');
+  document.getElementById('result-modal').classList.add('hidden');
+  document.getElementById('screen-prep').classList.add('hidden');
+  document.getElementById('screen-battle').classList.remove('hidden');
+  document.getElementById('combat-log-list').innerHTML = '';
+
+  const pillarPreset = PILLAR_PRESETS[Math.floor(Math.random() * PILLAR_PRESETS.length)];
+  const heroSpawns = [
+    { x: 3, y: 7 },
+    { x: 1, y: 9 },
+    { x: 2, y: 8 },
+    { x: 3, y: 10 }
+  ];
+
+  const units = [];
+  prepState.activeHeroIds.forEach((heroId, idx) => {
+    const tpl = HERO_TEMPLATES.find(h => h.id === heroId);
+    const pickedIds = prepState.selectedSkills[heroId] || tpl.defaultSkills;
+    const skills = tpl.skills
+      .filter(s => pickedIds.includes(s.id))
+      .map(s => ({ ...s, usedInEncounter: false }));
+    const spawn = heroSpawns[idx] || { x: 2, y: 6 + idx };
+
+    units.push({
+      ...tpl,
+      uid: `hero_${tpl.id}_${idx}`,
+      faction: 'player',
+      x: spawn.x,
+      y: spawn.y,
+      hp: tpl.maxHp,
+      remainingMove: tpl.move,
+      hasAction: true,
+      hasBonusAction: true,
+      hasReaction: true,
+      isDisengaged: false,
+      leveledSpellCastThisTurn: false,
+      colossusUsedThisTurn: false,
+      concentratingOn: null,
+      statuses: [],
+      deathSaves: { success: 0, failure: 0 },
+      isStabilized: false,
+      isDead: false,
+      tempHp: 0,
+      attackActionUsedThisTurn: false,
+      bonusActionSpellCastThisTurn: false,
+      hasTakenTurnThisCombat: false,
+      rageAttackedThisTurn: false,
+      rageTookDamageThisTurn: false,
+      spellSlots: tpl.spellSlots ? { ...tpl.spellSlots } : null,
+      resourcePool: tpl.resourcePool ? { ...tpl.resourcePool } : null,
+      skills,
+      initiative: rollDie(20) + (tpl.stats?.dex || 0)
+    });
+  });
+
+  const diffMeta = DIFFICULTY_PRESETS[prepState.difficulty] || DIFFICULTY_PRESETS.normal;
+  diffMeta.enemies.forEach((en, idx) => {
+    units.push({
+      ...en,
+      uid: `enemy_${en.templateId}_${idx}`,
+      faction: 'enemy',
+      hp: en.maxHp,
+      remainingMove: en.move,
+      hasAction: true,
+      hasBonusAction: true,
+      hasReaction: true,
+      isDisengaged: false,
+      concentratingOn: null,
+      statuses: [],
+      isDead: false,
+      tempHp: 0,
+      creatureType: en.creatureType || 'humanoid',
+      initiative: rollDie(20) + (en.stats?.dex || 0)
+    });
+  });
+
+  units.sort((a, b) => b.initiative - a.initiative);
+
+  battleState.active = true;
+  battleState.isAnimating = false;
+  battleState.round = 1;
+  battleState.turnIndex = 0;
+  battleState.units = units;
+  battleState.pillars = pillarPreset.map(p => ({ ...p }));
+  battleState.activeZones = [];
+  battleState.selectedActionMode = 'move';
+  battleState.reachableTiles = [];
+  battleState.validTargetTiles = [];
+  battleState.multiSelectState = null;
+  battleState.hoverTile = null;
+
+  document.getElementById('round-number').textContent = '1';
+  addCombatLog(
+    `<span class="text-amber-300 font-bold">⚔️ 戰鬥開始（${diffMeta.label}）！</span>${diffMeta.desc}，4 名冒險者對陣 ${diffMeta.enemies.length} 隻敵軍。`,
+    'border-amber-400 bg-amber-950/25'
+  );
+
+  startUnitTurn();
+}
+
+/* =====================================================================
+   四、動作模式切換、目標篩選與棋盤互動
+   ===================================================================== */
+export function canUseSkill(unit, skill) {
+  if (!unit || !skill) return false;
+  if (skill.type === 'passive') return false;
+  if (skill.type === 'action_surge' && unit.hasAction) return false;
+  if (skill.requiresAttackAction && !unit.attackActionUsedThisTurn) return false;
+  if (skill.requiresHit && !unit.lastAttackHitTargetUid) return false;
+  if (skill.type === 'wild_shape' && unit.wildShapeOriginal) {
+    return !skill.isBonusAction || unit.hasBonusAction;
+  }
+  if (unit.wildShapeOriginal && !['wild_shape', 'wolf_bite'].includes(skill.type)) return false;
+  if (skill.isFreeAction && skill.costType === 'encounter' && skill.usedInEncounter) return false;
+  if (!skill.isFreeAction) {
+    if (skill.isBonusAction && !unit.hasBonusAction) return false;
+    if (!skill.isBonusAction && !unit.hasAction) return false;
+  }
+
+  if (skill.type === 'frenzy_attack' && !unit.statuses.some(s => s.id === 'raging' || s.raging)) return false;
+  if (skill.type === 'wolf_bite' && !unit.statuses.some(s => s.id === 'wild_wolf' || s.wolfForm)) return false;
+
+  if (skill.costType === 'encounter' && skill.usedInEncounter) return false;
+  if (skill.costType === 'superiority') {
+    const cost = skill.diceCost || 1;
+    if (!unit.resourcePool || unit.resourcePool.current < cost) return false;
+  }
+  if (skill.costType === 'pool' && (!unit.resourcePool || unit.resourcePool.current <= 0)) return false;
+  const spiritualWeaponActive = skill.type === 'spiritual_weapon' &&
+    unit.statuses.some(s => s.id === 'spiritual_weapon');
+  const canTransferCurse = skill.type === 'hex_curse' &&
+    unit.concentratingOn?.name === skill.name &&
+    battleState.units.some(target =>
+      target.hp <= 0 && target.statuses.some(status => status.hexTarget && status.sourceUid === unit.uid)
+    );
+  if (skill.spellLevel && !spiritualWeaponActive && !canTransferCurse) {
+    const slotLevel = skill.slotLevel || skill.spellLevel;
+    if (!unit.spellSlots || (unit.spellSlots[slotLevel] || 0) <= 0) return false;
+    if (unit.bonusActionSpellCastThisTurn) return false;
+    if (skill.isBonusAction && unit.leveledSpellCastThisTurn) return false;
+  }
+  if (skill.slotLevel && !skill.spellLevel) {
+    if (!unit.spellSlots || (unit.spellSlots[skill.slotLevel] || 0) <= 0) return false;
+  }
+  return true;
+}
+
+export function computeValidTargetTiles(unit, mode) {
+  if (!unit) return [];
+  const tiles = [];
+
+  if (mode === 'move') return [];
+
+  if (mode === 'basic') {
+    const atk = unit.basicAttack;
+    if (!atk) return [];
+    for (let x = 0; x < BOARD_SIZE; x++) {
+      for (let y = 0; y < BOARD_SIZE; y++) {
+        const target = getUnitAt(x, y);
+        if (!target || target.faction === unit.faction) continue;
+        if (chebyshevDist(unit.x, unit.y, x, y) <= atk.range) {
+          if (atk.range <= 1 || atk.ignoreCover || hasLineOfSight(unit.x, unit.y, x, y)) {
+            tiles.push({ x, y });
+          }
+        }
+      }
+    }
+    return tiles;
+  }
+
+  if (mode && mode.startsWith('skill:')) {
+    const skillId = mode.slice(6);
+    const skill = unit.skills.find(s => s.id === skillId);
+    const continuingMultiSelect = battleState.multiSelectState?.skillId === skillId;
+    if (!skill || (!canUseSkill(unit, skill) && !continuingMultiSelect)) return [];
+
+    if (skill.type === 'teleport') {
+      for (let x = 0; x < BOARD_SIZE; x++) {
+        for (let y = 0; y < BOARD_SIZE; y++) {
+          if (isPillar(x, y) || getUnitAt(x, y)) continue;
+          if (chebyshevDist(unit.x, unit.y, x, y) <= skill.range) {
+            tiles.push({ x, y });
+          }
+        }
+      }
+      return tiles;
+    }
+
+    if (skill.type === 'heal' || skill.type === 'flat_heal' || skill.type === 'lay_on_hands') {
+      for (let x = 0; x < BOARD_SIZE; x++) {
+        for (let y = 0; y < BOARD_SIZE; y++) {
+          if (chebyshevDist(unit.x, unit.y, x, y) > skill.range) continue;
+          const hero = battleState.units.find(u => u.faction === 'player' && !u.isDead && u.x === x && u.y === y);
+          if (hero && hero.hp < hero.maxHp) {
+            tiles.push({ x, y });
+          }
+        }
+      }
+      return tiles;
+    }
+
+    if (skill.type === 'multi_buff') {
+      for (let x = 0; x < BOARD_SIZE; x++) {
+        for (let y = 0; y < BOARD_SIZE; y++) {
+          const ally = getUnitAt(x, y);
+          if (!ally || ally.faction !== unit.faction) continue;
+          if (skill.applyStatus?.mageArmor && ally.wearsArmor) continue;
+          if (chebyshevDist(unit.x, unit.y, x, y) <= skill.range && hasLineOfSight(unit.x, unit.y, x, y)) {
+            tiles.push({ x, y });
+          }
+        }
+      }
+      return tiles;
+    }
+
+    if (skill.type === 'spiritual_weapon' && unit.statuses.some(s => s.id === 'spiritual_weapon')) {
+      for (let x = 0; x < BOARD_SIZE; x++) {
+        for (let y = 0; y < BOARD_SIZE; y++) {
+          const target = getUnitAt(x, y);
+          if (target && target.faction !== unit.faction && chebyshevDist(unit.x, unit.y, x, y) <= skill.range) {
+            tiles.push({ x, y });
+          }
+        }
+      }
+      return tiles;
+    }
+
+    if (skill.type === 'buff') {
+      for (let x = 0; x < BOARD_SIZE; x++) {
+        for (let y = 0; y < BOARD_SIZE; y++) {
+          const ally = getUnitAt(x, y);
+          if (!ally || ally.faction !== unit.faction) continue;
+          if (skill.targetOtherOnly && ally.uid === unit.uid) continue;
+          if (skill.targetSelfOnly && ally.uid !== unit.uid) continue;
+          if (skill.targetSelfOrAlly && ally.uid !== unit.uid && chebyshevDist(unit.x, unit.y, x, y) > skill.range) continue;
+          if (!skill.targetSelfOnly && !skill.targetSelfOrAlly && chebyshevDist(unit.x, unit.y, x, y) > skill.range) continue;
+          if (ally.uid !== unit.uid && skill.requiresLineOfSight !== false && !hasLineOfSight(unit.x, unit.y, x, y)) continue;
+          tiles.push({ x, y });
+        }
+      }
+      return tiles;
+    }
+
+    if (skill.type === 'aoe_save' || skill.type === 'aoe_buff') {
+      for (let x = 0; x < BOARD_SIZE; x++) {
+        for (let y = 0; y < BOARD_SIZE; y++) {
+          if (x === unit.x && y === unit.y && (skill.aoeShape === 'cone15' || skill.aoeShape === 'cube15_self' || skill.aoeShape === 'line30')) continue;
+          if (chebyshevDist(unit.x, unit.y, x, y) <= skill.range) {
+            if (skill.range <= 1 || skill.ignoreCover || skill.aoeShape === 'cone15' || skill.aoeShape === 'cube15_self' || skill.aoeShape === 'line30' || hasLineOfSight(unit.x, unit.y, x, y)) {
+              tiles.push({ x, y });
+            }
+          }
+        }
+      }
+      return tiles;
+    }
+
+    if (skill.type === 'aoe_attack') {
+      for (let x = 0; x < BOARD_SIZE; x++) {
+        for (let y = 0; y < BOARD_SIZE; y++) {
+          if (chebyshevDist(unit.x, unit.y, x, y) <= (skill.range || 1)) {
+            tiles.push({ x, y });
+          }
+        }
+      }
+      return tiles;
+    }
+
+    for (let x = 0; x < BOARD_SIZE; x++) {
+      for (let y = 0; y < BOARD_SIZE; y++) {
+        const target = getUnitAt(x, y);
+        if (!target || target.faction === unit.faction) continue;
+        if (skill.targetCreatureType === 'humanoid' &&
+          target.faction !== 'player' && target.creatureType !== 'humanoid') continue;
+        if (chebyshevDist(unit.x, unit.y, x, y) <= skill.range) {
+          if (skill.range <= 1 || skill.ignoreCover || skill.type === 'shadow_strike' || hasLineOfSight(unit.x, unit.y, x, y)) {
+            tiles.push({ x, y });
+          }
+        }
+      }
+    }
+    return tiles;
+  }
+
+  return tiles;
+}
+
+export function selectActionMode(mode, allowDuringAnimation = false) {
+  if (!battleState.active || (battleState.isAnimating && !allowDuringAnimation)) return;
+  const unit = getCurrentUnit();
+  if (!unit || unit.faction !== 'player') return;
+
+  playSfx('click');
+  battleState.multiSelectState = null;
+
+  if (mode === 'std_dodge') {
+    if (!unit.hasAction) {
+      showToast('本回合主要動作已用盡，無法執行標準閃避！');
+      return;
+    }
+    unit.hasAction = false;
+    unit.statuses = unit.statuses.filter(s => s.id !== 'dodging');
+    unit.statuses.push({ id: 'dodging', name: '閃避姿態 (受攻劣勢)', duration: 1, incomingDisadvantage: true, dexSaveAdvantage: true });
+    playSfx('click');
+    spawnFloatingText(unit.x, unit.y, '閃避姿態！', 'text-amber-300');
+    addCombatLog(`<span class="text-amber-300 font-bold">🛡️【${unit.name}】</span>消耗主要動作執行<b>閃避 (Dodge)</b>，持續 1 輪敵人攻擊皆承受劣勢。`, 'border-amber-400 bg-slate-900/75');
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (mode === 'std_dash') {
+    if (!unit.hasAction) {
+      showToast('本回合主要動作已用盡，無法執行標準疾走！');
+      return;
+    }
+    unit.hasAction = false;
+    unit.remainingMove += unit.move;
+    playSfx('click');
+    spawnFloatingText(unit.x, unit.y, `疾走 +${unit.move}格`, 'text-sky-300');
+    addCombatLog(`<span class="text-sky-300 font-bold">💨【${unit.name}】</span>消耗主要動作執行<b>疾走 (Dash)</b>，移動力翻倍（額外獲得 <b>+${unit.move}</b> 格）！`, 'border-sky-400 bg-slate-900/75');
+    selectActionMode('move');
+    return;
+  }
+
+  if (mode === 'std_disengage') {
+    if (!unit.hasAction) {
+      showToast('本回合主要動作已用盡，無法執行標準撤離！');
+      return;
+    }
+    unit.hasAction = false;
+    unit.isDisengaged = true;
+    playSfx('click');
+    spawnFloatingText(unit.x, unit.y, '安全撤離', 'text-teal-300');
+    addCombatLog(`<span class="text-teal-300 font-bold">🏃【${unit.name}】</span>消耗主要動作執行<b>撤離 (Disengage)</b>，本回合移動不會觸發敵人借機攻擊。`, 'border-teal-400 bg-slate-900/75');
+    selectActionMode('move');
+    return;
+  }
+
+  if (mode === 'std_escape') {
+    const restrained = unit.statuses.find(status => status.rooted && status.escapeDc);
+    if (!unit.hasAction || !restrained) return;
+    unit.hasAction = false;
+    const die = rollDie(20);
+    const total = die + (unit.stats?.str || 0);
+    if (total >= restrained.escapeDc) {
+      unit.statuses = unit.statuses.filter(status => status !== restrained);
+      addCombatLog(`<span class="text-emerald-300 font-bold">⛓️【${unit.name}】</span>以力量檢定 ${total} 成功掙脫《${restrained.name}》（DC ${restrained.escapeDc}）。`, 'border-emerald-400 bg-slate-900/75');
+    } else {
+      addCombatLog(`<span class="text-rose-300 font-bold">⛓️【${unit.name}】</span>力量檢定 ${total} 未能掙脫《${restrained.name}》（DC ${restrained.escapeDc}）。`, 'border-rose-400 bg-slate-900/75');
+    }
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (mode === 'std_stand') {
+    const prone = unit.statuses.find(status => status.id === 'prone' || status.prone);
+    const movementCost = Math.ceil(unit.move / 2);
+    if (!prone || unit.remainingMove < movementCost) return;
+    unit.remainingMove -= movementCost;
+    if (prone.id === 'prone') {
+      unit.statuses = unit.statuses.filter(status => status !== prone);
+    } else {
+      prone.prone = false;
+      prone.meleeAdvantage = false;
+      prone.rangedAttackDisadvantage = false;
+    }
+    addCombatLog(`<span class="text-sky-300 font-bold">🧍【${unit.name}】</span>花費 ${movementCost} 格移動力站起身。`, 'border-sky-400 bg-slate-900/75');
+    selectActionMode('move');
+    return;
+  }
+
+  if (mode.startsWith('skill:')) {
+    const skillId = mode.slice(6);
+    const skill = unit.skills.find(s => s.id === skillId);
+    if (!skill) return;
+
+    if (!canUseSkill(unit, skill)) {
+      if (skill.type === 'frenzy_attack' && !unit.statuses.some(s => s.id === 'raging' || s.raging)) {
+        showToast('需先發動《進入狂暴》，先可使用《狂亂追擊》！');
+      } else if (skill.type === 'wolf_bite' && !unit.statuses.some(s => s.id === 'wild_wolf' || s.wolfForm)) {
+        showToast('需先發動《荒野形態：恐狼》，先可使用《恐狼撲咬》！');
+      } else if (skill.spellLevel && unit.leveledSpellCastThisTurn) {
+        showToast('5e 規則：同一回合最多只能施放 1 個環階法術（仍可用戲法或武器攻擊）！');
+      } else {
+        showToast('目前動作或資源不足，無法使用此技能！');
+      }
+      return;
+    }
+
+    if (skill.type === 'action_surge') {
+      consumeSkillResources(unit, skill);
+      unit.hasAction = true;
+      playSfx('heal');
+      spawnFloatingText(unit.x, unit.y, '動作如潮！+1 主要動作', 'text-amber-300');
+      addCombatLog(`<span class="text-amber-300 font-bold">⚡【${unit.name}】</span>發動《${skill.name}》，立即額外獲得 1 個主要動作！`, 'border-amber-400 bg-amber-950/30');
+      finishPlayerStep(unit);
+      return;
+    }
+
+    if (skill.type === 'self_heal') {
+      consumeSkillResources(unit, skill);
+      const rolled = rollDiceSet(skill.diceCount || 1, skill.diceSides || 10);
+      applyHealToUnit(unit, unit, rolled.total + (skill.healMod || 3), skill.name);
+      finishPlayerStep(unit);
+      return;
+    }
+
+    if (skill.type === 'disengage') {
+      consumeSkillResources(unit, skill);
+      unit.isDisengaged = true;
+      playSfx('click');
+      spawnFloatingText(unit.x, unit.y, '靈巧撤離', 'text-teal-300');
+      addCombatLog(`<span class="text-teal-300 font-bold">🏃【${unit.name}】</span>發動《${skill.name}》，本回合移動不會觸發敵人借機攻擊！`, 'border-teal-400 bg-slate-900/75');
+      selectActionMode('move', true);
+      return;
+    }
+
+    if (skill.type === 'dash') {
+      consumeSkillResources(unit, skill);
+      unit.remainingMove += unit.move;
+      playSfx('click');
+      spawnFloatingText(unit.x, unit.y, `疾走 +${unit.move}格`, 'text-sky-300');
+      addCombatLog(`<span class="text-sky-300 font-bold">💨【${unit.name}】</span>發動《${skill.name}》，額外獲得 +${unit.move} 格移動力！`, 'border-sky-400 bg-slate-900/75');
+      selectActionMode('move', true);
+      return;
+    }
+
+    if (skill.type === 'monk_step') {
+      const option = window.prompt('踏風步選擇：1 疾走、2 撤離。輸入 1 或 2：', '1');
+      if (!['1', '2'].includes(option)) return;
+      consumeSkillResources(unit, skill);
+      if (option === '1') unit.remainingMove += unit.move;
+      else unit.isDisengaged = true;
+      playSfx('click');
+      spawnFloatingText(unit.x, unit.y, option === '1' ? `踏風步 +${unit.move}格` : '踏風步：撤離', 'text-orange-300');
+      addCombatLog(`<span class="text-orange-300 font-bold">🌪️【${unit.name}】</span>發動《${skill.name}》，選擇${option === '1' ? '疾走' : '撤離'}。`, 'border-orange-400 bg-slate-900/75');
+      selectActionMode('move', true);
+      return;
+    }
+
+    if (skill.type === 'dodge') {
+      consumeSkillResources(unit, skill);
+      unit.statuses = unit.statuses.filter(s => s.id !== 'dodging');
+      unit.statuses.push({ id: 'dodging', name: '閃避姿態 (受攻劣勢)', duration: 1, incomingDisadvantage: true, dexSaveAdvantage: true });
+      playSfx('click');
+      spawnFloatingText(unit.x, unit.y, '戒備閃避！', 'text-amber-300');
+      addCombatLog(`<span class="text-amber-300 font-bold">🛡️【${unit.name}】</span>發動《${skill.name}》，持續 1 輪敵人攻擊皆承受劣勢。`, 'border-amber-400 bg-slate-900/75');
+      finishPlayerStep(unit);
+      return;
+    }
+
+    if (skill.type === 'buff' && skill.targetSelfOnly && skill.id === 'dr_wild_shape') {
+      if (unit.wildShapeOriginal) {
+        const original = unit.wildShapeOriginal;
+        Object.assign(unit, original);
+        unit.wildShapeOriginal = null;
+        unit.statuses = unit.statuses.filter(status => status.id !== 'wild_wolf');
+        unit.hasBonusAction = false;
+        addCombatLog(`<span class="text-teal-300 font-bold">🐺【${unit.name}】</span>以附贈動作解除荒野形態，恢復原本形態。`, 'border-teal-400 bg-slate-900/75');
+      } else {
+        consumeSkillResources(unit, skill);
+        unit.wildShapeOriginal = {
+          hp: unit.hp,
+          maxHp: unit.maxHp,
+          ac: unit.ac,
+          move: unit.move,
+          stats: unit.stats,
+          basicAttack: unit.basicAttack,
+          creatureType: unit.creatureType
+        };
+        unit.creatureType = 'beast';
+        unit.hp = 37;
+        unit.maxHp = 37;
+        unit.ac = 14;
+        unit.move = 10;
+        unit.stats = { str: 3, dex: 2, con: 2, int: -4, wis: 1, cha: -2 };
+        unit.basicAttack = {
+          id: 'dire_wolf_bite',
+          name: '恐狼撲咬',
+          type: 'attack',
+          range: 1,
+          atkMod: 5,
+          diceCount: 2,
+          diceSides: 6,
+          dmgMod: 3,
+          dmgType: '穿刺',
+          isWeaponAttack: true,
+          isWildWolfBite: true
+        };
+        unit.statuses.push({ id: 'wild_wolf', name: '🐺恐狼形態', duration: 99, sourceUid: unit.uid });
+        addCombatLog(`<span class="text-teal-300 font-bold">🐺【${unit.name}】</span>使用荒野形態變成恐狼（AC 14、HP 37、速度 50 呎）。`, 'border-teal-400 bg-slate-900/75');
+      }
+      finishPlayerStep(unit);
+      return;
+    }
+
+    if (skill.type === 'buff' && skill.targetSelfOnly) {
+      consumeSkillResources(unit, skill);
+      if (skill.applyStatus) {
+        unit.statuses = unit.statuses.filter(s => s.id !== skill.applyStatus.id);
+        unit.statuses.push({ ...skill.applyStatus, concentration: Boolean(skill.concentration), sourceUid: unit.uid });
+        if (skill.applyStatus.id === 'raging') {
+          unit.statuses.find(status => status.id === 'raging').rageJustStarted = true;
+          unit.rageAttackedThisTurn = false;
+          unit.rageTookDamageThisTurn = false;
+        }
+        if (skill.applyStatus.tempHp) {
+          unit.tempHp = Math.max(unit.tempHp || 0, skill.applyStatus.tempHp);
+        }
+        playSfx('heal');
+        spawnFloatingText(unit.x, unit.y, skill.applyStatus.name, 'text-amber-300');
+        addCombatLog(`<span class="text-amber-300 font-bold">🔥【${unit.name}】</span>發動《${skill.name}》（${skill.applyStatus.name}，${formatStatusDuration(skill.applyStatus)}）！`, 'border-amber-400 bg-amber-950/30');
+      }
+      finishPlayerStep(unit);
+      return;
+    }
+
+    if (['hail_of_thorns', 'ensnaring_strike', 'thunderous_smite'].includes(skill.type)) {
+      consumeSkillResources(unit, skill);
+      const preparedStatus = skill.type === 'thunderous_smite'
+        ? skill.applyStatus
+        : {
+            id: `${skill.type}_ready`,
+            name: `${skill.name}（待觸發）`,
+            duration: 99,
+            preparedSkillId: skill.id,
+            saveStat: skill.saveStat,
+            saveDc: skill.saveDc,
+            aoeShape: skill.aoeShape,
+            diceCount: skill.diceCount,
+            diceSides: skill.diceSides,
+            dmgType: skill.dmgType,
+            halfOnSave: skill.halfOnSave,
+            applyStatus: skill.applyStatus
+          };
+      unit.statuses = unit.statuses.filter(status => status.id !== preparedStatus.id);
+      unit.statuses.push({ ...preparedStatus, concentration: Boolean(skill.concentration), sourceUid: unit.uid });
+      spawnFloatingText(unit.x, unit.y, preparedStatus.name, 'text-amber-300');
+      addCombatLog(
+        `<span class="text-amber-300 font-bold">✨【${unit.name}】</span>準備《${skill.name}》；效果將於下次符合條件的武器命中時觸發。`,
+        'border-amber-400 bg-amber-950/25'
+      );
+      finishPlayerStep(unit);
+      return;
+    }
+  }
+
+  if (mode === 'basic' && !unit.hasAction) {
+    showToast('本回合主要動作已用盡！');
+    return;
+  }
+
+  battleState.selectedActionMode = mode;
+  if (mode === 'move') {
+    battleState.reachableTiles = computeReachableTiles(unit, unit.remainingMove);
+    battleState.validTargetTiles = [];
+    document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-shoe-prints"></i> <b>${unit.name}</b>：點擊藍色高亮格子移動（剩餘 <b>${formatMove(unit.remainingMove)}</b> 格），或選擇技能／動作`;
+  } else {
+    battleState.reachableTiles = [];
+    battleState.validTargetTiles = computeValidTargetTiles(unit, mode);
+    const skillObj = mode.startsWith('skill:') ? unit.skills.find(s => `skill:${s.id}` === mode) : null;
+    const label = mode === 'basic' ? unit.basicAttack.name : (skillObj?.name || '技能');
+    const shapeTag = skillObj?.aoeShape ? `（${getAoeShapeLabel(skillObj.aoeShape)}）` : '';
+    if (battleState.validTargetTiles.length === 0) {
+      showToast(`【${label}】目前射程與視線內沒有合法目標！`);
+    }
+    document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-crosshairs text-rose-400"></i> <b>${label}</b>${shapeTag}：滑鼠懸停預覽範圍，點擊高亮格施放`;
+  }
+  renderAllBattleUI();
+}
+
+export function undoPlayerMove() {
+  if (!battleState.active || battleState.isAnimating) return;
+  const unit = getCurrentUnit();
+  if (!unit || unit.faction !== 'player' || !battleState.moveAnchorPos) return;
+  if (unit.x === battleState.moveAnchorPos.x && unit.y === battleState.moveAnchorPos.y) return;
+
+  playSfx('click');
+  unit.x = battleState.moveAnchorPos.x;
+  unit.y = battleState.moveAnchorPos.y;
+  unit.remainingMove = battleState.moveAnchorMove;
+  showToast('已撤銷本段移動並恢復移動力！');
+  selectActionMode('move');
+}
+
+export function consumeSkillResources(unit, skill) {
+  if (!unit || !skill) return;
+  if (!skill.isFreeAction) {
+    if (skill.isBonusAction) unit.hasBonusAction = false;
+    else unit.hasAction = false;
+  }
+  if (skill.costType === 'encounter') {
+    skill.usedInEncounter = true;
+  }
+  if (skill.costType === 'superiority' && unit.resourcePool) {
+    unit.resourcePool.current = Math.max(0, unit.resourcePool.current - (skill.diceCost || 1));
+  }
+  if (skill.costType === 'pool' && unit.resourcePool) {
+    unit.resourcePool.current = Math.max(0, unit.resourcePool.current - (skill.poolCost || 1));
+  }
+  if ((skill.spellLevel || skill.slotLevel) && unit.spellSlots) {
+    const slotLevel = skill.slotLevel || skill.spellLevel;
+    unit.spellSlots[slotLevel] = Math.max(0, (unit.spellSlots[slotLevel] || 0) - 1);
+  }
+  if (skill.spellLevel) {
+    unit.leveledSpellCastThisTurn = true;
+  }
+  if (skill.isSpell && skill.isBonusAction) unit.bonusActionSpellCastThisTurn = true;
+  if (skill.concentration) {
+    battleState.units.forEach(u => {
+      u.statuses = u.statuses.filter(s => s.sourceUid !== unit.uid || !s.concentration);
+    });
+    battleState.activeZones = battleState.activeZones.filter(z => z.casterUid !== unit.uid);
+    unit.concentratingOn = { name: skill.name };
+  }
+  battleState.moveAnchorPos = { x: unit.x, y: unit.y };
+  battleState.moveAnchorMove = unit.remainingMove;
+}
+
+export function finishPlayerStep(unit) {
+  if (!battleState.active || !unit) return;
+  if (checkBattleOutcome()) return;
+  if (unit.hp <= 0 || unit.isDead) {
+    endCurrentUnitTurn();
+    return;
+  }
+  battleState.multiSelectState = null;
+
+  const usableBonusSkills = (unit.skills || []).filter(sk => sk.isBonusAction && canUseSkill(unit, sk));
+  const usableFreeSkills = (unit.skills || []).filter(sk => sk.isFreeAction && canUseSkill(unit, sk));
+  const usableMainSkills = unit.hasAction ? (unit.skills || []).filter(sk => !sk.isBonusAction && !sk.isFreeAction && canUseSkill(unit, sk)) : [];
+  const canStillMove = unit.remainingMove >= 1 && !unit.statuses.some(s => s.rooted);
+  const isInstantSelfSkill = (sk) => sk.targetSelfOnly || ['action_surge', 'self_heal', 'disengage', 'dash', 'monk_step', 'dodge'].includes(sk.type);
+
+  const targetedCandidates = [];
+  if (unit.hasAction) {
+    usableMainSkills.forEach(sk => {
+      if (!isInstantSelfSkill(sk)) targetedCandidates.push({ mode: `skill:${sk.id}`, name: sk.name });
+    });
+    if (unit.basicAttack) {
+      targetedCandidates.push({ mode: 'basic', name: unit.basicAttack.name });
+    }
+  }
+  usableBonusSkills.forEach(sk => {
+    if (!isInstantSelfSkill(sk)) targetedCandidates.push({ mode: `skill:${sk.id}`, name: sk.name });
+  });
+  usableFreeSkills.forEach(sk => {
+    if (!isInstantSelfSkill(sk)) targetedCandidates.push({ mode: `skill:${sk.id}`, name: sk.name });
+  });
+
+  for (const cand of targetedCandidates) {
+    const targets = computeValidTargetTiles(unit, cand.mode);
+    if (targets.length > 0) {
+      battleState.selectedActionMode = cand.mode;
+      battleState.reachableTiles = [];
+      battleState.validTargetTiles = targets;
+      document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-bolt text-amber-300"></i> 自動切換至可用行動 <b>${cand.name}</b>：點擊高亮目標施放，或切換移動／結束回合`;
+      renderAllBattleUI();
+      return;
+    }
+  }
+
+  const instantSelfCandidates = [
+    ...(unit.hasAction ? usableMainSkills.filter(isInstantSelfSkill) : []),
+    ...usableBonusSkills.filter(isInstantSelfSkill),
+    ...usableFreeSkills.filter(isInstantSelfSkill)
+  ];
+  if (instantSelfCandidates.length > 0) {
+    const nextSelf = instantSelfCandidates[0];
+    if (canStillMove) {
+      selectActionMode('move', true);
+      document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-sparkles text-amber-300"></i> 剩餘 <b>${formatMove(unit.remainingMove)}</b> 格可移動，或點擊下方可用技能 <b>${nextSelf.name}</b>`;
+    } else {
+      battleState.selectedActionMode = null;
+      battleState.reachableTiles = [];
+      battleState.validTargetTiles = [];
+      document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-sparkles text-amber-300"></i> 尚可點擊發動 <b>${nextSelf.name}</b>，或按「結束本回合」`;
+      renderAllBattleUI();
+    }
+    return;
+  }
+
+  if (canStillMove) {
+    selectActionMode('move', true);
+    return;
+  }
+
+  battleState.selectedActionMode = null;
+  battleState.reachableTiles = [];
+  battleState.validTargetTiles = [];
+  document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-circle-check text-emerald-400"></i> <b>${unit.name}</b> 本回合所有行動已完成，自動進入下一位行動者...`;
+  renderAllBattleUI();
+  setTimeout(() => {
+    if (battleState.active && getCurrentUnit()?.uid === unit.uid) {
+      advanceTurnIndex();
+    }
+  }, 420);
+}
+
+export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', isCrit = false, sourceLabel = '') {
+  if (!target || target.isDead) return 0;
+  let finalDmg = Math.max(0, Math.floor(rawDmg));
+  if (target.statuses.some(s => s.id === 'raging')) target.rageTookDamageThisTurn = true;
+
+  const physTypes = ['揮砍', '穿刺', '鈍擊', '物理'];
+  if (physTypes.includes(dmgType) && target.statuses.some(s => s.physResist)) {
+    finalDmg = Math.floor(finalDmg / 2);
+  }
+
+  if (target.faction === 'player' && target.hp <= 0) {
+    const failAdd = isCrit ? 2 : 1;
+    target.deathSaves.failure += failAdd;
+    playSfx('hit');
+    spawnFloatingText(target.x, target.y, `瀕死受擊 +${failAdd} 失敗`, 'text-rose-500');
+    addCombatLog(`<span class="text-rose-400 font-bold">💀【${target.name}】</span>在瀕死狀態下受擊，累積 ${failAdd} 次死亡豁免失敗（${target.deathSaves.failure}/3）！`, 'border-rose-500 bg-rose-950/35');
+    if (target.deathSaves.failure >= 3) {
+      target.isDead = true;
+      addCombatLog(`<span class="text-rose-500 font-black">⚰️【${target.name}】已陣亡！</span>`, 'border-rose-600 bg-rose-950/50');
+    }
+    return finalDmg;
+  }
+
+  const absorbedByTempHp = Math.min(target.tempHp || 0, finalDmg);
+  target.tempHp = Math.max(0, (target.tempHp || 0) - absorbedByTempHp);
+  const hpDamage = finalDmg - absorbedByTempHp;
+  const hpBeforeDamage = target.hp;
+  target.hp = Math.max(0, target.hp - hpDamage);
+  if (target.hp <= 0 && target.wildShapeOriginal) {
+    const excessDamage = Math.max(0, hpDamage - hpBeforeDamage);
+    const original = target.wildShapeOriginal;
+    Object.assign(target, original);
+    target.wildShapeOriginal = null;
+    target.hp = Math.max(0, original.hp - excessDamage);
+    target.statuses = target.statuses.filter(status => status.id !== 'wild_wolf');
+    addCombatLog(`<span class="text-teal-300 font-bold">🐺【${target.name}】</span>恐狼形態生命值歸零，恢復原本形態；${excessDamage ? `剩餘 ${excessDamage} 傷害傳遞至本體。` : ''}`, 'border-teal-400 bg-slate-900/75');
+  }
+  playSfx(isCrit ? 'crit' : 'hit');
+  spawnFloatingText(target.x, target.y, `${isCrit ? '暴擊 ' : ''}-${finalDmg}`, isCrit ? 'text-amber-300' : 'text-rose-400');
+
+  if (target.hp > 0 && target.concentratingOn) {
+    const conDc = Math.max(10, Math.floor(finalDmg / 2));
+    const conDie = rollDie(20);
+    const conMod = target.stats?.con || 0;
+    const conBless = target.statuses.some(s => s.blessDice) ? rollDie(4) : 0;
+    const conInspireIdx = target.statuses.findIndex(s => s.inspireDice);
+    const conInspire = conInspireIdx >= 0 ? rollDie(6) : 0;
+    if (conInspireIdx >= 0) target.statuses.splice(conInspireIdx, 1);
+    const conTotal = conDie + conMod + conBless + conInspire;
+    if (conTotal < conDc) {
+      const lostSpell = target.concentratingOn.name;
+      target.concentratingOn = null;
+      battleState.units.forEach(u => {
+        u.statuses = u.statuses.filter(s => s.sourceUid !== target.uid || !s.concentration);
+      });
+      battleState.activeZones = battleState.activeZones.filter(z => z.casterUid !== target.uid);
+      addCombatLog(`<span class="text-amber-400 font-bold">💔【${target.name}】</span>體質專注檢定失敗（${conTotal} vs DC ${conDc}），中斷了《${lostSpell}》！`, 'border-amber-500 bg-slate-900/80');
+    } else {
+      addCombatLog(`<span class="text-sky-300">🛡️【${target.name}】</span>通過體質專注檢定（${conTotal} vs DC ${conDc}），維持《${target.concentratingOn.name}》。`, 'border-slate-700 bg-slate-900/60');
+    }
+  }
+
+  if (target.hp > 0) {
+    const damageSaveStatus = target.statuses.find(status => status.saveOnDamage);
+    if (damageSaveStatus) {
+      const firstDie = rollDie(20);
+      const secondDie = rollDie(20);
+      const die = Math.max(firstDie, secondDie);
+      const statMod = target.stats?.[damageSaveStatus.repeatSave] || 0;
+      const blessVal = target.statuses.some(status => status.blessDice) ? rollDie(4) : 0;
+      const inspireIdx = target.statuses.findIndex(status => status.inspireDice);
+      const inspireVal = inspireIdx >= 0 ? rollDie(6) : 0;
+      if (inspireIdx >= 0) target.statuses.splice(inspireIdx, 1);
+      const total = die + statMod + blessVal + inspireVal;
+      if (total >= damageSaveStatus.saveDc) {
+        target.statuses = target.statuses.filter(status => status !== damageSaveStatus);
+        const caster = battleState.units.find(unit => unit.uid === damageSaveStatus.sourceUid);
+        if (caster) endConcentration(caster);
+        addCombatLog(`<span class="text-emerald-300 font-bold">✨【${target.name}】</span>受傷後以優勢進行感知豁免（${total} vs DC ${damageSaveStatus.saveDc}），成功終止《${damageSaveStatus.name}》。`, 'border-emerald-400 bg-slate-900/75');
+      }
+    }
+  }
+
+  if (target.hp <= 0) {
+    target.concentratingOn = null;
+    battleState.units.forEach(unit => {
+      unit.statuses = unit.statuses.filter(status => status.sourceUid !== target.uid || !status.concentration);
+    });
+    battleState.activeZones = battleState.activeZones.filter(z => z.casterUid !== target.uid);
+    if (target.faction === 'player') {
+      target.deathSaves = { success: 0, failure: 0 };
+      target.isStabilized = false;
+      addCombatLog(`<span class="text-rose-400 font-black">🩸【${target.name}】生命值歸零倒地瀕死！</span>（每回合需進行死亡豁免，或由隊友治療拉起）`, 'border-rose-500 bg-rose-950/40');
+    } else {
+      target.isDead = true;
+      addCombatLog(`<span class="text-emerald-300 font-bold">💀【${target.name}】</span>被${sourceLabel}擊倒並退場！`, 'border-emerald-500 bg-slate-900/80');
+    }
+  }
+  return finalDmg;
+}
+
+export function applyHealToUnit(healer, target, amount, skillName = '治療') {
+  if (!target || target.isDead) return 0;
+  const healVal = Math.max(1, Math.floor(amount));
+  const wasDowned = target.faction === 'player' && target.hp <= 0;
+  target.hp = Math.min(target.maxHp, target.hp + healVal);
+  if (wasDowned) {
+    target.deathSaves = { success: 0, failure: 0 };
+    target.isStabilized = false;
+  }
+  playSfx('heal');
+  spawnFloatingText(target.x, target.y, `+${healVal} HP`, 'text-emerald-300');
+  addCombatLog(
+    `<span class="text-emerald-300 font-bold">💚【${healer.name}】</span>施放《${skillName}》，為【${target.name}】恢復 <b>${healVal}</b> 點生命值${wasDowned ? '並使其重返戰鬥' : ''}（${target.hp}/${target.maxHp}）！`,
+    'border-emerald-400 bg-emerald-950/25'
+  );
+  return healVal;
+}
+
+function applyOpenHandTechnique(caster, target, skill) {
+  const choice = window.prompt('開掌法選擇：1 倒地、2 推離 15 呎、3 直到你下回合結束前不能使用反應。輸入 1、2 或 3：', '1');
+  if (!['1', '2', '3'].includes(choice)) return;
+  if (choice === '3') {
+    target.statuses = target.statuses.filter(status => status.id !== 'no_reactions');
+    target.statuses.push({ id: 'no_reactions', name: '無法使用反應', duration: 2, sourceUid: caster.uid });
+    target.hasReaction = false;
+    return;
+  }
+  const effect = choice === '1'
+    ? {
+        saveStat: 'dex',
+        applyStatus: { id: 'prone', name: '倒地', duration: 1, meleeAdvantage: true, rangedAttackDisadvantage: true }
+      }
+    : { saveStat: 'str', pushDistance: 3 };
+  applySavingEffectOnTarget(caster, target, {
+    name: '開掌法',
+    ...effect,
+    saveDc: skill.saveDc,
+    diceCount: 0
+  });
+}
+
+export function resolveSingleAttack(attacker, target, spec, forceAdv = false, isSneakEligible = false) {
+  if (!attacker || !target || target.isDead || target.hp <= 0) return { hit: false, crit: false, dmg: 0 };
+  if (attacker.statuses.some(s => s.id === 'raging') && target.faction !== attacker.faction) {
+    attacker.rageAttackedThisTurn = true;
+  }
+
+  const dist = chebyshevDist(attacker.x, attacker.y, target.x, target.y);
+  const isMelee = (spec.range || 1) <= 1 && dist <= 1;
+  const isWeaponAttack = spec.isWeaponAttack ??
+    (!spec.isRangedSpell && !['auto_hit', 'multi_attack', 'twinned_attack', 'aoe_save', 'aoe_attack', 'save_dmg', 'save_status'].includes(spec.type));
+  const cov = (isMelee || spec.ignoreCover) ? { coverBonus: 0, coverName: '無掩體' } : evaluateLineAndCover(attacker.x, attacker.y, target.x, target.y);
+
+  const effectiveAC = getEffectiveAC(target) + cov.coverBonus;
+
+  let hasAdv = Boolean(forceAdv);
+  let hasDisadv = false;
+
+  if (attacker.statuses.some(s => s.attackDisadvantage)) hasDisadv = true;
+  if (target.statuses.some(s => s.incomingDisadvantage)) hasDisadv = true;
+  if (target.statuses.some(s => s.incomingAdvantage)) hasAdv = true;
+  if (isMelee && target.statuses.some(s => s.meleeAdvantage)) hasAdv = true;
+  if (!isMelee && target.statuses.some(s => s.rangedAttackDisadvantage)) hasDisadv = true;
+  if (isMelee && attacker.statuses.some(s => s.recklessAdvantage)) hasAdv = true;
+  if (attacker.statuses.some(status => status.id === 'wild_wolf') &&
+    battleState.units.some(ally =>
+      ally.uid !== attacker.uid && ally.faction === attacker.faction && !ally.isDead && ally.hp > 0 &&
+      chebyshevDist(ally.x, ally.y, target.x, target.y) <= 1
+    )) hasAdv = true;
+  if (attacker.assassin && !target.hasTakenTurnThisCombat) hasAdv = true;
+  if (target.statuses.some(s => s.nextAttackDisadvantage)) {
+    hasDisadv = true;
+    target.statuses = target.statuses.filter(s => !s.nextAttackDisadvantage);
+  }
+
+  const guidedIdx = target.statuses.findIndex(s => s.nextAttackAdvantage);
+  if (guidedIdx >= 0) {
+    hasAdv = true;
+    target.statuses.splice(guidedIdx, 1);
+  }
+
+  const d1 = rollDie(20);
+  const d2 = rollDie(20);
+  let chosenDie = d1;
+  let advNote = '';
+
+  if (hasAdv && !hasDisadv) {
+    chosenDie = Math.max(d1, d2);
+    advNote = ` [優勢:${d1},${d2}]`;
+  } else if (hasDisadv && !hasAdv) {
+    chosenDie = Math.min(d1, d2);
+    advNote = ` [劣勢:${d1},${d2}]`;
+  }
+
+  const atkBonusStatus = attacker.statuses.reduce((acc, s) =>
+    acc + (s.atkBonus || 0) + (s.atkBonusFromCha ? (attacker.stats?.cha || 0) : 0), 0);
+  const blessVal = attacker.statuses.some(s => s.blessDice) ? rollDie(4) : 0;
+  const inspireIdx = attacker.statuses.findIndex(s => s.inspireDice);
+  const inspireVal = inspireIdx >= 0 ? rollDie(6) : 0;
+  if (inspireIdx >= 0) attacker.statuses.splice(inspireIdx, 1);
+  const totalAtk = chosenDie + (spec.atkMod || 0) + atkBonusStatus + blessVal + inspireVal;
+
+  const critThreshold = attacker.critMin || 20;
+  const isCrit = chosenDie >= critThreshold || (isMelee && target.statuses.some(s => s.meleeAutoCrit));
+  const isHit = chosenDie !== 1 && (isCrit || totalAtk >= effectiveAC);
+
+  const isPlayerAttacker = attacker.faction === 'player';
+  const totalMod = (spec.atkMod || 0) + atkBonusStatus;
+  const bonusBreakdown = [
+    `1d20(${chosenDie})${advNote}`,
+    totalMod >= 0 ? `+${totalMod}` : `${totalMod}`,
+    blessVal ? `+祝福1d4(${blessVal})` : '',
+    inspireVal ? `+激勵1d6(${inspireVal})` : ''
+  ].filter(Boolean).join(' ');
+
+  if (!isHit) {
+    if (attacker.faction === 'player') {
+      attacker.lastAttackHitTargetUid = null;
+      attacker.lastAttackWasCrit = false;
+    }
+    playSfx('click');
+    updateD20Display(
+      isPlayerAttacker ? chosenDie : totalAtk,
+      `${attacker.name} · ${spec.name}`,
+      isPlayerAttacker ? `${bonusBreakdown} = ${totalAtk} vs AC ${effectiveAC}` : `最終命中檢定：${totalAtk} vs AC ${effectiveAC}`,
+      `未命中（${cov.coverName}）`,
+      false,
+      true
+    );
+    spawnFloatingText(target.x, target.y, '未命中', 'text-slate-400');
+    if (isPlayerAttacker) {
+      addCombatLog(
+        `<span class="text-sky-300 font-bold">⚔️【${attacker.name}】</span>《${spec.name}》攻擊【${target.name}】：<code class="text-amber-200">${bonusBreakdown}</code> = <b>${totalAtk}</b>（vs AC ${effectiveAC}${cov.coverBonus ? `含${cov.coverName}+${cov.coverBonus}` : ''}），未命中。`,
+        'border-slate-700 bg-slate-900/60'
+      );
+    } else {
+      addCombatLog(
+        `<span class="text-slate-300">⚔️【${attacker.name}】</span>使用《${spec.name}》攻擊【${target.name}】，命中檢定結果 <b>${totalAtk}</b>（vs AC ${effectiveAC}${cov.coverBonus ? `含${cov.coverName}+${cov.coverBonus}` : ''}），未命中。`,
+        'border-slate-700 bg-slate-900/60'
+      );
+    }
+    return { hit: false, crit: false, dmg: 0 };
+  }
+
+  const mult = isCrit ? 2 : 1;
+  const baseRoll = rollDiceSet((spec.diceCount || 1) * mult, spec.diceSides || 6);
+  let extraDmg = 0;
+  let hexDamage = 0;
+  const dmgParts = [`${(spec.diceCount || 1) * mult}d${spec.diceSides || 6}(${baseRoll.rolls.join('+')})`];
+
+  if (spec.extraDice) {
+    const exR = rollDiceSet(spec.extraDice.count * mult, spec.extraDice.sides);
+    extraDmg += exR.total;
+    dmgParts.push(`+${spec.extraDice.count * mult}d${spec.extraDice.sides}(${exR.rolls.join('+')})${spec.extraDmgType || ''}`);
+  }
+
+  if (spec.type === 'sneak_attack' || spec.type === 'shadow_strike') {
+    const allyAdjacent = battleState.units.some(u =>
+      u.faction === attacker.faction && u.uid !== attacker.uid && !u.isDead && u.hp > 0 &&
+      chebyshevDist(u.x, u.y, target.x, target.y) <= 1
+    );
+    if (!attacker.sneakAttackUsedThisTurn && !hasDisadv && (isSneakEligible || hasAdv || allyAdjacent)) {
+      const snkR = rollDiceSet((attacker.sneakDiceCount || 2) * mult, 6);
+      extraDmg += snkR.total;
+      dmgParts.push(`+偷襲${(attacker.sneakDiceCount || 2) * mult}d6(${snkR.rolls.join('+')})`);
+      attacker.sneakAttackUsedThisTurn = true;
+    }
+  }
+
+  if (attacker.colossusSlayer && !attacker.colossusUsedThisTurn && target.hp < target.maxHp) {
+    attacker.colossusUsedThisTurn = true;
+    const colR = rollDiceSet(1 * mult, 8);
+    extraDmg += colR.total;
+    dmgParts.push(`+巨像${1 * mult}d8(${colR.rolls.join('+')})`);
+  }
+
+  if (target.statuses.some(s =>
+    s.hexTarget && s.sourceUid === attacker.uid && (!s.weaponOnly || isWeaponAttack)
+  )) {
+    const hexR = rollDiceSet(1 * mult, 6);
+    if (target.statuses.some(status => status.id === 'hexed' && status.sourceUid === attacker.uid)) {
+      hexDamage += hexR.total;
+    } else {
+      extraDmg += hexR.total;
+    }
+    dmgParts.push(`+印記${1 * mult}d6(${hexR.rolls.join('+')})`);
+  }
+
+  const rageBonus = isMelee ? attacker.statuses.reduce((acc, s) => acc + (s.rageDmgBonus || 0), 0) : 0;
+  if (spec.dmgMod) dmgParts.push(spec.dmgMod > 0 ? `+${spec.dmgMod}` : `${spec.dmgMod}`);
+  if (rageBonus) dmgParts.push(`+狂暴${rageBonus}`);
+
+  const rawTotal = baseRoll.total + extraDmg + (spec.dmgMod || 0) + rageBonus;
+  const hadAgathysTempHp = (target.tempHp || 0) > 0 &&
+    target.statuses.some(s => s.id === 'agathys' && s.thornsDmg);
+  let applied = applyDamageToUnit(attacker, target, rawTotal, spec.dmgType || '物理', isCrit, `《${skillOrName(spec)}》`);
+  if (hexDamage > 0 && target.hp > 0 && !target.isDead) {
+    applied += applyDamageToUnit(attacker, target, hexDamage, '死靈', false, '《妖火詛咒》');
+  }
+  if (attacker.faction === 'player') {
+    attacker.lastAttackHitTargetUid = target.uid;
+    attacker.lastAttackWasCrit = isCrit;
+  }
+
+  if (spec.applyStatusOnHit && target.hp > 0 && !target.isDead) {
+    target.statuses = target.statuses.filter(s => s.id !== spec.applyStatusOnHit.id);
+    target.statuses.push({ ...spec.applyStatusOnHit, sourceUid: attacker.uid });
+  }
+
+  if (isWeaponAttack) {
+    const preparedEnsnaring = attacker.statuses.find(status => status.id === 'ensnaring_strike_ready');
+    if (preparedEnsnaring) {
+      attacker.statuses = attacker.statuses.filter(status => status.id !== preparedEnsnaring.id);
+      if (target.hp > 0 && !target.isDead) {
+        const saveResult = applySavingEffectOnTarget(attacker, target, {
+          name: '誘捕打擊',
+          saveStat: 'str',
+          saveDc: preparedEnsnaring.saveDc,
+          diceCount: 0,
+          concentration: true,
+          applyStatus: {
+            ...preparedEnsnaring.applyStatus,
+            incomingAdvantage: true,
+            dexSaveDisadvantage: true,
+            periodicDamage: { count: 1, sides: 6, type: '穿刺' }
+          }
+        });
+        if (saveResult.saved) endConcentration(attacker);
+      }
+    }
+
+    const preparedSmite = isMelee && attacker.statuses.find(status => status.id === 'thunderous_smite_ready');
+    if (preparedSmite) {
+      attacker.statuses = attacker.statuses.filter(status => status.id !== preparedSmite.id);
+      if (target.hp > 0 && !target.isDead) {
+        const smiteRoll = rollDiceSet(preparedSmite.extraDice.count * mult, preparedSmite.extraDice.sides);
+        applyDamageToUnit(attacker, target, smiteRoll.total, '雷鳴', isCrit, '《雷鳴斬》');
+        applySavingEffectOnTarget(attacker, target, {
+          name: '雷鳴斬',
+          saveStat: preparedSmite.saveStat,
+          saveDc: preparedSmite.saveDc,
+          diceCount: 0,
+          applyStatus: { id: 'prone', name: '倒地', duration: 1, meleeAdvantage: true, rangedAttackDisadvantage: true, pushDistance: 2 }
+        });
+        endConcentration(attacker);
+      }
+    }
+
+    const preparedThorns = !isMelee && attacker.statuses.find(status => status.id === 'hail_of_thorns_ready');
+    if (preparedThorns) {
+      attacker.statuses = attacker.statuses.filter(status => status.id !== preparedThorns.id);
+      const sharedDamage = rollDiceSet(preparedThorns.diceCount, preparedThorns.diceSides);
+      battleState.units.forEach(victim => {
+        if (victim.uid === attacker.uid || victim.isDead || victim.hp <= 0 ||
+          chebyshevDist(target.x, target.y, victim.x, victim.y) > 1) return;
+        applySavingEffectOnTarget(attacker, victim, {
+          name: '荊棘之雹',
+          saveStat: preparedThorns.saveStat,
+          saveDc: preparedThorns.saveDc,
+          diceCount: preparedThorns.diceCount,
+          diceSides: preparedThorns.diceSides,
+          dmgType: preparedThorns.dmgType,
+          halfOnSave: preparedThorns.halfOnSave
+        }, 0, sharedDamage);
+      });
+      endConcentration(attacker);
+    }
+  }
+
+  if (isMelee && hadAgathysTempHp) {
+    const thorns = target.statuses.reduce((acc, s) => acc + (s.thornsDmg || 0), 0);
+    if (thorns > 0) {
+      applyDamageToUnit(target, attacker, thorns, '冷凍', false, '《阿加西斯之鎧反傷》');
+      addCombatLog(`<span class="text-cyan-300 font-bold">❄️【${target.name}】</span>的寒冰護鎧反彈 <b>${thorns}</b> 點冷凍傷害予【${attacker.name}】！`, 'border-cyan-400 bg-slate-900/75');
+    }
+  }
+
+  updateD20Display(
+    isPlayerAttacker ? chosenDie : totalAtk,
+    `${attacker.name} · ${spec.name}`,
+    isPlayerAttacker ? `${bonusBreakdown} = ${totalAtk} vs AC ${effectiveAC}` : `最終命中檢定：${totalAtk} vs AC ${effectiveAC}`,
+    `${isCrit ? '自然暴擊！' : '命中！'}造成 ${applied} 點${spec.dmgType || '物理'}傷害`,
+    true,
+    false
+  );
+
+  if (isPlayerAttacker) {
+    addCombatLog(
+      `<span class="text-amber-300 font-bold">⚔️【${attacker.name}】</span>《${spec.name}》${isCrit ? '<span class="text-amber-300 font-black">暴擊</span>' : '命中'}【${target.name}】！命中：<code class="text-sky-200">${bonusBreakdown}</code> = <b>${totalAtk}</b>（vs AC ${effectiveAC}）；傷害：<code class="text-amber-200">${dmgParts.join('')}</code> = <b>${applied}</b> 點${spec.dmgType || ''}傷害！`,
+      'border-amber-400 bg-slate-900/80'
+    );
+  } else {
+    addCombatLog(
+      `<span class="text-rose-400 font-bold">⚔️【${attacker.name}】</span>《${spec.name}》${isCrit ? '<span class="text-amber-300 font-black">暴擊</span>' : '命中'}【${target.name}】（檢定結果 <b>${totalAtk}</b> vs AC ${effectiveAC}），造成 <b>${applied}</b> 點${spec.dmgType || ''}傷害！`,
+      'border-rose-500 bg-rose-950/25'
+    );
+  }
+
+  return { hit: true, crit: isCrit, dmg: applied };
+}
+
+export function applySavingEffectOnTarget(caster, target, skill, coverBonus = 0, sharedDamage = null) {
+  const statKey = skill.saveStat || 'dex';
+  const dc = skill.saveDc || 13;
+  const hasSaveAdvantage = (statKey === 'str' && target.statuses.some(s => s.id === 'raging')) ||
+    (statKey === 'dex' && (
+      target.statuses.some(s => s.dexSaveAdvantage) ||
+      (target.dangerSense && !target.statuses.some(s => ['blinded', 'deafened', 'incapacitated'].includes(s.id)))
+    ));
+  const hasSaveDisadvantage = target.statuses.some(s => s.dexSaveDisadvantage && statKey === 'dex') ||
+    Boolean(skill.saveDisadvantage);
+  const firstDie = rollDie(20);
+  const secondDie = hasSaveAdvantage !== hasSaveDisadvantage ? rollDie(20) : firstDie;
+  const die = hasSaveAdvantage && !hasSaveDisadvantage
+    ? Math.max(firstDie, secondDie)
+    : hasSaveDisadvantage && !hasSaveAdvantage
+      ? Math.min(firstDie, secondDie)
+      : firstDie;
+  const statMod = (target.stats && typeof target.stats[statKey] === 'number') ? target.stats[statKey] : 0;
+  const blessVal = target.statuses.some(s => s.blessDice) ? rollDie(4) : 0;
+  const inspireIdx = target.statuses.findIndex(s => s.inspireDice);
+  const inspireVal = inspireIdx >= 0 ? rollDie(6) : 0;
+  if (inspireIdx >= 0) target.statuses.splice(inspireIdx, 1);
+  const effectiveCover = statKey === 'dex' ? coverBonus : 0;
+  const total = die + statMod + effectiveCover + blessVal + inspireVal;
+  const autoFail = (statKey === 'str' || statKey === 'dex') &&
+    target.statuses.some(status => status.id === 'paralyzed' || status[`${statKey}SaveAutoFail`]);
+  const saved = !autoFail && total >= dc;
+  const isPlayerTarget = target.faction === 'player';
+  const isPlayerCaster = caster.faction === 'player';
+
+  let dmg = 0;
+  let dmgFormula = '';
+  if ((skill.diceCount || 0) > 0) {
+    const diceRes = sharedDamage || rollDiceSet(skill.diceCount, skill.diceSides || 6);
+    const rolled = diceRes.total + (skill.dmgMod || 0);
+    dmgFormula = `${skill.diceCount}d${skill.diceSides || 6}(${diceRes.rolls.join('+')})${skill.dmgMod ? `+${skill.dmgMod}` : ''}`;
+    dmg = saved ? (skill.halfOnSave ? Math.floor(rolled / 2) : 0) : rolled;
+    if (dmg > 0) {
+      applyDamageToUnit(caster, target, dmg, skill.dmgType || '法術', false, `《${skill.name}》`);
+    }
+  }
+
+  const statusToApply = skill.applyStatusOnFail || skill.applyStatus;
+  if (!saved && statusToApply && target.hp > 0 && !target.isDead) {
+    target.statuses = target.statuses.filter(s => s.id !== statusToApply.id);
+    target.statuses.push({
+      ...statusToApply,
+      saveDc: dc,
+      saveStat: statKey,
+      concentration: Boolean(skill.concentration),
+      sourceUid: caster.uid
+    });
+    spawnFloatingText(target.x, target.y, statusToApply.name, 'text-purple-300');
+  } else if (saved && dmg === 0) {
+    spawnFloatingText(target.x, target.y, '豁免成功', 'text-sky-300');
+  }
+  if (!saved && target.hp > 0 && !target.isDead) {
+    const pushDistance = statusToApply?.pushDistance || skill.pushDistance || 0;
+    if (pushDistance > 0) {
+      const dx = Math.sign(target.x - caster.x);
+      const dy = Math.sign(target.y - caster.y);
+      for (let step = 0; step < pushDistance; step++) {
+        const nx = target.x + dx;
+        const ny = target.y + dy;
+        if (nx < 0 || nx >= BOARD_SIZE || ny < 0 || ny >= BOARD_SIZE || isPillar(nx, ny) || getUnitAt(nx, ny)) break;
+        target.x = nx;
+        target.y = ny;
+      }
+    }
+  }
+
+  const targetSaveBreakdown = [
+    `1d20(${die})`,
+    statMod >= 0 ? `+${statMod}` : `${statMod}`,
+    effectiveCover ? `+掩體(${effectiveCover})` : '',
+    blessVal ? `+祝福1d4(${blessVal})` : '',
+    inspireVal ? `+激勵1d6(${inspireVal})` : ''
+  ].filter(Boolean).join(' ');
+
+  updateD20Display(
+    isPlayerTarget ? die : total,
+    `${target.name} · ${statKey.toUpperCase()} 豁免 (DC ${dc})`,
+    isPlayerTarget ? `${targetSaveBreakdown} = ${total}` : `豁免總和結果：${total} vs DC ${dc}`,
+    saved ? `豁免成功${dmg > 0 ? `（減半受 ${dmg} 傷）` : '（完全閃過）'}` : `豁免失敗！${dmg > 0 ? `受 ${dmg} 傷` : '陷入負面狀態'}`,
+    !saved,
+    saved
+  );
+
+  const saveText = isPlayerTarget
+    ? `<code class="text-sky-200">${targetSaveBreakdown}</code> = <b>${total}</b>`
+    : `豁免結果 <b>${total}</b>`;
+  const dmgText = dmg > 0
+    ? (isPlayerCaster && dmgFormula ? `，傷害：<code class="text-amber-200">${dmgFormula}</code>${saved ? '÷2' : ''} = <b>${dmg}</b> 點${skill.dmgType || ''}傷` : `，造成 <b>${dmg}</b> 點${skill.dmgType || ''}傷`)
+    : '';
+
+  addCombatLog(
+    `<span class="text-purple-300 font-bold">✨【${caster.name}】</span>《${skill.name}》➔【${target.name}】${statKey.toUpperCase()}豁免 ${saveText} vs DC ${dc}（${saved ? '成功' : '失敗'}）${dmgText}。`,
+    'border-purple-400 bg-slate-900/75'
+  );
+  return { saved, total, dc, damage: dmg };
+}
+
+export function skillOrName(spec) {
+  return spec && spec.name ? spec.name : '攻擊';
+}
+
+function endConcentration(unit) {
+  unit.concentratingOn = null;
+  battleState.units.forEach(other => {
+    other.statuses = other.statuses.filter(status => status.sourceUid !== unit.uid || !status.concentration);
+  });
+  battleState.activeZones = battleState.activeZones.filter(zone => zone.casterUid !== unit.uid);
+}
+
+export function getEffectiveAC(unit) {
+  if (!unit) return 0;
+  const acBonus = unit.statuses.reduce((sum, status) => sum + (status.acBonus || 0), 0);
+  const mageArmorAC = unit.statuses.some(status => status.mageArmor) || unit.draconicResilience
+    ? 13 + (unit.stats?.dex || 0)
+    : unit.ac;
+  return Math.max(unit.ac, mageArmorAC) + acBonus;
+}
+
+export function executePlayerAbilityOnTile(unit, tx, ty) {
+  const mode = battleState.selectedActionMode;
+  if (!mode) return;
+
+  if (mode === 'basic') {
+    const target = getUnitAt(tx, ty);
+    if (!target || target.faction === unit.faction) return;
+    unit.hasAction = false;
+    unit.attackActionUsedThisTurn = !unit.basicAttack.isRangedSpell;
+    battleState.moveAnchorPos = { x: unit.x, y: unit.y };
+    battleState.moveAnchorMove = unit.remainingMove;
+    const result = resolveSingleAttack(unit, target, unit.basicAttack, false, false);
+    if (result.hit && unit.basicAttack.isWildWolfBite && target.hp > 0 && !target.isDead) {
+      applySavingEffectOnTarget(unit, target, {
+        name: '恐狼撲咬',
+        saveStat: 'str',
+        saveDc: 13,
+        diceCount: 0,
+        applyStatus: { id: 'prone', name: '倒地', duration: 1, meleeAdvantage: true, rangedAttackDisadvantage: true }
+      });
+    }
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (!mode.startsWith('skill:')) return;
+  const skillId = mode.slice(6);
+  let skill = unit.skills.find(s => s.id === skillId);
+  if (!skill) return;
+
+  if (battleState.multiSelectState && battleState.multiSelectState.skillId === skill.id) {
+    const multiSelectState = battleState.multiSelectState;
+    if (battleState.multiSelectState.dmgType) {
+      skill = { ...skill, dmgType: battleState.multiSelectState.dmgType };
+    }
+    const target2 = getUnitAt(tx, ty);
+    if (!target2 || target2.faction === unit.faction) return;
+    battleState.multiSelectState = null;
+
+    if (skill.type === 'twinned_attack') {
+      resolveSingleAttack(unit, target2, { ...skill, name: `${skill.name} (第2球)` }, false, false);
+    } else if (skill.type === 'monk_flurry') {
+      const hit2 = resolveSingleAttack(unit, target2, { ...skill, name: `${skill.name} (第2拳)` }, false, false);
+      if (hit2.hit && target2.hp > 0 && !target2.isDead) {
+        applyOpenHandTechnique(unit, target2, skill);
+      }
+    } else if (skill.type === 'multi_attack') {
+      resolveSingleAttack(unit, target2, { ...skill, name: `${skill.name}（射線）` }, false, false);
+      multiSelectState.remaining -= 1;
+      if (multiSelectState.remaining > 0 && !checkBattleOutcome()) {
+        battleState.multiSelectState = multiSelectState;
+        battleState.validTargetTiles = computeValidTargetTiles(unit, mode);
+        document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-burst text-amber-300"></i> <b>${skill.name}</b>：請選擇下一道射線目標（剩餘 ${multiSelectState.remaining} 道）。`;
+        renderAllBattleUI();
+        return;
+      }
+    }
+    battleState.multiSelectState = null;
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.damageChoices) {
+    const selectedDamage = window.prompt(`選擇傷害類型：${skill.damageChoices.join('、')}`, skill.dmgType);
+    if (!skill.damageChoices.includes(selectedDamage)) return;
+    skill = { ...skill, dmgType: selectedDamage };
+  }
+
+  if (!canUseSkill(unit, skill)) return;
+
+  if (skill.type === 'teleport') {
+    consumeSkillResources(unit, skill);
+    unit.x = tx;
+    unit.y = ty;
+    battleState.moveAnchorPos = { x: unit.x, y: unit.y };
+    battleState.moveAnchorMove = unit.remainingMove;
+    playSfx('heal');
+    spawnFloatingText(tx, ty, '迷蹤瞬移！', 'text-purple-300');
+    addCombatLog(`<span class="text-purple-300 font-bold">🌫️【${unit.name}】</span>施放《${skill.name}》，瞬間移動至 (${tx + 1}, ${ty + 1})！`, 'border-purple-400 bg-slate-900/75');
+    triggerZoneEffectsOnUnit(unit, '瞬移踏入領域');
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'heal' || skill.type === 'flat_heal' || skill.type === 'lay_on_hands') {
+    const ally = battleState.units.find(u => u.faction === 'player' && !u.isDead && u.x === tx && u.y === ty);
+    if (!ally) return;
+    if (skill.type === 'lay_on_hands') {
+      const requested = Number(window.prompt(`聖療池剩餘 ${unit.resourcePool.current} 點。輸入要恢復的 HP：`, String(Math.min(5, unit.resourcePool.current))));
+      if (!Number.isInteger(requested) || requested < 1 || requested > unit.resourcePool.current) return;
+      unit.resourcePool.current -= requested;
+      unit.hasAction = false;
+      applyHealToUnit(unit, ally, requested, skill.name);
+      finishPlayerStep(unit);
+      return;
+    }
+    consumeSkillResources(unit, skill);
+    const healAmount = skill.type === 'flat_heal'
+      ? (skill.flatHeal || 10)
+      : rollDiceSet(skill.diceCount || 1, skill.diceSides || 4).total + (skill.healMod || 3);
+    applyHealToUnit(unit, ally, healAmount, skill.name);
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'buff') {
+    const ally = getUnitAt(tx, ty);
+    if (!ally || ally.faction !== unit.faction) return;
+    if (skill.applyStatus?.mageArmor && ally.wearsArmor) {
+      showToast('法師護甲只能施放於未穿著護甲的自願生物。');
+      return;
+    }
+    consumeSkillResources(unit, skill);
+    if (skill.applyStatus) {
+      ally.statuses = ally.statuses.filter(s => s.id !== skill.applyStatus.id);
+      ally.statuses.push({ ...skill.applyStatus, concentration: Boolean(skill.concentration), sourceUid: unit.uid });
+      if (skill.applyStatus.tempHp) {
+        ally.tempHp = Math.max(ally.tempHp || 0, skill.applyStatus.tempHp);
+      }
+      playSfx('heal');
+      spawnFloatingText(ally.x, ally.y, skill.applyStatus.name, 'text-amber-300');
+      addCombatLog(`<span class="text-amber-300 font-bold">✨【${unit.name}】</span>對【${ally.name}】施放《${skill.name}》（${skill.applyStatus.name}，${formatStatusDuration(skill.applyStatus)}）！`, 'border-amber-400 bg-slate-900/75');
+    }
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'multi_buff') {
+    const firstTarget = getUnitAt(tx, ty);
+    if (!firstTarget || firstTarget.faction !== unit.faction) return;
+    consumeSkillResources(unit, skill);
+    const candidates = [
+      firstTarget,
+      ...battleState.units.filter(ally =>
+        ally.faction === unit.faction && ally.uid !== firstTarget.uid && !ally.isDead && ally.hp > 0 &&
+        chebyshevDist(unit.x, unit.y, ally.x, ally.y) <= skill.range &&
+        hasLineOfSight(unit.x, unit.y, ally.x, ally.y)
+      )
+    ].slice(0, skill.targetCount || 3);
+    candidates.forEach(ally => {
+      ally.statuses = ally.statuses.filter(s => s.id !== skill.applyStatus.id);
+      ally.statuses.push({ ...skill.applyStatus, concentration: Boolean(skill.concentration), sourceUid: unit.uid });
+      spawnFloatingText(ally.x, ally.y, skill.applyStatus.name, 'text-emerald-300');
+    });
+    addCombatLog(
+      `<span class="text-emerald-300 font-bold">【${unit.name}】</span>施放《${skill.name}》，祝福 ${candidates.map(ally => `【${ally.name}】`).join('、')}。`,
+      'border-emerald-400 bg-emerald-950/25'
+    );
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'spiritual_weapon') {
+    const target = getUnitAt(tx, ty);
+    if (!target || target.faction === unit.faction) return;
+    const active = unit.statuses.some(s => s.id === 'spiritual_weapon');
+    if (!active) {
+      consumeSkillResources(unit, skill);
+      unit.statuses.push({ id: 'spiritual_weapon', name: '靈體武器', duration: 10, sourceUid: unit.uid });
+    } else {
+      unit.hasBonusAction = false;
+      battleState.moveAnchorPos = { x: unit.x, y: unit.y };
+      battleState.moveAnchorMove = unit.remainingMove;
+    }
+    resolveSingleAttack(unit, target, skill, false, false);
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'aoe_buff') {
+    consumeSkillResources(unit, skill);
+    const area = getAffectedTilesForAoe(unit, skill, tx, ty);
+    const blessedNames = [];
+    area.forEach(pt => {
+      const ally = getUnitAt(pt.x, pt.y);
+      if (ally && ally.faction === unit.faction && skill.applyStatus) {
+        ally.statuses = ally.statuses.filter(s => s.id !== skill.applyStatus.id);
+        ally.statuses.push({ ...skill.applyStatus, concentration: Boolean(skill.concentration), sourceUid: unit.uid });
+        spawnFloatingText(ally.x, ally.y, '祝福 +1d4', 'text-emerald-300');
+        blessedNames.push(ally.name);
+      }
+    });
+    playSfx('heal');
+    addCombatLog(`<span class="text-emerald-300 font-bold">🌟【${unit.name}】</span>施放《${skill.name}》，為【${blessedNames.join('、') || '範圍內友軍'}】加持祝福（${formatStatusDuration(skill.applyStatus)}）！`, 'border-emerald-400 bg-emerald-950/25');
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'aoe_save') {
+    consumeSkillResources(unit, skill);
+    const area = getAffectedTilesForAoe(unit, skill, tx, ty);
+    const sharedDamage = skill.diceCount > 0
+      ? rollDiceSet(skill.diceCount, skill.diceSides || 6)
+      : null;
+
+    if (skill.persistentZone) {
+      battleState.activeZones.push({
+        id: `zone_${Date.now()}_${Math.random()}`,
+        type: skill.persistentZone,
+        name: skill.name,
+        casterUid: unit.uid,
+        casterName: unit.name,
+        saveDc: skill.saveDc || 13,
+        duration: skill.zoneDuration || 3,
+        tiles: area.filter(pt => !isPillar(pt.x, pt.y)),
+        triggeredThisRound: {}
+      });
+    }
+
+    addCombatLog(
+      `<span class="text-purple-300 font-bold">🔥【${unit.name}】</span>施放範圍法術《${skill.name}》（${getAoeShapeLabel(skill.aoeShape)}${skill.persistentZone ? ` · 地形持續 ${skill.zoneDuration || 3} 輪` : ''}）！`,
+      'border-purple-400 bg-purple-950/25'
+    );
+    area.forEach(pt => {
+      const victim = getUnitAt(pt.x, pt.y);
+      if (victim && victim.uid !== unit.uid && skill.persistentZone !== 'moonbeam') {
+        const cov = (skill.ignoreCover || skill.aoeShape === 'cone15' || skill.aoeShape === 'cube15_self' || skill.aoeShape === 'line30')
+          ? { coverBonus: 0 }
+          : evaluateLineAndCover(unit.x, unit.y, victim.x, victim.y);
+        applySavingEffectOnTarget(unit, victim, skill, cov.coverBonus || 0, sharedDamage);
+      }
+    });
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'aoe_attack') {
+    consumeSkillResources(unit, skill);
+    const area = getAffectedTilesForAoe(unit, skill, tx, ty);
+    area.forEach(pt => {
+      const victim = getUnitAt(pt.x, pt.y);
+      if (victim && victim.uid !== unit.uid) {
+        resolveSingleAttack(unit, victim, skill, false, false);
+      }
+    });
+    finishPlayerStep(unit);
+    return;
+  }
+
+  const target = getUnitAt(tx, ty);
+  if (!target || target.faction === unit.faction) return;
+
+  if (skill.type === 'divine_smite') {
+    if (target.uid !== unit.lastAttackHitTargetUid || !unit.attackActionUsedThisTurn) return;
+    consumeSkillResources(unit, skill);
+    const diceCount = (skill.extraDice?.count || 2) * (unit.lastAttackWasCrit ? 2 : 1);
+    const extraRoll = rollDiceSet(diceCount, skill.extraDice?.sides || 8);
+    const bonusUndeadOrFiend = target.creatureType === 'undead' || target.creatureType === 'fiend';
+    const bonusRoll = bonusUndeadOrFiend
+      ? rollDiceSet(unit.lastAttackWasCrit ? 2 : 1, skill.extraDice?.sides || 8)
+      : { total: 0, rolls: [] };
+    const radiantDamage = extraRoll.total + bonusRoll.total;
+    applyDamageToUnit(unit, target, radiantDamage, skill.extraDmgType || '光耀', false, `《${skill.name}》`);
+    addCombatLog(
+      `<span class="text-amber-300 font-bold">☀️【${unit.name}】</span>消耗 1 環法術位發動《${skill.name}》，額外造成 <b>${radiantDamage}</b> 點光耀傷害${bonusUndeadOrFiend ? '（對不死生物／邪魔加成）' : ''}。`,
+      'border-amber-400 bg-amber-950/25'
+    );
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'auto_hit') {
+    consumeSkillResources(unit, skill);
+    let sum = 0;
+    const parts = [];
+    for (let i = 0; i < (skill.missiles || 3); i++) {
+      const r = rollDie(skill.diceSides || 4) + (skill.dmgMod || 1);
+      sum += r;
+      parts.push(r);
+    }
+    const applied = applyDamageToUnit(unit, target, sum, skill.dmgType || '力場', false, `《${skill.name}》`);
+    updateD20Display(sum, `${unit.name} · ${skill.name}`, `3 枚必中飛彈：[${parts.join(' + ')}] = ${sum}`, `必中造成 ${applied} 點力場傷害`, true, false);
+    addCombatLog(`<span class="text-purple-300 font-bold">✨【${unit.name}】</span>施放《${skill.name}》，3 枚力場飛彈（<code class="text-amber-200">${parts.join('+')}</code>）必中【${target.name}】，造成 <b>${applied}</b> 點力場傷害！`, 'border-purple-400 bg-slate-900/80');
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'multi_attack') {
+    consumeSkillResources(unit, skill);
+    resolveSingleAttack(unit, target, { ...skill, name: `${skill.name}（第 1 道射線）` }, false, false);
+    const remaining = (skill.rays || 3) - 1;
+    if (remaining > 0 && !checkBattleOutcome()) {
+      battleState.multiSelectState = { skillId: skill.id, remaining };
+      battleState.validTargetTiles = computeValidTargetTiles(unit, mode);
+      document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-burst text-amber-300"></i> <b>${skill.name}</b>：請選擇下一道射線目標（剩餘 ${remaining} 道）。`;
+      renderAllBattleUI();
+      return;
+    }
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'twinned_attack') {
+    consumeSkillResources(unit, skill);
+    resolveSingleAttack(unit, target, { ...skill, name: `${skill.name} (第1球)` }, false, false);
+    const otherTargets = [];
+    for (let ox = 0; ox < BOARD_SIZE; ox++) {
+      for (let oy = 0; oy < BOARD_SIZE; oy++) {
+        if (ox === tx && oy === ty) continue;
+        const cand = getUnitAt(ox, oy);
+        if (!cand || cand.faction === unit.faction) continue;
+        if (chebyshevDist(unit.x, unit.y, ox, oy) <= skill.range && hasLineOfSight(unit.x, unit.y, ox, oy)) {
+          otherTargets.push({ x: ox, y: oy });
+        }
+      }
+    }
+    if (otherTargets.length > 0 && !checkBattleOutcome()) {
+      battleState.multiSelectState = { skillId: skill.id, firstTargetUid: target.uid, dmgType: skill.dmgType };
+      battleState.validTargetTiles = otherTargets;
+      document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-circle-nodes text-amber-300"></i> <b>孿生法術第 2 球</b>：請點選另一名高亮敵軍目標！`;
+      renderAllBattleUI();
+      return;
+    }
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'monk_flurry') {
+    consumeSkillResources(unit, skill);
+    const hit1 = resolveSingleAttack(unit, target, { ...skill, name: `${skill.name} (第1拳)` }, false, false);
+    if (hit1.hit && target.hp > 0 && !target.isDead) {
+      applyOpenHandTechnique(unit, target, skill);
+    }
+    const adjTargets = [];
+    for (let ax = 0; ax < BOARD_SIZE; ax++) {
+      for (let ay = 0; ay < BOARD_SIZE; ay++) {
+        const cand = getUnitAt(ax, ay);
+        if (!cand || cand.faction === unit.faction) continue;
+        if (chebyshevDist(unit.x, unit.y, ax, ay) <= (skill.range || 1)) {
+          adjTargets.push({ x: ax, y: ay });
+        }
+      }
+    }
+    if (adjTargets.length > 0 && !checkBattleOutcome()) {
+      battleState.multiSelectState = { skillId: skill.id };
+      battleState.validTargetTiles = adjTargets;
+      document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-hands-clapping text-orange-300"></i> <b>疾風連擊第 2 拳</b>：請點選同一位或另一位相鄰敵軍！`;
+      renderAllBattleUI();
+      return;
+    }
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'hex_curse') {
+    const cursedTarget = battleState.units.find(candidate =>
+      candidate.hp <= 0 && candidate.statuses.some(status => status.hexTarget && status.sourceUid === unit.uid)
+    );
+    const transferring = unit.concentratingOn?.name === skill.name && Boolean(cursedTarget);
+    const previousCurse = battleState.units
+      .flatMap(candidate => candidate.statuses)
+      .find(status => status.hexTarget && status.sourceUid === unit.uid);
+    let hexAbility = previousCurse?.hexAbility;
+    if (skill.id === 'wl_hex' && !transferring) {
+      hexAbility = window.prompt('妖火詛咒選擇一項能力檢定施加劣勢：str、dex、con、int、wis、cha', 'wis');
+      if (!['str', 'dex', 'con', 'int', 'wis', 'cha'].includes(hexAbility)) return;
+    }
+    if (transferring) {
+      cursedTarget.statuses = cursedTarget.statuses.filter(status => status.id !== skill.applyStatus.id);
+      unit.hasBonusAction = false;
+      battleState.moveAnchorPos = { x: unit.x, y: unit.y };
+      battleState.moveAnchorMove = unit.remainingMove;
+    } else {
+      consumeSkillResources(unit, skill);
+    }
+    if (skill.applyStatus) {
+      target.statuses = target.statuses.filter(s => s.id !== skill.applyStatus.id);
+      target.statuses.push({
+        ...skill.applyStatus,
+        ...(hexAbility ? { hexAbility } : {}),
+        concentration: Boolean(skill.concentration),
+        sourceUid: unit.uid
+      });
+      playSfx('click');
+      spawnFloatingText(target.x, target.y, skill.applyStatus.name, 'text-fuchsia-300');
+      addCombatLog(`<span class="text-fuchsia-300 font-bold">🔮【${unit.name}】</span>對【${target.name}】施放《${skill.name}》（每次命中額外 +1d6 傷害，${formatStatusDuration(skill.applyStatus)}）！`, 'border-fuchsia-400 bg-slate-900/75');
+    }
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'save_dmg' || skill.type === 'save_status') {
+    consumeSkillResources(unit, skill);
+    const cov = skill.ignoreCover ? { coverBonus: 0 } : evaluateLineAndCover(unit.x, unit.y, target.x, target.y);
+    applySavingEffectOnTarget(unit, target, skill, cov.coverBonus || 0);
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'shadow_strike') {
+    let dest = null;
+    for (let dx = -1; dx <= 1 && !dest; dx++) {
+      for (let dy = -1; dy <= 1 && !dest; dy++) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = target.x + dx;
+        const ny = target.y + dy;
+        if (nx >= 0 && nx < BOARD_SIZE && ny >= 0 && ny < BOARD_SIZE && !isPillar(nx, ny) && !getUnitAt(nx, ny)) {
+          dest = { x: nx, y: ny };
+        }
+      }
+    }
+    if (dest) {
+      unit.x = dest.x;
+      unit.y = dest.y;
+    }
+    consumeSkillResources(unit, skill);
+    resolveSingleAttack(unit, target, skill, true, true);
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'reckless_attack') {
+    consumeSkillResources(unit, skill);
+    unit.statuses = unit.statuses.filter(s => s.id !== 'reckless_vuln');
+    unit.statuses.push({ id: 'reckless_vuln', name: '魯莽破綻 (被攻優勢)', duration: 1, incomingAdvantage: true, recklessAdvantage: true });
+    resolveSingleAttack(unit, target, skill, true, false);
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'frenzy_attack') {
+    consumeSkillResources(unit, skill);
+    const rageStatus = unit.statuses.find(status => status.id === 'raging');
+    if (rageStatus) rageStatus.frenzied = true;
+    resolveSingleAttack(unit, target, skill, false, false);
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'attack_save' || skill.type === 'wolf_bite') {
+    consumeSkillResources(unit, skill);
+    const res = resolveSingleAttack(unit, target, skill, false, false);
+    if (res.hit && target.hp > 0 && !target.isDead) {
+      applySavingEffectOnTarget(unit, target, { ...skill, diceCount: 0, dmgMod: 0 });
+    }
+    finishPlayerStep(unit);
+    return;
+  }
+
+  consumeSkillResources(unit, skill);
+  resolveSingleAttack(unit, target, skill, false, false);
+  finishPlayerStep(unit);
+}
+
+export function promptPlayerOpportunityAttack(defender, mover) {
+  return new Promise(resolve => {
+    const old = document.getElementById('dynamic-oa-overlay');
+    if (old) old.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'dynamic-oa-overlay';
+    overlay.className = 'fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4';
+    overlay.innerHTML = `
+      <div class="fantasy-panel max-w-sm w-full rounded-2xl p-5 border-2 border-amber-400/80 text-center">
+        <div class="w-12 h-12 mx-auto rounded-xl bg-amber-500/20 border border-amber-400 flex items-center justify-center text-amber-300 text-xl mb-2.5">
+          <i class="fa-solid fa-bolt"></i>
+        </div>
+        <h3 class="text-base font-black text-white mb-1">觸發近戰借機攻擊！</h3>
+        <p class="text-xs text-slate-300 leading-relaxed mb-4">
+          敵軍 <b class="text-rose-400">${mover.name}</b> 正試圖離開 <b class="text-sky-300">${defender.name}</b> 的近戰觸及範圍，是否消耗本輪唯一的「反應動作」發動借機攻擊？
+        </p>
+        <div class="flex gap-2.5 justify-center">
+          <button id="oa-btn-yes" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs transition">
+            發動借機攻擊！
+          </button>
+          <button id="oa-btn-no" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 font-bold text-xs transition">
+            保留反應
+          </button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+
+    const cleanup = (ans) => {
+      overlay.remove();
+      resolve(ans);
+    };
+    overlay.querySelector('#oa-btn-yes').onclick = () => cleanup(true);
+    overlay.querySelector('#oa-btn-no').onclick = () => cleanup(false);
+  });
+}
