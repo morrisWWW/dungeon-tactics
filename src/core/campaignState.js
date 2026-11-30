@@ -1,4 +1,5 @@
 import { HERO_TEMPLATES } from '../data/heroes.js';
+import { createItemInstance } from '../data/items.js';
 
 const MAX_SHORT_RESTS = 3;
 
@@ -14,6 +15,8 @@ export const campaignState = {
   currentNodeId: null,
   completedNodeIds: [],
   party: [],
+  bagItems: [],
+  consumables: { potion_heal: 2, potion_greater: 0, scroll_fireball: 0 },
   pendingReward: null,
   isComplete: false
 };
@@ -87,7 +90,7 @@ function restoreParty(percent) {
   });
 }
 
-export function startNewCampaign(heroIds, selectedSkillsMap = {}) {
+export function startNewCampaign(heroIds, selectedSkillsMap = {}, legacyItem = null) {
   if (!Array.isArray(heroIds) || ![4, 6].includes(heroIds.length) || new Set(heroIds).size !== heroIds.length) {
     throw new RangeError('遠征需要恰好 4 名或 6 名不同的英雄。');
   }
@@ -114,7 +117,8 @@ export function startNewCampaign(heroIds, selectedSkillsMap = {}) {
       maxSpellSlots: copySpellSlots(hero.spellSlots),
       resourcePool: hero.resourcePool ? { ...hero.resourcePool } : null,
       maxResourcePool: hero.resourcePool?.max ?? null,
-      selectedSkills: [...selectedSkills]
+      selectedSkills: [...selectedSkills],
+      equipment: { weapon: null, armor: null, relic: null }
     };
   });
 
@@ -128,8 +132,47 @@ export function startNewCampaign(heroIds, selectedSkillsMap = {}) {
   campaignState.currentNodeId = null;
   campaignState.completedNodeIds = [];
   campaignState.party = party;
+  campaignState.bagItems = legacyItem ? [createItemInstance(legacyItem, 'legacy')] : [];
+  campaignState.consumables = { potion_heal: 2, potion_greater: 0, scroll_fireball: 0 };
   campaignState.pendingReward = null;
   campaignState.isComplete = false;
+}
+
+export function addItemToBag(item) {
+  if (!item || typeof item.uid !== 'string' || typeof item.id !== 'string') {
+    throw new TypeError('加入背包的裝備資料無效。');
+  }
+  if (campaignState.bagItems.some(candidate => candidate.uid === item.uid) ||
+    campaignState.party.some(member =>
+      Object.values(member.equipment || {}).some(equipped => equipped?.uid === item.uid)
+    )) {
+    throw new RangeError(`裝備已存在於遠征背包：${item.uid}`);
+  }
+  campaignState.bagItems.push(structuredClone(item));
+}
+
+export function equipCampaignItem(heroId, slot, itemUid) {
+  if (!['weapon', 'armor', 'relic'].includes(slot)) {
+    throw new RangeError(`無效的裝備欄位：${slot}`);
+  }
+  const member = campaignState.party.find(candidate => candidate.id === heroId);
+  if (!member) throw new RangeError(`找不到遠征英雄：${heroId}`);
+  member.equipment ||= { weapon: null, armor: null, relic: null };
+  const equipped = member.equipment[slot];
+  if (equipped?.uid === itemUid) return;
+  if (!itemUid) {
+    if (equipped) campaignState.bagItems.push(equipped);
+    member.equipment[slot] = null;
+    return;
+  }
+  const itemIndex = campaignState.bagItems.findIndex(item => item.uid === itemUid);
+  const item = campaignState.bagItems[itemIndex];
+  if (!item || item.type !== slot) {
+    throw new RangeError('所選裝備不存在，或與裝備欄位類型不符。');
+  }
+  if (equipped) campaignState.bagItems.push(equipped);
+  member.equipment[slot] = item;
+  campaignState.bagItems.splice(itemIndex, 1);
 }
 
 export function syncPartyFromBattle(battleUnits, goldReward = 0) {

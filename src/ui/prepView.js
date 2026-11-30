@@ -3,6 +3,8 @@ import { battleState, prepState } from '../core/state.js';
 import { startNewCampaign } from '../core/campaignState.js';
 import { DIFFICULTY_PRESETS } from '../data/constants.js';
 import { HERO_TEMPLATES } from '../data/heroes.js';
+import { formatItemBonuses } from '../data/items.js';
+import { loadVaultItems, removeVaultItem } from '../core/legacyVault.js';
 import { playSfx } from './audio.js';
 import { showToast } from './hudView.js';
 import { bindLongPress, openSkillDetailModal } from './modals.js';
@@ -66,6 +68,70 @@ function renderPartySizeButtons() {
   });
 }
 
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[character]);
+}
+
+export function renderLegacyVault() {
+  const container = document.getElementById('legacy-vault-content');
+  const count = document.getElementById('legacy-vault-count');
+  if (!container || !count) return;
+
+  let items;
+  try {
+    items = loadVaultItems();
+  } catch (error) {
+    count.textContent = '讀取失敗';
+    container.innerHTML = `<p class="text-xs text-rose-300" role="alert">${escapeHtml(error.message)}</p>`;
+    return;
+  }
+  count.textContent = `${items.length} / 12 件`;
+  if (prepState.selectedLegacyUid && !items.some(item => item.uid === prepState.selectedLegacyUid)) {
+    prepState.selectedLegacyUid = null;
+  }
+  container.innerHTML = `
+    <label class="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950/70 p-3 text-xs text-slate-300 cursor-pointer">
+      <input type="radio" name="legacy-selection" value="" ${prepState.selectedLegacyUid ? '' : 'checked'} class="accent-amber-400">
+      <span>不攜帶傳承裝備</span>
+    </label>
+    ${items.map(item => `
+      <div class="flex items-start gap-2 rounded-xl border border-amber-400/30 bg-slate-950/70 p-3">
+        <input type="radio" name="legacy-selection" value="${escapeHtml(item.uid)}" ${item.uid === prepState.selectedLegacyUid ? 'checked' : ''} class="mt-1 accent-amber-400">
+        <span class="min-w-0 flex-1">
+          <span class="block text-xs font-bold text-white">${escapeHtml(item.name)}</span>
+          <span class="block text-[10px] text-slate-400 mt-1">${escapeHtml(formatItemBonuses(item))}</span>
+          <span class="block text-[10px] text-slate-500 mt-1">${escapeHtml(item.description)}</span>
+        </span>
+        <button type="button" data-remove-vault="${escapeHtml(item.uid)}" class="shrink-0 rounded-lg bg-rose-950/60 px-2 py-1 text-[10px] font-bold text-rose-200 hover:bg-rose-900">移除</button>
+      </div>
+    `).join('')}
+  `;
+  container.querySelectorAll('[name="legacy-selection"]').forEach(input => {
+    input.addEventListener('change', () => selectLegacyVaultItem(input.value));
+  });
+  container.querySelectorAll('[data-remove-vault]').forEach(button => {
+    button.addEventListener('click', () => deleteLegacyVaultItem(button.dataset.removeVault));
+  });
+}
+
+export function selectLegacyVaultItem(uid) {
+  prepState.selectedLegacyUid = uid || null;
+  renderLegacyVault();
+}
+
+export function deleteLegacyVaultItem(uid) {
+  try {
+    removeVaultItem(uid);
+    if (prepState.selectedLegacyUid === uid) prepState.selectedLegacyUid = null;
+    renderLegacyVault();
+    showToast('已從公會傳承寶庫移除裝備。');
+  } catch (error) {
+    showToast(`無法移除傳承裝備：${error.message}`);
+  }
+}
+
 export function toggleHeroSelection(heroId) {
   playSfx('click');
   const idx = prepState.activeHeroIds.indexOf(heroId);
@@ -115,6 +181,7 @@ export function renderPrepCards() {
   const startBtn = document.getElementById('btn-start-battle');
   if (!grid) return;
 
+  renderLegacyVault();
   renderPartySizeButtons();
   const isFull = prepState.activeHeroIds.length === prepState.partySize;
   counter.textContent = `出戰小隊：${prepState.activeHeroIds.length} / ${prepState.partySize} 人`;
@@ -199,7 +266,15 @@ export function startCampaign() {
     showToast(`請先選擇滿 ${prepState.partySize} 名冒險者再開始遠征！`);
     return;
   }
-  startNewCampaign(prepState.activeHeroIds, prepState.selectedSkills);
+  let selectedLegacyItem = null;
+  try {
+    selectedLegacyItem = loadVaultItems().find(item => item.uid === prepState.selectedLegacyUid) || null;
+  } catch (error) {
+    showToast(`無法讀取傳承寶庫：${error.message}`);
+    return;
+  }
+  startNewCampaign(prepState.activeHeroIds, prepState.selectedSkills, selectedLegacyItem);
+  prepState.selectedLegacyUid = null;
   document.getElementById('result-modal').classList.add('hidden');
   document.getElementById('screen-prep').classList.add('hidden');
   document.getElementById('screen-battle').classList.add('hidden');

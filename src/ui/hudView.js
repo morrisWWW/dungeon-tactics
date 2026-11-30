@@ -1,7 +1,16 @@
 /** 先攻條、骰盅、檢視器、行動面板與戰鬥日誌。 */
-import { canUseSkill, getEffectiveAC, hasUndoableAction, selectActionMode } from '../core/combat.js';
+import {
+  canUseCampaignConsumable,
+  canUseSkill,
+  getEffectiveAC,
+  hasUndoableAction,
+  selectActionMode,
+  useCampaignConsumable
+} from '../core/combat.js';
+import { campaignState } from '../core/campaignState.js';
 import { evaluateLineAndCover, formatMove } from '../core/geometry.js';
 import { battleState, getCurrentUnit, isPillar } from '../core/state.js';
+import { CONSUMABLES } from '../data/items.js';
 import { renderBoard } from './boardView.js';
 import { bindLongPress, openSkillDetailModal } from './modals.js';
 import { renderDifficultyButtons, renderPrepCards } from './prepView.js';
@@ -290,6 +299,30 @@ export function renderActiveUnitPanel() {
       () => openSkillDetailModal(unit.name, sk)
     );
     btnGrid.appendChild(skBtn);
+  });
+
+  Object.values(CONSUMABLES).forEach(item => {
+    const stock = campaignState.consumables[item.id] || 0;
+    const mode = `consumable:${item.id}`;
+    const usable = canUseCampaignConsumable(unit, item.id);
+    const isSelected = battleState.selectedActionMode === mode;
+    const consumableBtn = document.createElement('button');
+    consumableBtn.type = 'button';
+    consumableBtn.disabled = !usable;
+    consumableBtn.className = `px-2.5 py-2 rounded-xl border text-left text-xs transition flex items-center justify-between gap-1 ${
+      !usable
+        ? 'bg-slate-950/60 border-slate-800 text-slate-600'
+        : isSelected
+          ? 'bg-emerald-500/25 border-emerald-400 text-white font-bold ring-1 ring-emerald-400'
+          : 'bg-slate-900 hover:bg-slate-800 border-emerald-500/35 text-emerald-200'
+    }`;
+    const actionLabel = item.action === 'bonus' ? '附贈' : '主要';
+    consumableBtn.innerHTML = `
+      <span class="truncate"><i class="fa-solid ${item.icon} mr-1.5 text-emerald-300"></i>${item.name} ×${stock}</span>
+      <span class="text-[10px] px-1 rounded bg-slate-950/80 shrink-0">${actionLabel}</span>
+    `;
+    consumableBtn.addEventListener('click', () => useCampaignConsumable(item.id));
+    btnGrid.appendChild(consumableBtn);
   });
 
   const stdActions = [

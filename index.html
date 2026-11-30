@@ -94,6 +94,17 @@
       </div>
     </div>
 
+    <section class="fantasy-panel rounded-2xl p-4 border border-amber-400/40">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div>
+          <h3 class="font-bold text-white"><i class="fa-solid fa-landmark text-amber-300 mr-1.5"></i>公會傳承寶庫</h3>
+          <p class="text-[11px] text-slate-400 mt-1">每次遠征可選擇帶入 1 件已保存的裝備。</p>
+        </div>
+        <span id="legacy-vault-count" class="text-[11px] text-amber-200">0 / 12 件</span>
+      </div>
+      <div id="legacy-vault-content" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2"></div>
+    </section>
+
     <!-- 12 大職業配置卡片網格 -->
     <div id="prep-heroes-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
       <!-- 由 JS 動態生成 12 張職業卡 -->
@@ -120,6 +131,7 @@
         <button id="btn-campaign-short-rest" type="button" class="px-3 py-2 rounded-xl bg-orange-950/60 hover:bg-orange-900/70 border border-orange-400/40 text-orange-200 text-xs font-bold transition">
           短休
         </button>
+        <button id="btn-campaign-inventory" type="button" onclick="openCampaignInventory()" class="px-3 py-2 rounded-xl bg-indigo-950/60 hover:bg-indigo-900/70 border border-indigo-400/40 text-indigo-200 text-xs font-bold transition">🎒 裝備與背包</button>
         <button type="button" onclick="endCampaign()" class="px-3 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-200 text-xs font-bold transition">結束遠征並返回整備</button>
       </div>
     </div>
@@ -129,7 +141,7 @@
         <div class="font-bold text-amber-200">🏆 恭喜完成遠征！</div>
         <p class="text-xs text-slate-300 mt-1">整備隊伍後，可使用目前英雄開啟新一輪遠征。</p>
       </div>
-      <button type="button" onclick="startNewExpedition()" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition">開啟新一輪遠征</button>
+      <button type="button" onclick="endCampaign()" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition">前往整備選擇傳承神器</button>
     </div>
 
     <div id="campaign-party" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3"></div>
@@ -288,12 +300,14 @@
        勝負結算彈窗
        ========================================================= -->
   <div id="result-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="fantasy-panel max-w-md w-full rounded-2xl p-6 text-center border-2 border-amber-400/70">
+    <div class="fantasy-panel max-w-lg w-full max-h-[90vh] overflow-y-auto rounded-2xl p-6 text-center border-2 border-amber-400/70">
       <div id="result-icon" class="w-16 h-16 mx-auto rounded-2xl bg-amber-500/20 border border-amber-400 flex items-center justify-center text-3xl text-amber-300 mb-3">
         <i class="fa-solid fa-trophy"></i>
       </div>
       <h2 id="result-title" class="font-fantasy text-2xl font-black text-white mb-2">試煉勝利！</h2>
       <p id="result-desc" class="text-sm text-slate-300 mb-5 leading-relaxed">你的冒險小隊成功擊潰了地牢中的哥布林大軍！</p>
+      <div id="result-loot-choices" class="hidden text-left mb-4"></div>
+      <div id="result-legacy-choices" class="hidden text-left mb-4"></div>
       <div class="flex gap-3 justify-center">
         <button id="result-primary-button" onclick="claimCampaignReward()" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition">
           領取獎勵並返回路線圖
@@ -309,7 +323,7 @@
        黑市商人彈窗
        ========================================================= -->
   <div id="campaign-shop-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="leaveCampaignShop()">
-    <div class="fantasy-panel max-w-lg w-full rounded-2xl p-5 border border-emerald-400/50" onclick="event.stopPropagation()">
+    <div class="fantasy-panel max-w-2xl w-full max-h-[85vh] overflow-y-auto rounded-2xl p-5 border border-emerald-400/50" onclick="event.stopPropagation()">
       <div class="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-slate-800">
         <div>
           <span class="text-[11px] font-bold text-emerald-300">BLACK MARKET</span>
@@ -319,6 +333,22 @@
       </div>
       <div id="campaign-shop-content" class="space-y-3"></div>
       <button type="button" onclick="leaveCampaignShop()" class="w-full mt-4 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-sm transition">離開商店並繼續</button>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       遠征裝備與背包彈窗
+       ========================================================= -->
+  <div id="campaign-inventory-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="closeCampaignInventory()">
+    <div class="fantasy-panel max-w-4xl w-full max-h-[88vh] overflow-y-auto rounded-2xl p-5 border border-indigo-400/50" onclick="event.stopPropagation()">
+      <div class="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-slate-800">
+        <div>
+          <span class="text-[11px] font-bold text-indigo-300">EXPEDITION INVENTORY</span>
+          <h2 class="font-fantasy text-xl font-black text-white mt-1">裝備與背包</h2>
+        </div>
+        <button type="button" onclick="closeCampaignInventory()" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300">✕</button>
+      </div>
+      <div id="campaign-inventory-content" class="space-y-4"></div>
     </div>
   </div>
 

@@ -6,7 +6,8 @@ export const prepState = {
   difficulty: 'normal',
   partySize: 4,
   activeHeroIds: ['fighter', 'wizard', 'cleric', 'rogue'],
-  selectedSkills: {}
+  selectedSkills: {},
+  selectedLegacyUid: null
 };
 
 export const battleState = {

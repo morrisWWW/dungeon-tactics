@@ -1,5 +1,6 @@
 /** 規則手冊、技能典籍與長按互動。 */
 import { getAoeShapeLabel } from '../core/geometry.js';
+import { formatItemBonuses } from '../data/items.js';
 import { playSfx } from './audio.js';
 
 export function toggleRulesModal(show) {
@@ -74,4 +75,82 @@ export function openCampaignShopModal() {
 
 export function closeCampaignShopModal() {
   document.getElementById('campaign-shop-modal').classList.add('hidden');
+}
+
+export function openCampaignInventoryModal() {
+  playSfx('click');
+  document.getElementById('campaign-inventory-modal').classList.remove('hidden');
+}
+
+export function closeCampaignInventoryModal() {
+  document.getElementById('campaign-inventory-modal').classList.add('hidden');
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[character]);
+}
+
+function rarityLabel(rarity) {
+  return { common: '普通', rare: '稀有', legendary: '傳說' }[rarity] || rarity;
+}
+
+export function renderLootChoices(items, onChoose) {
+  const panel = document.getElementById('result-loot-choices');
+  const legacyPanel = document.getElementById('result-legacy-choices');
+  panel.classList.remove('hidden');
+  panel.innerHTML = `
+    <h3 class="font-bold text-amber-200 mb-2">📦 戰利品寶箱：選擇 1 件</h3>
+    <div class="grid gap-2">
+      ${items.map(item => `
+        <button type="button" data-loot-uid="${escapeHtml(item.uid)}" class="rounded-xl border border-amber-400/40 bg-slate-950/80 p-3 text-left hover:bg-amber-950/50">
+          <span class="flex items-center justify-between gap-2 text-sm font-bold text-white"><span><i class="fa-solid ${escapeHtml(item.icon)} mr-1.5 text-amber-300"></i>${escapeHtml(item.name)}</span><span class="text-[10px] text-amber-200">${rarityLabel(item.rarity)}</span></span>
+          <span class="block text-[10px] text-indigo-200 mt-1">${escapeHtml(formatItemBonuses(item))}</span>
+          <span class="block text-[10px] text-slate-400 mt-1">${escapeHtml(item.description)}</span>
+        </button>
+      `).join('')}
+    </div>
+  `;
+  panel.querySelectorAll('[data-loot-uid]').forEach(button => {
+    button.addEventListener('click', () => onChoose(button.dataset.lootUid));
+  });
+  legacyPanel.classList.add('hidden');
+  legacyPanel.innerHTML = '';
+}
+
+export function renderFinalVaultChoices(items, maxItems, onSubmit) {
+  const lootPanel = document.getElementById('result-loot-choices');
+  const panel = document.getElementById('result-legacy-choices');
+  lootPanel.classList.add('hidden');
+  panel.classList.remove('hidden');
+  const limit = Math.max(0, Math.min(2, maxItems));
+  panel.innerHTML = `
+    <h3 class="font-bold text-amber-200 mb-1">🏛️ 公會傳承寶庫</h3>
+    <p class="text-[11px] text-slate-400 mb-2">勾選最多 ${limit} 件裝備永久保存（寶庫上限 12 件）。</p>
+    ${items.length ? `
+      <div class="max-h-52 overflow-y-auto space-y-1.5 mb-3">
+        ${items.map(item => `
+          <label class="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950/80 p-2 text-left cursor-pointer">
+            <input type="checkbox" data-vault-uid="${escapeHtml(item.uid)}" class="accent-amber-400" ${limit === 0 ? 'disabled' : ''}>
+            <span class="min-w-0 flex-1">
+              <span class="block text-xs font-bold text-white">${escapeHtml(item.name)} <span class="text-[10px] text-amber-200">${rarityLabel(item.rarity)}</span></span>
+              <span class="block text-[10px] text-slate-400">${escapeHtml(item.description)}</span>
+            </span>
+          </label>
+        `).join('')}
+      </div>
+    ` : '<p class="text-xs text-slate-400 mb-3">本局沒有可保存的魔法裝備。</p>'}
+    <button type="button" data-vault-submit class="w-full rounded-xl bg-amber-500 hover:bg-amber-400 px-3 py-2 text-xs font-black text-slate-950">保存傳承並完成戰役</button>
+  `;
+  const checkboxes = [...panel.querySelectorAll('[data-vault-uid]')];
+  checkboxes.forEach(checkbox => checkbox.addEventListener('change', () => {
+    const selectedCount = checkboxes.filter(input => input.checked).length;
+    checkboxes.forEach(input => {
+      input.disabled = limit === 0 || (!input.checked && selectedCount >= limit);
+    });
+  }));
+  panel.querySelector('[data-vault-submit]')?.addEventListener('click', () => {
+    onSubmit(checkboxes.filter(input => input.checked).map(input => input.dataset.vaultUid));
+  });
 }

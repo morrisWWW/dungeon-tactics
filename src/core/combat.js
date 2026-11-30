@@ -8,8 +8,10 @@ import { battleState, getCurrentUnit, getOccupyingUnitAt, getUnitAt, isPillar, p
 import { BOARD_SIZE, DIFFICULTY_PRESETS, PILLAR_PRESETS } from '../data/constants.js';
 import { HERO_TEMPLATES } from '../data/heroes.js';
 import { generateEncounterForNode } from '../data/enemies.js';
+import { CONSUMABLES, createItemInstance, getEquipmentBonuses, rollLootPool } from '../data/items.js';
 import { playSfx } from '../ui/audio.js';
 import { addCombatLog, formatStatusDuration, renderAllBattleUI, showToast, spawnFloatingText, updateD20Display } from '../ui/hudView.js';
+import { renderLootChoices } from '../ui/modals.js';
 
 function adjustSavingStatus(status, bonus) {
   if (!status || !bonus || !Number.isFinite(status.saveDc)) return status;
@@ -30,6 +32,18 @@ function scaleSkillForLevel(skill, levelBonuses) {
     applyStatus: adjustSavingStatus(skill.applyStatus, dcBonus),
     applyStatusOnHit: adjustSavingStatus(skill.applyStatusOnHit, dcBonus),
     applyStatusOnFail: adjustSavingStatus(skill.applyStatusOnFail, dcBonus)
+  };
+}
+
+function addEquipmentSpellBonus(skill, bonuses) {
+  const isSpell = Boolean(skill.isSpell || skill.spellLevel || skill.isRangedSpell);
+  if (!isSpell || !bonuses.spellDcBonus) return skill;
+  return {
+    ...skill,
+    saveDc: Number.isFinite(skill.saveDc) ? skill.saveDc + bonuses.spellDcBonus : skill.saveDc,
+    applyStatus: adjustSavingStatus(skill.applyStatus, bonuses.spellDcBonus),
+    applyStatusOnHit: adjustSavingStatus(skill.applyStatusOnHit, bonuses.spellDcBonus),
+    applyStatusOnFail: adjustSavingStatus(skill.applyStatusOnFail, bonuses.spellDcBonus)
   };
 }
 
@@ -177,10 +191,20 @@ export function checkBattleOutcome() {
     battleState.active = false;
     playSfx('heal');
     document.getElementById('result-icon').innerHTML = '<i class="fa-solid fa-trophy"></i>';
+    document.getElementById('result-loot-choices').classList.add('hidden');
+    document.getElementById('result-loot-choices').innerHTML = '';
+    document.getElementById('result-legacy-choices').classList.add('hidden');
+    document.getElementById('result-legacy-choices').innerHTML = '';
+    document.getElementById('result-primary-button').classList.remove('hidden');
+    document.getElementById('result-secondary-button').classList.remove('hidden');
     const node = campaignState.mapLayers.flat().find(candidate => candidate.id === campaignState.currentNodeId);
     if (campaignState.isCampaignMode && node) {
       const gold = node.type === 'boss' ? 150 : node.type === 'elite' ? 80 : 40;
-      campaignState.pendingReward = { nodeId: node.id, gold };
+      const lootOptions = ['elite', 'boss'].includes(node.type)
+        ? rollLootPool(campaignState.act, node.type === 'boss' ? 'legendary' : 'rare', 3)
+          .map(item => createItemInstance(item, 'chest'))
+        : [];
+      campaignState.pendingReward = { nodeId: node.id, gold, lootOptions };
       const primary = document.getElementById('result-primary-button');
       if (node.type === 'boss' && campaignState.act < 3) {
         const nextLevel = campaignState.level + 1;
@@ -201,6 +225,20 @@ export function checkBattleOutcome() {
       }
       primary.setAttribute('onclick', 'claimCampaignReward()');
       document.getElementById('result-secondary-button').classList.add('hidden');
+      if (lootOptions.length) {
+        primary.classList.add('hidden');
+        const finalVaultText = node.type === 'boss' && campaignState.act === 3
+          ? ' 選取寶箱物品後，還可從本局所有裝備中保存最多 2 件至公會傳承寶庫。'
+          : '';
+        document.getElementById('result-desc').textContent +=
+          ` 金幣獎勵 ${gold} G；請從三件戰利品中選擇一件。${finalVaultText}`;
+        renderLootChoices(lootOptions, uid => {
+          if (typeof window.claimCampaignLoot !== 'function') {
+            throw new Error('戰利品領取介面尚未初始化。');
+          }
+          window.claimCampaignLoot(uid);
+        });
+      }
     } else {
       document.getElementById('result-title').textContent = '試煉勝利！';
       document.getElementById('result-desc').textContent = '你的冒險小隊成功擊潰了地牢中的敵軍，凱旋而歸！';
@@ -470,11 +508,16 @@ export function startBattle() {
       : null;
     const level = campaignMember?.level || 3;
     const levelBonuses = getLevelCombatBonuses(tpl.id, level);
+    const equipment = campaignMember?.equipment || { weapon: null, armor: null, relic: null };
+    const equipmentBonuses = getEquipmentBonuses(equipment);
     const levelStats = campaignMember?.stats ? { ...campaignMember.stats } : { ...tpl.stats };
     const pickedIds = campaignMember?.selectedSkills || prepState.selectedSkills[heroId] || tpl.defaultSkills;
     const skills = [...tpl.skills, ...getLevelUpSkills(tpl.id)]
       .filter(s => pickedIds.includes(s.id))
-      .map(s => ({ ...scaleSkillForLevel(s, levelBonuses), usedInEncounter: false }));
+      .map(s => ({
+        ...addEquipmentSpellBonus(scaleSkillForLevel(s, levelBonuses), equipmentBonuses),
+        usedInEncounter: false
+      }));
     const spawn = heroSpawns[idx];
 
     units.push({
@@ -486,17 +529,20 @@ export function startBattle() {
       profBonus: levelBonuses.proficiencyBonus,
       stats: levelStats,
       basicAttack: tpl.basicAttack
-        ? scaleSkillForLevel(tpl.basicAttack, levelBonuses)
+        ? addEquipmentSpellBonus(scaleSkillForLevel(tpl.basicAttack, levelBonuses), equipmentBonuses)
         : tpl.basicAttack,
       extraAttack: Boolean(campaignMember?.extraAttack),
       sneakDiceCount: campaignMember?.sneakDiceCount ?? tpl.sneakDiceCount,
+      equipment: structuredClone(equipment),
+      equipmentBonuses,
       x: spawn.x,
       y: spawn.y,
       hp: campaignMember?.hp ?? tpl.maxHp,
       maxHp: campaignMember?.maxHp ?? tpl.maxHp,
       ac: campaignMember?.ac ?? tpl.ac,
-      move: campaignMember?.move ?? tpl.move,
-      remainingMove: campaignMember?.move ?? tpl.move,
+      move: (campaignMember?.move ?? tpl.move) + equipmentBonuses.moveBonus,
+      remainingMove: (campaignMember?.move ?? tpl.move) + equipmentBonuses.moveBonus,
+      fireResist: equipmentBonuses.fireResist,
       hasAction: true,
       hasBonusAction: true,
       hasReaction: true,
@@ -634,6 +680,36 @@ export function canUseSkill(unit, skill) {
   return true;
 }
 
+export function canUseCampaignConsumable(unit, itemId) {
+  const item = CONSUMABLES[itemId];
+  if (!unit || !item || !battleState.active || unit.faction !== 'player') return false;
+  if (!campaignState.isCampaignMode || !campaignState.party.length ||
+    (campaignState.consumables[itemId] || 0) <= 0) return false;
+  if (item.action === 'bonus') return unit.hasBonusAction;
+  return unit.hasAction && !unit.bonusActionSpellCastThisTurn && !unit.leveledSpellCastThisTurn;
+}
+
+export function useCampaignConsumable(itemId) {
+  const unit = getCurrentUnit();
+  const item = CONSUMABLES[itemId];
+  if (!canUseCampaignConsumable(unit, itemId)) {
+    showToast('目前沒有可用的這種消耗品，或本回合動作已用盡。');
+    return;
+  }
+  if (item.id === 'scroll_fireball') {
+    selectActionMode(`consumable:${itemId}`);
+    return;
+  }
+
+  const undoDiceCount = beginActionUndoCapture();
+  campaignState.consumables[itemId] -= 1;
+  unit.hasBonusAction = false;
+  const healing = rollDiceSet(item.diceCount, item.diceSides).total + item.healBonus;
+  applyHealToUnit(unit, unit, healing, item.name);
+  finishPlayerStep(unit);
+  finishActionUndoCapture(undoDiceCount);
+}
+
 export function computeValidTargetTiles(unit, mode) {
   if (!unit) return [];
   const tiles = [];
@@ -651,6 +727,19 @@ export function computeValidTargetTiles(unit, mode) {
           if (atk.range <= 1 || atk.ignoreCover || hasLineOfSight(unit.x, unit.y, x, y)) {
             tiles.push({ x, y });
           }
+        }
+      }
+    }
+    return tiles;
+  }
+
+  if (mode === 'consumable:scroll_fireball') {
+    const item = CONSUMABLES.scroll_fireball;
+    if (!canUseCampaignConsumable(unit, item.id)) return [];
+    for (let x = 0; x < BOARD_SIZE; x++) {
+      for (let y = 0; y < BOARD_SIZE; y++) {
+        if (chebyshevDist(unit.x, unit.y, x, y) <= item.range && hasLineOfSight(unit.x, unit.y, x, y)) {
+          tiles.push({ x, y });
         }
       }
     }
@@ -1094,8 +1183,12 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
     battleState.reachableTiles = [];
     battleState.validTargetTiles = computeValidTargetTiles(unit, mode);
     const skillObj = mode.startsWith('skill:') ? unit.skills.find(s => `skill:${s.id}` === mode) : null;
-    const label = mode === 'basic' ? unit.basicAttack.name : (skillObj?.name || '技能');
-    const shapeTag = skillObj?.aoeShape ? `（${getAoeShapeLabel(skillObj.aoeShape)}）` : '';
+    const consumableObj = mode.startsWith('consumable:')
+      ? CONSUMABLES[mode.slice('consumable:'.length)]
+      : null;
+    const label = mode === 'basic' ? unit.basicAttack.name : (skillObj?.name || consumableObj?.name || '技能');
+    const shape = skillObj?.aoeShape || consumableObj?.aoeShape;
+    const shapeTag = shape ? `（${getAoeShapeLabel(shape)}）` : '';
     if (battleState.validTargetTiles.length === 0) {
       showToast(`【${label}】目前射程與視線內沒有合法目標！`);
     }
@@ -1275,10 +1368,14 @@ export function finishPlayerStep(unit) {
 
 export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', isCrit = false, sourceLabel = '') {
   if (!target || target.isDead) return 0;
+  const targetWasAlive = target.hp > 0;
   let finalDmg = Math.max(0, Math.floor(rawDmg));
   if (target.statuses.some(s => s.id === 'raging')) target.rageTookDamageThisTurn = true;
 
   const physTypes = ['揮砍', '穿刺', '鈍擊', '物理'];
+  if (dmgType === '火焰' && target.fireResist) {
+    finalDmg = Math.floor(finalDmg / 2);
+  }
   if (physTypes.includes(dmgType) && target.statuses.some(s => s.physResist)) {
     finalDmg = Math.floor(finalDmg / 2);
   }
@@ -1371,6 +1468,12 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
       addCombatLog(`<span class="text-emerald-300 font-bold">💀【${target.name}】</span>被${sourceLabel}擊倒並退場！`, 'border-emerald-500 bg-slate-900/80');
     }
   }
+  const hpOnKill = attacker?.faction === 'player' && target.faction === 'enemy' && targetWasAlive
+    ? attacker.equipmentBonuses?.hpOnKill || 0
+    : 0;
+  if (target.hp <= 0 && hpOnKill > 0) {
+    applyHealToUnit(attacker, attacker, hpOnKill, '擊殺回生裝備');
+  }
   return finalDmg;
 }
 
@@ -1423,8 +1526,9 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
 
   const dist = chebyshevDist(attacker.x, attacker.y, target.x, target.y);
   const isMelee = (spec.range || 1) <= 1 && dist <= 1;
+  const isSpellAttack = Boolean(spec.isSpell || spec.spellLevel || spec.isRangedSpell || spec.isSpellAttack);
   const isWeaponAttack = spec.isWeaponAttack ??
-    (!spec.isRangedSpell && !['auto_hit', 'multi_attack', 'twinned_attack', 'aoe_save', 'aoe_attack', 'save_dmg', 'save_status'].includes(spec.type));
+    (!isSpellAttack && !['auto_hit', 'multi_attack', 'twinned_attack', 'aoe_save', 'aoe_attack', 'save_dmg', 'save_status'].includes(spec.type));
   const cov = (isMelee || spec.ignoreCover) ? { coverBonus: 0, coverName: '無掩體' } : evaluateLineAndCover(attacker.x, attacker.y, target.x, target.y);
 
   const effectiveAC = getEffectiveAC(target) + cov.coverBonus;
@@ -1470,18 +1574,23 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
 
   const atkBonusStatus = attacker.statuses.reduce((acc, s) =>
     acc + (s.atkBonus || 0) + (s.atkBonusFromCha ? (attacker.stats?.cha || 0) : 0), 0);
+  const equipmentAttackBonus = isWeaponAttack
+    ? attacker.equipmentBonuses?.atkBonus || 0
+    : isSpellAttack
+      ? attacker.equipmentBonuses?.spellDcBonus || 0
+      : 0;
   const blessVal = attacker.statuses.some(s => s.blessDice) ? rollDie(4) : 0;
   const inspireIdx = attacker.statuses.findIndex(s => s.inspireDice);
   const inspireVal = inspireIdx >= 0 ? rollDie(6) : 0;
   if (inspireIdx >= 0) attacker.statuses.splice(inspireIdx, 1);
-  const totalAtk = chosenDie + (spec.atkMod || 0) + atkBonusStatus + blessVal + inspireVal;
+  const totalAtk = chosenDie + (spec.atkMod || 0) + atkBonusStatus + equipmentAttackBonus + blessVal + inspireVal;
 
   const critThreshold = attacker.critMin || 20;
   const isCrit = chosenDie >= critThreshold || (isMelee && target.statuses.some(s => s.meleeAutoCrit));
   const isHit = chosenDie !== 1 && (isCrit || totalAtk >= effectiveAC);
 
   const isPlayerAttacker = attacker.faction === 'player';
-  const totalMod = (spec.atkMod || 0) + atkBonusStatus;
+  const totalMod = (spec.atkMod || 0) + atkBonusStatus + equipmentAttackBonus;
   const bonusBreakdown = [
     `1d20(${chosenDie})${advNote}`,
     totalMod >= 0 ? `+${totalMod}` : `${totalMod}`,
@@ -1530,6 +1639,16 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
     dmgParts.push(`+${spec.extraDice.count * mult}d${spec.extraDice.sides}(${exR.rolls.join('+')})${spec.extraDmgType || ''}`);
   }
 
+  const elementalRolls = isWeaponAttack
+    ? (attacker.equipmentBonuses?.extraElemDice || []).map(extra => ({
+        ...extra,
+        roll: rollDiceSet(extra.count * mult, extra.sides)
+      }))
+    : [];
+  elementalRolls.forEach(extra => {
+    dmgParts.push(`+裝備${extra.count * mult}d${extra.sides}(${extra.roll.rolls.join('+')})${extra.dmgType}`);
+  });
+
   if (spec.type === 'sneak_attack' || spec.type === 'shadow_strike') {
     const allyAdjacent = battleState.units.some(u =>
       u.faction === attacker.faction && u.uid !== attacker.uid && !u.isDead && u.hp > 0 &&
@@ -1563,13 +1682,25 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
   }
 
   const rageBonus = isMelee ? attacker.statuses.reduce((acc, s) => acc + (s.rageDmgBonus || 0), 0) : 0;
+  const equipmentDamageBonus = isWeaponAttack ? attacker.equipmentBonuses?.dmgBonus || 0 : 0;
   if (spec.dmgMod) dmgParts.push(spec.dmgMod > 0 ? `+${spec.dmgMod}` : `${spec.dmgMod}`);
   if (rageBonus) dmgParts.push(`+狂暴${rageBonus}`);
+  if (equipmentDamageBonus) dmgParts.push(`+裝備${equipmentDamageBonus}`);
 
-  const rawTotal = baseRoll.total + extraDmg + (spec.dmgMod || 0) + rageBonus;
+  const rawTotal = baseRoll.total + extraDmg + (spec.dmgMod || 0) + rageBonus + equipmentDamageBonus;
   const hadAgathysTempHp = (target.tempHp || 0) > 0 &&
     target.statuses.some(s => s.id === 'agathys' && s.thornsDmg);
   let applied = applyDamageToUnit(attacker, target, rawTotal, spec.dmgType || '物理', isCrit, `《${skillOrName(spec)}》`);
+  elementalRolls.forEach(extra => {
+    applied += applyDamageToUnit(
+      attacker,
+      target,
+      extra.roll.total,
+      extra.dmgType,
+      isCrit,
+      `《${skillOrName(spec)}／裝備附傷》`
+    );
+  });
   if (hexDamage > 0 && target.hp > 0 && !target.isDead) {
     applied += applyDamageToUnit(attacker, target, hexDamage, '死靈', false, '《妖火詛咒》');
   }
@@ -1795,7 +1926,7 @@ export function getEffectiveAC(unit) {
   const mageArmorAC = unit.statuses.some(status => status.mageArmor) || unit.draconicResilience
     ? 13 + (unit.stats?.dex || 0)
     : unit.ac;
-  return Math.max(unit.ac, mageArmorAC) + acBonus;
+  return Math.max(unit.ac, mageArmorAC) + (unit.equipmentBonuses?.acBonus || 0) + acBonus;
 }
 
 export function executePlayerAbilityOnTile(unit, tx, ty) {
@@ -1840,6 +1971,35 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
       });
     }
     finishPlayerStep(unit);
+    return;
+  }
+
+  if (mode.startsWith('consumable:')) {
+    const itemId = mode.slice('consumable:'.length);
+    const item = CONSUMABLES[itemId];
+    if (!item || item.id !== 'scroll_fireball' || !canUseCampaignConsumable(unit, itemId)) return;
+    if (!battleState.validTargetTiles.some(tile => tile.x === tx && tile.y === ty)) return;
+    const undoDiceCount = beginActionUndoCapture();
+    campaignState.consumables[itemId] -= 1;
+    unit.hasAction = false;
+    unit.leveledSpellCastThisTurn = true;
+    battleState.moveAnchorPos = { x: unit.x, y: unit.y };
+    battleState.moveAnchorMove = unit.remainingMove;
+    const spell = { ...item, type: 'aoe_save', name: item.name, isSpell: true };
+    const area = getAffectedTilesForAoe(unit, spell, tx, ty);
+    const sharedDamage = rollDiceSet(spell.diceCount, spell.diceSides);
+    addCombatLog(
+      `<span class="text-orange-300 font-bold">📜【${unit.name}】</span>使用《${item.name}》，施放 6d6 火焰爆發！`,
+      'border-orange-400 bg-orange-950/25'
+    );
+    area.forEach(point => {
+      const target = getUnitAt(point.x, point.y);
+      if (target && target.uid !== unit.uid) {
+        applySavingEffectOnTarget(unit, target, spell, 0, sharedDamage);
+      }
+    });
+    finishPlayerStep(unit);
+    finishActionUndoCapture(undoDiceCount);
     return;
   }
 

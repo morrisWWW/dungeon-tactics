@@ -1,14 +1,30 @@
 import { startBattle } from '../core/combat.js';
 import { advancePartyLevel, getLevelUpSummary } from '../core/levelUp.js';
 import {
+  addItemToBag,
   beginNextAct,
   campaignState,
+  equipCampaignItem,
   executeShortRest,
-  startNewCampaign,
   syncPartyFromBattle
 } from '../core/campaignState.js';
 import { battleState, prepState } from '../core/state.js';
-import { closeCampaignShopModal, openCampaignShopModal } from './modals.js';
+import {
+  CONSUMABLES,
+  createItemInstance,
+  formatItemBonuses,
+  getEquipmentBonuses,
+  rollLootPool
+} from '../data/items.js';
+import { loadVaultItems, saveItemsToVault } from '../core/legacyVault.js';
+import {
+  closeCampaignInventoryModal,
+  closeCampaignShopModal,
+  openCampaignInventoryModal,
+  openCampaignShopModal,
+  renderFinalVaultChoices,
+  renderLootChoices
+} from './modals.js';
 import { playSfx } from './audio.js';
 import { showToast } from './hudView.js';
 
@@ -28,7 +44,33 @@ const ACT_TITLES = {
 const LAYER_X = [100, 360, 620, 880];
 const MAP_WIDTH = 980;
 const MAP_HEIGHT = 420;
-let shopSelectedHeroId = null;
+let activeShopNodeId = null;
+let activeShopOffers = null;
+
+const EQUIPMENT_SLOTS = [
+  { key: 'weapon', label: '武器', icon: 'fa-sword' },
+  { key: 'armor', label: '護甲', icon: 'fa-shield-halved' },
+  { key: 'relic', label: '奇物飾品', icon: 'fa-gem' }
+];
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[character]);
+}
+
+function rarityLabel(rarity) {
+  return { common: '普通', rare: '稀有', legendary: '傳說' }[rarity] || rarity;
+}
+
+function pickRandomItems(items, count) {
+  const pool = [...items];
+  const selected = [];
+  while (selected.length < count && pool.length) {
+    selected.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  }
+  return selected;
+}
 
 function findNode(nodeId) {
   return campaignState.mapLayers.flat().find(node => node.id === nodeId) || null;
@@ -70,6 +112,9 @@ function renderPartyCards() {
     const resource = member.resourcePool
       ? `${member.resourcePool.name} ${member.resourcePool.current}/${member.maxResourcePool}`
       : '';
+    const equipment = Object.values(member.equipment || {}).filter(Boolean);
+    const equipmentNames = equipment.map(item => escapeHtml(item.name)).join(' · ');
+    const equipmentBonuses = getEquipmentBonuses(member.equipment);
     return `
       <article class="rounded-xl border border-slate-700 bg-slate-950/80 p-3">
         <div class="flex items-center gap-2">
@@ -88,6 +133,8 @@ function renderPartyCards() {
         <div class="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-[10px] text-slate-400">
           ${slots ? `<span><i class="fa-solid fa-wand-sparkles text-indigo-300 mr-1"></i>${slots}</span>` : ''}
           ${resource ? `<span><i class="fa-solid fa-gem text-amber-300 mr-1"></i>${resource}</span>` : ''}
+          ${equipment.length ? `<span class="w-full text-amber-200">${equipmentNames}</span>` : ''}
+          ${equipment.length ? `<span>AC ${member.ac + equipmentBonuses.acBonus} · 移動 ${member.move + equipmentBonuses.moveBonus}</span>` : ''}
         </div>
       </article>
     `;
@@ -158,6 +205,8 @@ function renderMapHeader() {
   document.getElementById('campaign-short-rest-cap').textContent = campaignState.maxShortRests;
   document.getElementById('btn-campaign-short-rest').disabled = campaignState.shortRests <= 0;
   document.getElementById('btn-campaign-short-rest').classList.toggle('opacity-50', campaignState.shortRests <= 0);
+  document.getElementById('btn-campaign-inventory').textContent =
+    `🎒 裝備與背包 (${campaignState.bagItems.length})`;
 
   document.getElementById('campaign-complete-banner').classList.toggle('hidden', !campaignState.isComplete);
 }
@@ -184,9 +233,14 @@ function enterNode(nodeId) {
   }
 
   if (node.type === 'shop') {
-    shopSelectedHeroId = campaignState.party.find(member =>
-      member.spellSlots && (member.spellSlots[1] || 0) < (member.maxSpellSlots?.[1] || 0)
-    )?.id || null;
+    if (activeShopNodeId !== node.id) {
+      activeShopNodeId = node.id;
+      activeShopOffers = {
+        equipment: rollLootPool(campaignState.act, 'rare', 3),
+        consumables: pickRandomItems(Object.values(CONSUMABLES), 2),
+        sold: new Set()
+      };
+    }
     renderShopContent();
     openCampaignShopModal();
   }
@@ -194,62 +248,75 @@ function enterNode(nodeId) {
 
 function renderShopContent() {
   document.getElementById('shop-gold').textContent = campaignState.gold;
-  const targets = campaignState.party.filter(member =>
-    member.spellSlots && (member.spellSlots[1] || 0) < (member.maxSpellSlots?.[1] || 0)
-  );
   const content = document.getElementById('campaign-shop-content');
-  const targetOptions = targets.length
-    ? targets.map(member => `<option value="${member.id}" ${member.id === shopSelectedHeroId ? 'selected' : ''}>${member.name}（${member.spellSlots[1] || 0}/${member.maxSpellSlots[1]}）</option>`).join('')
-    : '<option value="">全隊一環法術位已滿</option>';
-
-  content.innerHTML = `
-    <div class="rounded-xl border border-emerald-500/30 bg-slate-950/70 p-3">
-      <div class="flex items-center justify-between gap-2">
-        <div>
-          <div class="text-sm font-bold text-white">全隊治療藥水</div>
-          <p class="text-[11px] text-slate-400 mt-1">全隊每名隊友恢復 12 HP（不超過生命值上限）。</p>
+  if (!activeShopOffers) return;
+  const equipmentHtml = activeShopOffers.equipment.map(item => {
+    const sold = activeShopOffers.sold.has(item.id);
+    return `
+      <article class="rounded-xl border border-amber-400/30 bg-slate-950/80 p-3">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <div class="text-sm font-bold text-white"><i class="fa-solid ${escapeHtml(item.icon)} text-amber-300 mr-1"></i>${escapeHtml(item.name)}</div>
+            <p class="text-[10px] text-slate-400 mt-1">${escapeHtml(item.description)}</p>
+            <p class="text-[10px] text-indigo-200 mt-1">${escapeHtml(formatItemBonuses(item))}</p>
+            <span class="text-[9px] text-amber-200">${rarityLabel(item.rarity)} · ${item.type === 'weapon' ? '武器' : item.type === 'armor' ? '護甲' : '奇物飾品'}</span>
+          </div>
+          <button type="button" data-buy-equipment="${escapeHtml(item.id)}" class="shrink-0 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-40 px-3 py-2 text-xs font-black text-slate-950" ${sold || campaignState.gold < item.price ? 'disabled' : ''}>${sold ? '已售出' : `${item.price} G`}</button>
         </div>
-        <button type="button" data-buy="healing" class="shrink-0 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 px-3 py-2 text-xs font-black text-white" ${campaignState.gold < 30 ? 'disabled' : ''}>30 G 購買</button>
-      </div>
-    </div>
-    <div class="rounded-xl border border-indigo-500/30 bg-slate-950/70 p-3">
-      <div class="text-sm font-bold text-white">奧術恢復藥劑</div>
-      <p class="text-[11px] text-slate-400 mt-1">為一名隊友恢復 1 個一環法術位。</p>
-      <div class="flex flex-col sm:flex-row gap-2 mt-2">
-        <select id="shop-spell-target" class="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-2 text-xs text-white" ${targets.length ? '' : 'disabled'}>${targetOptions}</select>
-        <button type="button" data-buy="arcane" class="rounded-lg bg-indigo-700 hover:bg-indigo-600 disabled:opacity-40 px-3 py-2 text-xs font-black text-white" ${campaignState.gold < 45 || !targets.length ? 'disabled' : ''}>45 G 購買</button>
-      </div>
-    </div>
+      </article>
+    `;
+  }).join('');
+  const consumablesHtml = activeShopOffers.consumables.map(item => {
+    const sold = activeShopOffers.sold.has(`consumable:${item.id}`);
+    return `
+      <article class="rounded-xl border border-emerald-400/30 bg-slate-950/80 p-3 flex items-start justify-between gap-2">
+        <div class="min-w-0">
+          <div class="text-sm font-bold text-white"><i class="fa-solid ${escapeHtml(item.icon)} text-emerald-300 mr-1"></i>${escapeHtml(item.name)}</div>
+          <p class="text-[10px] text-slate-400 mt-1">${escapeHtml(item.description)}</p>
+          <span class="text-[10px] text-emerald-200">消耗品</span>
+        </div>
+        <button type="button" data-buy-consumable="${escapeHtml(item.id)}" class="shrink-0 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 px-3 py-2 text-xs font-black text-white" ${sold || campaignState.gold < item.price ? 'disabled' : ''}>${sold ? '已售出' : `${item.price} G`}</button>
+      </article>
+    `;
+  }).join('');
+  content.innerHTML = `
+    <p class="text-[11px] text-slate-400">本次黑市提供 3 件裝備及 2 種消耗品；每件商品限購 1 次。</p>
+    <h3 class="text-xs font-black text-amber-200 pt-1">魔法裝備</h3>
+    ${equipmentHtml}
+    <h3 class="text-xs font-black text-emerald-200 pt-1">戰鬥消耗品</h3>
+    ${consumablesHtml}
   `;
-  content.querySelector('#shop-spell-target')?.addEventListener('change', event => {
-    shopSelectedHeroId = event.target.value || null;
+  content.querySelectorAll('[data-buy-equipment]').forEach(button => {
+    button.addEventListener('click', () => purchaseShopEquipment(button.dataset.buyEquipment));
   });
-  content.querySelector('[data-buy="healing"]')?.addEventListener('click', purchasePartyHealing);
-  content.querySelector('[data-buy="arcane"]')?.addEventListener('click', purchaseArcanePotion);
+  content.querySelectorAll('[data-buy-consumable]').forEach(button => {
+    button.addEventListener('click', () => purchaseShopConsumable(button.dataset.buyConsumable));
+  });
 }
 
-function purchasePartyHealing() {
-  if (campaignState.gold < 30) return showToast('金幣不足，無法購買治療藥水。');
-  campaignState.gold -= 30;
-  campaignState.party.forEach(member => {
-    member.hp = Math.min(member.maxHp, member.hp + 12);
-  });
+function purchaseShopEquipment(itemId) {
+  const item = activeShopOffers?.equipment.find(candidate => candidate.id === itemId);
+  if (!item || activeShopOffers.sold.has(itemId)) return;
+  if (campaignState.gold < item.price) return showToast('金幣不足，無法購買此裝備。');
+  campaignState.gold -= item.price;
+  addItemToBag(createItemInstance(item, 'shop'));
+  activeShopOffers.sold.add(itemId);
   playSfx('heal');
-  showToast('已購買全隊治療藥水：隊友各恢復 12 HP。');
+  showToast(`已購買《${item.name}》，裝備已存入背包。`);
   renderCampaignMap();
   renderShopContent();
 }
 
-function purchaseArcanePotion() {
-  const member = campaignState.party.find(candidate => candidate.id === shopSelectedHeroId);
-  if (campaignState.gold < 45) return showToast('金幣不足，無法購買奧術恢復藥劑。');
-  if (!member?.spellSlots || (member.spellSlots[1] || 0) >= (member.maxSpellSlots?.[1] || 0)) {
-    return showToast('請選擇仍有已消耗一環法術位的隊友。');
-  }
-  campaignState.gold -= 45;
-  member.spellSlots[1] += 1;
+function purchaseShopConsumable(itemId) {
+  const item = activeShopOffers?.consumables.find(candidate => candidate.id === itemId);
+  const offerId = `consumable:${itemId}`;
+  if (!item || activeShopOffers.sold.has(offerId)) return;
+  if (campaignState.gold < item.price) return showToast('金幣不足，無法購買此消耗品。');
+  campaignState.gold -= item.price;
+  campaignState.consumables[itemId] = (campaignState.consumables[itemId] || 0) + 1;
+  activeShopOffers.sold.add(offerId);
   playSfx('heal');
-  showToast(`已為【${member.name}】恢復 1 個一環法術位。`);
+  showToast(`已購買《${item.name}》，已存入消耗品背包。`);
   renderCampaignMap();
   renderShopContent();
 }
@@ -258,6 +325,86 @@ export function renderCampaignMap() {
   renderMapHeader();
   renderPartyCards();
   renderMapNodes();
+}
+
+function renderCampaignInventory() {
+  const content = document.getElementById('campaign-inventory-content');
+  if (!content) return;
+  const consumableCount = Object.values(campaignState.consumables).reduce((sum, count) => sum + count, 0);
+  const partyHtml = campaignState.party.map(member => {
+    const equipment = member.equipment || { weapon: null, armor: null, relic: null };
+    const bonuses = getEquipmentBonuses(equipment);
+    const itemSlots = EQUIPMENT_SLOTS.map(slot => {
+      const currentItem = equipment[slot.key];
+      const options = campaignState.bagItems
+        .filter(item => item.type === slot.key)
+        .map(item => `<option value="${escapeHtml(item.uid)}">${escapeHtml(item.name)} · ${rarityLabel(item.rarity)}</option>`)
+        .join('');
+      return `
+        <label class="block text-[10px] font-bold text-slate-400">
+          ${slot.label}
+          <select data-equip-hero="${escapeHtml(member.id)}" data-equip-slot="${slot.key}" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-2 text-xs text-white">
+            <option value="">卸下</option>
+            ${currentItem ? `<option value="${escapeHtml(currentItem.uid)}" selected>${escapeHtml(currentItem.name)} · 已裝備</option>` : ''}
+            ${options}
+          </select>
+        </label>
+      `;
+    }).join('');
+    return `
+      <article class="rounded-xl border border-slate-700 bg-slate-950/70 p-3">
+        <div class="flex items-center justify-between gap-2 mb-2">
+          <div class="font-bold text-white text-sm">${escapeHtml(member.name)}</div>
+          <div class="text-[10px] text-emerald-200">AC ${member.ac + bonuses.acBonus} · 命中 +${bonuses.atkBonus} · 移動 ${member.move + bonuses.moveBonus} · 法術 DC +${bonuses.spellDcBonus}</div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">${itemSlots}</div>
+      </article>
+    `;
+  }).join('');
+  const bagHtml = campaignState.bagItems.length
+    ? campaignState.bagItems.map(item => `
+      <div class="rounded-lg border border-indigo-400/25 bg-slate-950/70 p-2">
+        <div class="text-xs font-bold text-white">${escapeHtml(item.name)} <span class="text-[10px] text-amber-200">${rarityLabel(item.rarity)}</span></div>
+        <div class="text-[10px] text-indigo-200 mt-1">${escapeHtml(formatItemBonuses(item))}</div>
+        <div class="text-[10px] text-slate-500 mt-1">${escapeHtml(item.description)}</div>
+      </div>
+    `).join('')
+    : '<p class="text-xs text-slate-500">背包目前沒有未裝備的魔法物品。</p>';
+  const consumableHtml = Object.values(CONSUMABLES).map(item => `
+    <span class="rounded-lg border border-emerald-400/25 bg-slate-950/70 px-2 py-1 text-[10px] text-emerald-100">
+      ${escapeHtml(item.name)} × ${campaignState.consumables[item.id] || 0}
+    </span>
+  `).join('');
+  content.innerHTML = `
+    <div class="flex flex-wrap gap-2 text-[10px] text-slate-300">
+      <span class="rounded-lg bg-slate-900 px-2 py-1">裝備 ${campaignState.bagItems.length} 件</span>
+      <span class="rounded-lg bg-slate-900 px-2 py-1">消耗品 ${consumableCount} 個</span>
+      ${consumableHtml}
+    </div>
+    <section class="space-y-2"><h3 class="text-xs font-black text-indigo-200">隊員裝備與即時屬性預覽</h3>${partyHtml}</section>
+    <section class="space-y-2"><h3 class="text-xs font-black text-amber-200">未裝備背包物品</h3><div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${bagHtml}</div></section>
+  `;
+  content.querySelectorAll('[data-equip-hero]').forEach(select => {
+    select.addEventListener('change', () => {
+      try {
+        equipCampaignItem(select.dataset.equipHero, select.dataset.equipSlot, select.value);
+        playSfx('click');
+        renderCampaignMap();
+        renderCampaignInventory();
+      } catch (error) {
+        showToast(`無法更換裝備：${error.message}`);
+      }
+    });
+  });
+}
+
+export function openCampaignInventory() {
+  renderCampaignInventory();
+  openCampaignInventoryModal();
+}
+
+export function closeCampaignInventory() {
+  closeCampaignInventoryModal();
 }
 
 export function useCampaignShortRest() {
@@ -274,7 +421,65 @@ export function leaveCampaignShop() {
   const node = findNode(campaignState.currentNodeId);
   closeCampaignShopModal();
   if (node?.type === 'shop') markNodeComplete(node);
+  activeShopNodeId = null;
+  activeShopOffers = null;
   renderCampaignMap();
+}
+
+function getRunEquipment() {
+  const equipped = campaignState.party.flatMap(member =>
+    Object.values(member.equipment || {}).filter(Boolean)
+  );
+  const seen = new Set();
+  return [...campaignState.bagItems, ...equipped].filter(item => {
+    if (seen.has(item.uid)) return false;
+    seen.add(item.uid);
+    return true;
+  });
+}
+
+function showFinalVaultSelection() {
+  const allItems = getRunEquipment();
+  let availableSlots = 0;
+  try {
+    availableSlots = Math.max(0, 12 - loadVaultItems().length);
+  } catch (error) {
+    showToast(`無法讀取傳承寶庫：${error.message}`);
+  }
+  renderFinalVaultChoices(allItems, Math.min(2, availableSlots), selectedUids => {
+    const selectedItems = allItems.filter(item => selectedUids.includes(item.uid));
+    try {
+      if (selectedItems.length) saveItemsToVault(selectedItems);
+    } catch (error) {
+      showToast(`無法保存傳承裝備：${error.message}`);
+      return;
+    }
+    if (campaignState.pendingReward) campaignState.pendingReward.vaultProcessed = true;
+    claimCampaignReward();
+  });
+}
+
+export function claimCampaignLoot(uid) {
+  const reward = campaignState.pendingReward;
+  const item = reward?.lootOptions?.find(candidate => candidate.uid === uid);
+  if (!reward || !item || reward.selectedLootUid) {
+    showToast('這件戰利品無法領取，請重新選擇。');
+    return;
+  }
+  addItemToBag(item);
+  reward.selectedLootUid = item.uid;
+  const node = findNode(reward.nodeId);
+  const isFinalBoss = node?.type === 'boss' && campaignState.act === 3;
+  if (isFinalBoss) {
+    document.getElementById('result-title').textContent = '榮耀大通關！';
+    document.getElementById('result-desc').textContent =
+      `已將《${item.name}》收入背包。從本局所有裝備中選擇最多 2 件存入公會傳承寶庫。`;
+    document.getElementById('result-primary-button').classList.add('hidden');
+    document.getElementById('result-secondary-button').classList.add('hidden');
+    showFinalVaultSelection();
+    return;
+  }
+  claimCampaignReward();
 }
 
 export function claimCampaignReward() {
@@ -283,8 +488,16 @@ export function claimCampaignReward() {
     showToast('目前沒有待領取的戰鬥獎勵。');
     return;
   }
-  syncPartyFromBattle(battleState.units, reward.gold);
   const node = findNode(reward.nodeId);
+  if (reward.lootOptions?.length && !reward.selectedLootUid) {
+    showToast('請先從戰利品寶箱選擇 1 件裝備。');
+    return;
+  }
+  if (node?.type === 'boss' && campaignState.act === 3 && !reward.vaultProcessed) {
+    showToast('請先確認公會傳承寶庫選擇。');
+    return;
+  }
+  syncPartyFromBattle(battleState.units, reward.gold);
   if (node) markNodeComplete(node);
   campaignState.pendingReward = null;
   if (node?.type === 'boss') {
@@ -318,15 +531,6 @@ export function returnToCampaignMap() {
   showToast('隊伍狀態已保存；可重新挑戰此節點或前往短休。');
 }
 
-export function startNewExpedition() {
-  const heroIds = campaignState.party.map(member => member.id);
-  const selectedSkills = Object.fromEntries(campaignState.party.map(member => [member.id, [...member.selectedSkills]]));
-  prepState.activeHeroIds = [...heroIds];
-  prepState.selectedSkills = selectedSkills;
-  startNewCampaign(heroIds, selectedSkills);
-  renderCampaignMap();
-}
-
 function showPreparationScreen() {
   battleState.active = false;
   battleState.isAnimating = false;
@@ -349,11 +553,16 @@ export function endCampaign() {
   campaignState.currentNodeId = null;
   campaignState.completedNodeIds = [];
   campaignState.party = [];
+  campaignState.bagItems = [];
+  campaignState.consumables = { potion_heal: 2, potion_greater: 0, scroll_fireball: 0 };
   campaignState.pendingReward = null;
   campaignState.isComplete = false;
   prepState.partySize = 4;
   prepState.activeHeroIds = ['fighter', 'wizard', 'cleric', 'rogue'];
   prepState.selectedSkills = {};
+  prepState.selectedLegacyUid = null;
+  activeShopNodeId = null;
+  activeShopOffers = null;
   showToast('遠征已結束。');
 }
 
