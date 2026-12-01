@@ -5,8 +5,10 @@ import { initGameUI } from './ui/hudView.js'
 import { closeSkillDetailModal, toggleRulesModal } from './ui/modals.js'
 import {
   applyRecommendedBuild,
+  deleteCustomHeroFromRoster,
   deleteLegacyVaultItem,
   renderLegacyVault,
+  renderPrepCards,
   returnToPrep,
   selectDifficulty,
   selectLegacyVaultItem,
@@ -14,6 +16,10 @@ import {
   startCampaign,
   toggleHeroSelection
 } from './ui/prepView.js'
+import {
+  initializeCharacterBuilder,
+  openCharacterBuilder
+} from './ui/characterBuilderModal.js'
 import {
   claimCampaignLoot,
   claimCampaignReward,
@@ -31,9 +37,12 @@ window.toggleRulesModal = toggleRulesModal
 window.selectDifficulty = selectDifficulty
 window.selectPartySize = selectPartySize
 window.applyRecommendedBuild = applyRecommendedBuild
+window.openCharacterBuilder = openCharacterBuilder
+window.deleteCustomHeroFromRoster = deleteCustomHeroFromRoster
 window.selectLegacyVaultItem = selectLegacyVaultItem
 window.deleteLegacyVaultItem = deleteLegacyVaultItem
 window.renderLegacyVault = renderLegacyVault
+window.renderPrepCards = renderPrepCards
 window.startBattle = startCampaign
 window.returnToPrep = returnToPrep
 window.undoPlayerMove = undoPlayerMove
@@ -51,4 +60,5 @@ window.openCampaignInventory = openCampaignInventory
 window.closeCampaignInventory = closeCampaignInventory
 
 initGameUI()
+initializeCharacterBuilder()
 initializeCampaignMapUI()

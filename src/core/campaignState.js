@@ -1,5 +1,5 @@
-import { HERO_TEMPLATES } from '../data/heroes.js';
 import { createItemInstance } from '../data/items.js';
+import { getHeroTemplate } from './customHeroes.js';
 
 const MAX_SHORT_RESTS = 3;
 
@@ -92,17 +92,22 @@ function restoreParty(percent) {
 
 export function startNewCampaign(heroIds, selectedSkillsMap = {}, legacyItem = null) {
   if (!Array.isArray(heroIds) || ![4, 6].includes(heroIds.length) || new Set(heroIds).size !== heroIds.length) {
-    throw new RangeError('遠征需要恰好 4 名或 6 名不同的英雄。');
+    throw new RangeError('遠征需要恰好 4 名或 6 名已填妥的冒險者欄位。');
   }
 
+  const heroNameCounts = new Map();
   const party = heroIds.map(id => {
-    const hero = HERO_TEMPLATES.find(template => template.id === id);
+    const hero = getHeroTemplate(id);
     if (!hero) throw new RangeError(`找不到英雄模板：${id}`);
     const selectedSkills = selectedSkillsMap[id] || hero.defaultSkills;
+    const sourceHeroId = hero.sourceHeroId || hero.id;
+    const occurrence = (heroNameCounts.get(sourceHeroId) || 0) + 1;
+    heroNameCounts.set(sourceHeroId, occurrence);
 
     return {
       id: hero.id,
-      name: hero.name,
+      classId: hero.classId || hero.id,
+      name: occurrence > 1 ? `${hero.name} ${occurrence}` : hero.name,
       className: hero.className.replace(/Lv\.\d+/, 'Lv.3'),
       level: 3,
       profBonus: hero.profBonus,
@@ -110,13 +115,17 @@ export function startNewCampaign(heroIds, selectedSkillsMap = {}, legacyItem = n
       tokenBg: hero.tokenBg,
       maxHp: hero.maxHp,
       hp: hero.maxHp,
-      ac: hero.ac,
+      ac: Number.isFinite(hero.baseAc)
+        ? hero.baseAc + (selectedSkills.includes('f_defense_style') ? 1 : 0)
+        : hero.ac,
       move: hero.move,
       stats: { ...hero.stats },
       spellSlots: copySpellSlots(hero.spellSlots),
       maxSpellSlots: copySpellSlots(hero.spellSlots),
       resourcePool: hero.resourcePool ? { ...hero.resourcePool } : null,
       maxResourcePool: hero.resourcePool?.max ?? null,
+      backgroundGoldBonus: hero.backgroundGoldBonus || 0,
+      toughFeat: Boolean(hero.toughFeat),
       selectedSkills: [...selectedSkills],
       equipment: { weapon: null, armor: null, relic: null }
     };
@@ -126,7 +135,7 @@ export function startNewCampaign(heroIds, selectedSkillsMap = {}, legacyItem = n
   campaignState.act = 1;
   campaignState.level = 3;
   campaignState.partySize = party.length;
-  campaignState.gold = 50;
+  campaignState.gold = 50 + party.reduce((sum, member) => sum + member.backgroundGoldBonus, 0);
   campaignState.shortRests = MAX_SHORT_RESTS;
   campaignState.mapLayers = createMapLayers(campaignState.act);
   campaignState.currentNodeId = null;

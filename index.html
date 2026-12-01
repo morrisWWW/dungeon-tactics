@@ -22,7 +22,7 @@
           <h1 class="font-fantasy text-base sm:text-xl font-bold tracking-wider text-amber-400 leading-tight">
             暗影地牢：D20 戰棋試煉
           </h1>
-          <p class="text-[11px] text-slate-400 hidden sm:block">依 D&D 5e (2014) 規則設計 · 16×16 戰術棋盤 · 十二大職業編隊</p>
+          <p class="text-[11px] text-slate-400 hidden sm:block">依 D&D 5e (2014) 規則設計 · 4/6 人小隊 · 自選職業與自創角色</p>
         </div>
       </div>
 
@@ -45,71 +45,73 @@
   </div>
 
   <!-- =========================================================
-       畫面一：戰前組隊與配技整備畫面（12 選 4 自由組隊）
+       畫面一：簡化冒險者欄位與小隊編成
        ========================================================= -->
-  <main id="screen-prep" class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 flex flex-col gap-5">
-    <div class="fantasy-panel rounded-2xl p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-      <div>
-        <div class="flex items-center gap-2 mb-1">
-          <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
-            戰前整備 · 12 大職業（Lv.3 起始）
-          </span>
-          <span id="prep-enemy-badge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">
-            敵軍：4 隻怪物
-          </span>
-        </div>
-        <h2 class="text-xl sm:text-2xl font-black text-white">編組冒險小隊，為每位成員選擇 3 個能力／法術</h2>
-        <p class="text-xs sm:text-sm text-slate-400 mt-1">
-          選擇 4 人或 6 人編制，再點擊卡片右上角「加入隊伍」組隊（<span class="text-amber-300 font-bold">長按能力</span>可查看效果、射程與持續時間）。
-        </p>
-      </div>
-
-      <div class="flex flex-wrap items-center gap-2.5 shrink-0">
-        <div class="flex items-center gap-1 p-1 rounded-xl bg-slate-950 border border-amber-500/40" id="party-size-selector" aria-label="小隊規模">
-          <button type="button" class="party-size-btn px-3 py-1.5 rounded-lg text-xs font-bold transition" data-party-size="4" onclick="selectPartySize(4)">4 人精銳小隊</button>
-          <button type="button" class="party-size-btn px-3 py-1.5 rounded-lg text-xs font-bold transition" data-party-size="6" onclick="selectPartySize(6)">6 人軍團編制</button>
-        </div>
-        <div class="flex items-center gap-1 p-1 rounded-xl bg-slate-950 border border-amber-500/40" id="difficulty-selector">
-          <button type="button" data-diff="easy" onclick="selectDifficulty('easy')" class="diff-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">
-            簡單
-          </button>
-          <button type="button" data-diff="normal" onclick="selectDifficulty('normal')" class="diff-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">
-            普通
-          </button>
-          <button type="button" data-diff="hard" onclick="selectDifficulty('hard')" class="diff-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">
-            困難
-          </button>
-        </div>
-        <div id="prep-roster-counter" class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-amber-500/40 text-xs sm:text-sm font-bold text-amber-300">
-          出戰小隊：4 / 4 人
-        </div>
-        <button onclick="applyRecommendedBuild()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs sm:text-sm font-bold flex items-center gap-2 transition active:scale-95">
-          <i class="fa-solid fa-wand-magic-sparkles text-amber-400"></i>
-          <span>預設經典陣容</span>
-        </button>
-        <button id="btn-start-battle" onclick="startBattle()" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-sm sm:text-base shadow-lg shadow-amber-500/25 flex items-center gap-2 transition active:scale-95">
-          <i class="fa-solid fa-swords"></i>
-          <span>開始第 1 幕遠征</span>
-        </button>
-      </div>
-    </div>
-
-    <section class="fantasy-panel rounded-2xl p-4 border border-amber-400/40">
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+  <main id="screen-prep" class="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 py-5 flex flex-col gap-4">
+    <section class="fantasy-panel rounded-2xl p-4 sm:p-5">
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h3 class="font-bold text-white"><i class="fa-solid fa-landmark text-amber-300 mr-1.5"></i>公會傳承寶庫</h3>
-          <p class="text-[11px] text-slate-400 mt-1">每次遠征可選擇帶入 1 件已保存的裝備。</p>
+          <span class="text-[11px] font-bold tracking-widest text-amber-300">ADVENTURER PARTY</span>
+          <h2 class="text-xl sm:text-2xl font-black text-white mt-1">編成你的冒險小隊</h2>
+          <p class="text-xs sm:text-sm text-slate-400 mt-1">每個欄位可選一個職業或自訂角色；職業可以重複。</p>
         </div>
-        <span id="legacy-vault-count" class="text-[11px] text-amber-200">0 / 12 件</span>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex items-center gap-1 p-1 rounded-xl bg-slate-950 border border-amber-500/40" id="party-size-selector" aria-label="小隊規模">
+            <button type="button" class="party-size-btn px-3 py-2 rounded-lg text-xs font-bold transition" data-party-size="4" onclick="selectPartySize(4)">4 位冒險者</button>
+            <button type="button" class="party-size-btn px-3 py-2 rounded-lg text-xs font-bold transition" data-party-size="6" onclick="selectPartySize(6)">6 位冒險者</button>
+          </div>
+          <span id="prep-roster-counter" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-bold text-amber-300">已選冒險者：0 / 4</span>
+        </div>
       </div>
-      <div id="legacy-vault-content" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2"></div>
+      <div class="mt-4 flex flex-wrap items-center gap-2">
+        <button type="button" onclick="openCharacterBuilder()" class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-violet-500 to-amber-400 hover:from-violet-400 hover:to-amber-300 text-slate-950 text-xs sm:text-sm font-black flex items-center gap-2 shadow-lg shadow-violet-500/20 transition active:scale-95">
+          <i class="fa-solid fa-wand-sparkles"></i><span>創建自訂角色</span>
+        </button>
+        <button type="button" onclick="applyRecommendedBuild()" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-bold flex items-center gap-2 transition">
+          <i class="fa-solid fa-wand-magic-sparkles text-amber-400"></i><span>推薦陣容</span>
+        </button>
+        <button id="btn-start-battle" onclick="startBattle()" class="ml-auto px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/25 flex items-center gap-2 transition active:scale-95 disabled:cursor-not-allowed">
+          <i class="fa-solid fa-swords"></i><span>開始遠征</span>
+        </button>
+      </div>
     </section>
 
-    <!-- 12 大職業配置卡片網格 -->
-    <div id="prep-heroes-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-      <!-- 由 JS 動態生成 12 張職業卡 -->
-    </div>
+    <section aria-labelledby="prep-slots-heading">
+      <div class="flex items-center justify-between gap-2 px-1 mb-2">
+        <h3 id="prep-slots-heading" class="text-sm font-bold text-white"><i class="fa-solid fa-users text-amber-300 mr-1.5"></i>選擇冒險者</h3>
+        <span class="text-[10px] text-slate-500">能力配搭可在欄位內展開調整</span>
+      </div>
+      <div id="prep-heroes-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+    </section>
+
+    <details class="fantasy-panel rounded-2xl border border-slate-700/80">
+      <summary class="cursor-pointer px-4 py-3 text-xs font-bold text-slate-300">
+        遠征設定與傳承裝備
+        <span id="prep-enemy-badge" class="ml-2 rounded-full bg-rose-500/15 px-2 py-1 text-[10px] text-rose-200">敵軍：4 隻怪物</span>
+      </summary>
+      <div class="border-t border-slate-800 p-4 grid grid-cols-1 lg:grid-cols-[auto_1fr] gap-4">
+        <div>
+          <h4 class="text-xs font-bold text-slate-300 mb-2">遭遇難度</h4>
+          <div class="flex items-center gap-1 p-1 rounded-xl bg-slate-950 border border-slate-700" id="difficulty-selector">
+            <button type="button" data-diff="easy" onclick="selectDifficulty('easy')" class="diff-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">簡單</button>
+            <button type="button" data-diff="normal" onclick="selectDifficulty('normal')" class="diff-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">普通</button>
+            <button type="button" data-diff="hard" onclick="selectDifficulty('hard')" class="diff-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">困難</button>
+          </div>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <div>
+              <h4 class="text-xs font-bold text-white"><i class="fa-solid fa-landmark text-amber-300 mr-1.5"></i>公會傳承寶庫</h4>
+              <p class="text-[10px] text-slate-500 mt-1">每次遠征可選擇帶入 1 件已保存的裝備。</p>
+            </div>
+            <span id="legacy-vault-count" class="text-[10px] text-amber-200">0 / 12 件</span>
+          </div>
+          <div id="legacy-vault-content" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2"></div>
+        </div>
+      </div>
+    </details>
   </main>
+  <div id="character-builder-modal" class="hidden"></div>
 
   <!-- =========================================================
        畫面二：地牢遠征路線圖
@@ -119,7 +121,7 @@
       <div>
         <span class="text-[11px] font-bold text-amber-300">ROGUELIKE EXPEDITION</span>
         <h2 id="campaign-act-title" class="font-fantasy text-xl sm:text-2xl font-black text-white mt-1">第 1 幕：暗影地牢外圍</h2>
-        <p id="campaign-act-description" class="text-xs text-slate-400 mt-1">隊伍 Lv.3 · 4 人編制；生命、法術位與職業資源會延續至下一場戰鬥。</p>
+        <p id="campaign-act-description" class="text-xs text-slate-400 mt-1">隊伍 Lv.3 · 4 人編制；資源跨場保留，全程共 3 次短休（幕間長休不補回）。</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <span class="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 font-bold text-sm">
@@ -128,7 +130,7 @@
         <span class="px-3 py-2 rounded-xl bg-slate-950 border border-sky-500/35 text-sky-200 font-bold text-sm">
           短休 <b id="campaign-short-rests">3</b>/<span id="campaign-short-rest-cap">3</span>
         </span>
-        <button id="btn-campaign-short-rest" type="button" class="px-3 py-2 rounded-xl bg-orange-950/60 hover:bg-orange-900/70 border border-orange-400/40 text-orange-200 text-xs font-bold transition">
+        <button id="btn-campaign-short-rest" type="button" title="每場三幕遠征共 3 次，幕間長休不會補回" class="px-3 py-2 rounded-xl bg-orange-950/60 hover:bg-orange-900/70 border border-orange-400/40 text-orange-200 text-xs font-bold transition">
           短休
         </button>
         <button id="btn-campaign-inventory" type="button" onclick="openCampaignInventory()" class="px-3 py-2 rounded-xl bg-indigo-950/60 hover:bg-indigo-900/70 border border-indigo-400/40 text-indigo-200 text-xs font-bold transition">🎒 裝備與背包</button>
@@ -188,10 +190,10 @@
       </button>
     </div>
 
-    <!-- 主戰場雙欄佈局：左側 16x16 棋盤與底部指令列 + 右側 D20 骰盅與戰鬥日誌 -->
+    <!-- 主戰場雙欄佈局：左側 16x16 棋盤，右側角色技能與戰鬥資訊 -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
       
-      <!-- 左側 7 欄：16x16 戰棋地圖 + 底部行動指令欄 -->
+      <!-- 左側 7 欄：16x16 戰棋地圖 -->
       <div class="lg:col-span-7 flex flex-col gap-3">
         <div class="fantasy-panel rounded-2xl p-2.5 sm:p-4 flex flex-col items-center">
           <div class="w-full flex flex-wrap items-center justify-between gap-2 mb-2 text-xs">
@@ -208,8 +210,12 @@
           </div>
         </div>
 
+      </div>
+
+      <!-- 右側 5 欄：行動技能、D20 骰盅、目標資訊與戰鬥日誌 -->
+      <div class="lg:col-span-5 flex flex-col gap-3">
         <!-- 當前行動角色控制面板 -->
-        <div class="fantasy-panel rounded-2xl p-3 sm:p-4">
+        <div class="fantasy-panel rounded-2xl p-3 sm:p-4 lg:sticky lg:top-3">
           <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-800">
             <div class="flex items-center gap-2.5">
               <div id="active-unit-badge" class="w-10 h-10 rounded-xl bg-amber-600 flex items-center justify-center text-white font-bold text-lg shadow">
@@ -237,7 +243,7 @@
           <div id="active-resources-bar" class="flex flex-wrap items-center gap-2 mb-3 text-xs"></div>
 
           <!-- 技能與通用動作按鈕區 -->
-          <div id="action-buttons-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3"></div>
+          <div id="action-buttons-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2 mb-3 lg:max-h-[420px] lg:overflow-y-auto lg:pr-1"></div>
 
           <!-- 底部功能列：悔棋與結束回合 -->
           <div class="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-800">
@@ -255,10 +261,7 @@
             </button>
           </div>
         </div>
-      </div>
 
-      <!-- 右側 5 欄：D20 骰盅 + 目標資訊卡 + 即時戰鬥日誌 -->
-      <div class="lg:col-span-5 flex flex-col gap-3">
         <!-- D20 擲骰動畫顯示盒 -->
         <div class="fantasy-panel rounded-2xl p-3.5 flex items-center gap-3.5">
           <div id="d20-die-box" class="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-500/25 to-slate-900 border-2 border-amber-400/70 flex flex-col items-center justify-center shrink-0 shadow-inner">

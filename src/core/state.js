@@ -5,7 +5,8 @@
 export const prepState = {
   difficulty: 'normal',
   partySize: 4,
-  activeHeroIds: ['fighter', 'wizard', 'cleric', 'rogue'],
+  heroSlots: Array(4).fill(''),
+  activeHeroIds: [],
   selectedSkills: {},
   selectedLegacyUid: null
 };

@@ -43,6 +43,10 @@ const HIT_DIE_AVERAGES = {
 const FULL_CASTER_IDS = new Set(['wizard', 'cleric', 'bard', 'druid', 'sorcerer']);
 const EXTRA_ATTACK_IDS = new Set(['fighter', 'barbarian', 'paladin', 'ranger', 'monk']);
 
+function getClassId(member) {
+  return member.classId || member.id;
+}
+
 const LEVEL_UP_SKILLS = {
   wizard: [
     {
@@ -94,10 +98,11 @@ const LEVEL_UP_SKILLS = {
 };
 
 export function getLevelUpSkills(heroId) {
-  return LEVEL_UP_SKILLS[heroId] || [];
+  return LEVEL_UP_SKILLS[typeof heroId === 'object' ? getClassId(heroId) : heroId] || [];
 }
 
 export function getLevelCombatBonuses(heroId, level) {
+  if (typeof heroId === 'object') heroId = getClassId(heroId);
   const proficiencyBonus = level >= 5 ? 3 : 2;
   const proficiencyIncrease = proficiencyBonus - 2;
   const primaryStatIncrease = level >= 4 ? 1 : 0;
@@ -115,13 +120,14 @@ export function getLevelCombatBonuses(heroId, level) {
 }
 
 function spellSlotsFor(member, level) {
-  if (member.id === 'warlock') {
+  const classId = getClassId(member);
+  if (classId === 'warlock') {
     return level >= 5 ? { 1: 0, 2: 0, 3: 2 } : { 1: 0, 2: 2 };
   }
-  if (['paladin', 'ranger'].includes(member.id)) {
+  if (['paladin', 'ranger'].includes(classId)) {
     return level >= 5 ? { 1: 4, 2: 2 } : { 1: 3, 2: 2 };
   }
-  if (FULL_CASTER_IDS.has(member.id)) {
+  if (FULL_CASTER_IDS.has(classId)) {
     return level >= 5 ? { 1: 4, 2: 3, 3: 2 } : { 1: 4, 2: 3 };
   }
   return member.maxSpellSlots ? { ...member.maxSpellSlots } : null;
@@ -130,10 +136,11 @@ function spellSlotsFor(member, level) {
 function applyResourceProgression(member, level) {
   if (!member.resourcePool) return;
 
+  const classId = getClassId(member);
   let maximum = member.maxResourcePool ?? member.resourcePool.max;
-  if (member.id === 'paladin') maximum = level * 5;
-  if (member.id === 'monk' || member.id === 'sorcerer') maximum = level;
-  if (member.id === 'bard') {
+  if (classId === 'paladin') maximum = level * 5;
+  if (classId === 'monk' || classId === 'sorcerer') maximum = level;
+  if (classId === 'bard') {
     maximum = level >= 5 ? 4 : 3;
     member.resourcePool.name = `詩人激勵骰 (d${level >= 5 ? 8 : 6})`;
   }
@@ -147,13 +154,15 @@ function applyResourceProgression(member, level) {
 }
 
 function advanceMember(member, level) {
-  const primaryStat = PRIMARY_STATS[member.id];
+  const classId = getClassId(member);
+  const primaryStat = PRIMARY_STATS[classId];
   if (level === 4 && primaryStat && typeof member.stats?.[primaryStat] === 'number') {
     member.stats[primaryStat] += 1;
   }
 
   const conModifier = member.stats?.con || 0;
-  const hpGain = Math.max(7, Math.min(10, HIT_DIE_AVERAGES[member.id] + conModifier));
+  const hpGain = Math.max(7, Math.min(10, HIT_DIE_AVERAGES[classId] + conModifier)) +
+    (member.toughFeat ? 2 : 0);
   member.maxHp += hpGain;
   member.level = level;
   member.profBonus = level >= 5 ? 3 : 2;
@@ -167,11 +176,11 @@ function advanceMember(member, level) {
 
   applyResourceProgression(member, level);
 
-  if (level === 5 && EXTRA_ATTACK_IDS.has(member.id)) member.extraAttack = true;
-  if (level === 5 && member.id === 'rogue') member.sneakDiceCount = 3;
+  if (level === 5 && EXTRA_ATTACK_IDS.has(classId)) member.extraAttack = true;
+  if (level === 5 && classId === 'rogue') member.sneakDiceCount = 3;
   if (level === 5) {
     member.selectedSkills ||= [];
-    getLevelUpSkills(member.id).forEach(skill => {
+    getLevelUpSkills(classId).forEach(skill => {
       if (!member.selectedSkills.includes(skill.id)) member.selectedSkills.push(skill.id);
     });
   }
@@ -186,10 +195,11 @@ export function getLevelUpSummary(party, newLevel) {
   } else {
     summaries.add('熟練加值提升至 +3、生命值提升');
     party.forEach(member => {
-      if (EXTRA_ATTACK_IDS.has(member.id)) summaries.add('戰士、野蠻人、聖武士、遊俠與武僧獲得額外攻擊');
-      if (member.id === 'rogue') summaries.add('盜賊偷襲提升至 3d6');
-      getLevelUpSkills(member.id).forEach(skill => summaries.add(`解鎖《${skill.name}》`));
-      if (member.id === 'warlock') summaries.add('邪術師契約法術位提升至 3 環');
+      const classId = getClassId(member);
+      if (EXTRA_ATTACK_IDS.has(classId)) summaries.add('戰士、野蠻人、聖武士、遊俠與武僧獲得額外攻擊');
+      if (classId === 'rogue') summaries.add('盜賊偷襲提升至 3d6');
+      getLevelUpSkills(classId).forEach(skill => summaries.add(`解鎖《${skill.name}》`));
+      if (classId === 'warlock') summaries.add('邪術師契約法術位提升至 3 環');
     });
   }
   return [...summaries];

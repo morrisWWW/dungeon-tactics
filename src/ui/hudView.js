@@ -2,9 +2,12 @@
 import {
   canUseCampaignConsumable,
   canUseSkill,
+  cancelCurrentConcentration,
   getEffectiveAC,
   hasUndoableAction,
   selectActionMode,
+  skipExtraAttack,
+  toggleGreatWeaponMasterMode,
   useCampaignConsumable
 } from '../core/combat.js';
 import { campaignState } from '../core/campaignState.js';
@@ -277,6 +280,51 @@ export function renderActiveUnitPanel() {
     btnGrid.appendChild(basicBtn);
   }
 
+  if (unit.extraAttackPending) {
+    const extraAttackBtn = document.createElement('button');
+    extraAttackBtn.type = 'button';
+    extraAttackBtn.className = `col-span-full px-2.5 py-2 rounded-xl border text-left text-xs font-bold transition ${
+      battleState.selectedActionMode === 'extra_attack'
+        ? 'bg-amber-500/25 border-amber-400 text-white ring-1 ring-amber-400'
+        : 'bg-slate-900 hover:bg-slate-800 border-amber-500/40 text-amber-200'
+    }`;
+    extraAttackBtn.textContent = `⚔️ 額外攻擊 ×${unit.extraAttackPending}：點擊高亮敵人選擇目標`;
+    extraAttackBtn.addEventListener('click', () => selectActionMode('extra_attack'));
+    btnGrid.appendChild(extraAttackBtn);
+
+    const skipAttackBtn = document.createElement('button');
+    skipAttackBtn.type = 'button';
+    skipAttackBtn.className = 'col-span-full px-2.5 py-1.5 rounded-xl border border-slate-700 bg-slate-950 text-left text-[11px] text-slate-300 hover:bg-slate-800';
+    skipAttackBtn.textContent = `略過剩餘額外攻擊 ×${unit.extraAttackPending}`;
+    skipAttackBtn.addEventListener('click', skipExtraAttack);
+    btnGrid.appendChild(skipAttackBtn);
+  }
+
+  if (unit.concentratingOn) {
+    const cancelConcentrationBtn = document.createElement('button');
+    cancelConcentrationBtn.type = 'button';
+    cancelConcentrationBtn.className = 'col-span-full px-2.5 py-1.5 rounded-xl border border-cyan-400/40 bg-cyan-950/30 text-left text-[11px] font-bold text-cyan-200 hover:bg-cyan-900/50';
+    cancelConcentrationBtn.textContent = `⚡ 結束《${unit.concentratingOn.name}》專注`;
+    cancelConcentrationBtn.addEventListener('click', cancelCurrentConcentration);
+    btnGrid.appendChild(cancelConcentrationBtn);
+  }
+
+  if (unit.greatWeaponMaster && unit.basicAttack?.heavyWeapon && unit.basicAttack.range <= 1) {
+    const powerAttackBtn = document.createElement('button');
+    powerAttackBtn.type = 'button';
+    powerAttackBtn.disabled = !unit.hasAction;
+    powerAttackBtn.className = `px-2.5 py-2 rounded-xl border text-left text-xs transition ${
+      unit.greatWeaponMasterMode
+        ? 'bg-amber-500/25 border-amber-400 text-white font-bold'
+        : 'bg-slate-900 hover:bg-slate-800 border-amber-500/35 text-amber-200'
+    }`;
+    powerAttackBtn.textContent = unit.greatWeaponMasterMode
+      ? '巨武器大師：強力攻擊已開'
+      : '巨武器大師：命中 -5 / 傷害 +10';
+    powerAttackBtn.addEventListener('click', toggleGreatWeaponMasterMode);
+    btnGrid.appendChild(powerAttackBtn);
+  }
+
   (unit.skills || []).forEach(sk => {
     const modeKey = `skill:${sk.id}`;
     const isAct = battleState.selectedActionMode === modeKey;
@@ -301,6 +349,14 @@ export function renderActiveUnitPanel() {
     btnGrid.appendChild(skBtn);
   });
 
+  const availableConsumables = Object.values(CONSUMABLES)
+    .filter(item => (campaignState.consumables[item.id] || 0) > 0);
+  if (availableConsumables.length > 0) {
+    const consumableHeading = document.createElement('div');
+    consumableHeading.className = 'col-span-full pt-2 border-t border-emerald-500/20 text-[10px] font-black uppercase tracking-wide text-emerald-200';
+    consumableHeading.textContent = '🎒 戰鬥消耗品（治療藥水在此使用）';
+    btnGrid.appendChild(consumableHeading);
+  }
   Object.values(CONSUMABLES).forEach(item => {
     const stock = campaignState.consumables[item.id] || 0;
     const mode = `consumable:${item.id}`;

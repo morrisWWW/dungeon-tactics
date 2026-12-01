@@ -1,6 +1,13 @@
 /** 戰前組隊與難度選擇畫面。 */
 import { battleState, prepState } from '../core/state.js';
 import { startNewCampaign } from '../core/campaignState.js';
+import {
+  createHeroSlotId,
+  deleteCustomHero,
+  getBaseHeroId,
+  getHeroTemplate,
+  loadCustomHeroes
+} from '../core/customHeroes.js';
 import { DIFFICULTY_PRESETS } from '../data/constants.js';
 import { HERO_TEMPLATES } from '../data/heroes.js';
 import { formatItemBonuses } from '../data/items.js';
@@ -36,25 +43,27 @@ export function renderDifficultyButtons() {
 
 export function applyRecommendedBuild() {
   playSfx('click');
-  prepState.activeHeroIds = prepState.partySize === 6
+  const recommendedHeroIds = prepState.partySize === 6
     ? ['fighter', 'wizard', 'cleric', 'rogue', 'bard', 'ranger']
     : ['fighter', 'wizard', 'cleric', 'rogue'];
+  prepState.heroSlots = Array.from({ length: prepState.partySize }, (_, index) =>
+    createHeroSlotId(recommendedHeroIds[index], index)
+  );
+  prepState.activeHeroIds = [...prepState.heroSlots];
   prepState.selectedSkills = {};
-  HERO_TEMPLATES.forEach(h => {
-    prepState.selectedSkills[h.id] = [...h.defaultSkills];
+  prepState.heroSlots.forEach(id => {
+    const hero = getHeroTemplate(id);
+    prepState.selectedSkills[id] = [...hero.defaultSkills];
   });
   renderPrepCards();
-  showToast(prepState.partySize === 6
-    ? '已套用六人推薦陣容！'
-    : '已套用預設經典四人陣容（戰士、法師、牧師、盜賊）！');
+  showToast(`已套用${prepState.partySize} 人推薦陣容！`);
 }
 
 export function selectPartySize(size) {
   if (![4, 6].includes(size)) return;
   prepState.partySize = size;
-  if (prepState.activeHeroIds.length > size) {
-    prepState.activeHeroIds = prepState.activeHeroIds.slice(0, size);
-  }
+  prepState.heroSlots = Array.from({ length: size }, (_, index) => prepState.heroSlots[index] || '');
+  prepState.activeHeroIds = prepState.heroSlots.filter(Boolean);
   renderPartySizeButtons();
   renderPrepCards();
 }
@@ -133,28 +142,60 @@ export function deleteLegacyVaultItem(uid) {
 }
 
 export function toggleHeroSelection(heroId) {
-  playSfx('click');
-  const idx = prepState.activeHeroIds.indexOf(heroId);
-  if (idx >= 0) {
-    if (prepState.activeHeroIds.length <= 1) {
-      showToast('至少需要保留 1 名冒險者出戰！');
-      return;
-    }
-    prepState.activeHeroIds.splice(idx, 1);
-  } else {
-    if (prepState.activeHeroIds.length >= prepState.partySize) {
-      showToast(`目前編制最多 ${prepState.partySize} 人，請先調整小隊規模或取消一位！`);
-      return;
-    }
-    prepState.activeHeroIds.push(heroId);
+  const slotIndex = prepState.heroSlots.findIndex(id => id && getBaseHeroId(id) === heroId);
+  if (slotIndex >= 0) selectHeroInSlot(slotIndex, '');
+  else addHeroToFirstOpenSlot(heroId);
+}
+
+function syncActiveHeroIds() {
+  prepState.activeHeroIds = prepState.heroSlots.filter(Boolean);
+}
+
+export function selectHeroInSlot(slotIndex, heroId) {
+  if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= prepState.partySize) return;
+  if (!heroId) {
+    prepState.heroSlots[slotIndex] = '';
+    syncActiveHeroIds();
+    renderPrepCards();
+    return;
   }
+
+  const hero = getHeroTemplate(heroId);
+  if (!hero) {
+    showToast('找不到所選冒險者，請重新選擇。');
+    return;
+  }
+  const instanceId = createHeroSlotId(getBaseHeroId(hero.id), slotIndex);
+  prepState.heroSlots[slotIndex] = instanceId;
+  prepState.selectedSkills[instanceId] = [
+    ...(prepState.selectedSkills[instanceId] || hero.defaultSkills)
+  ];
+  syncActiveHeroIds();
   renderPrepCards();
+}
+
+export function addHeroToFirstOpenSlot(heroId) {
+  const hero = getHeroTemplate(heroId);
+  if (!hero) {
+    showToast('找不到所選冒險者，無法加入隊伍。');
+    return;
+  }
+  const openIndex = prepState.heroSlots.findIndex(id => !id);
+  const slotIndex = openIndex >= 0 ? openIndex : prepState.partySize - 1;
+  const instanceId = createHeroSlotId(getBaseHeroId(hero.id), slotIndex);
+  prepState.heroSlots[slotIndex] = instanceId;
+  prepState.selectedSkills[instanceId] = [...hero.defaultSkills];
+  syncActiveHeroIds();
+  renderPrepCards();
+  showToast(openIndex >= 0
+    ? `《${hero.name}》已加入第 ${slotIndex + 1} 個冒險者欄。`
+    : `隊伍已滿，已用《${hero.name}》替換最後一個冒險者欄。`);
 }
 
 export function toggleSkillSelection(heroId, skillId) {
   playSfx('click');
   if (!prepState.selectedSkills[heroId]) {
-    const tpl = HERO_TEMPLATES.find(h => h.id === heroId);
+    const tpl = getHeroTemplate(heroId);
     prepState.selectedSkills[heroId] = [...(tpl?.defaultSkills || [])];
   }
   const list = prepState.selectedSkills[heroId];
@@ -183,26 +224,44 @@ export function renderPrepCards() {
 
   renderLegacyVault();
   renderPartySizeButtons();
+  syncActiveHeroIds();
   const isFull = prepState.activeHeroIds.length === prepState.partySize;
-  counter.textContent = `出戰小隊：${prepState.activeHeroIds.length} / ${prepState.partySize} 人`;
+  counter.textContent = `已選冒險者：${prepState.activeHeroIds.length} / ${prepState.partySize}`;
   startBtn.disabled = !isFull;
   startBtn.classList.toggle('opacity-50', !isFull);
 
+  grid.className = `grid grid-cols-1 sm:grid-cols-2 ${prepState.partySize === 6 ? 'xl:grid-cols-3' : 'xl:grid-cols-2'} gap-3`;
+  let customHeroes = [];
+  try {
+    customHeroes = loadCustomHeroes();
+  } catch (error) {
+    showToast(`無法載入自訂角色名冊：${error.message}`);
+  }
   grid.innerHTML = '';
-  HERO_TEMPLATES.forEach(tpl => {
-    const isSelected = prepState.activeHeroIds.includes(tpl.id);
-    const pickedSkills = prepState.selectedSkills[tpl.id] || tpl.defaultSkills;
-
+  Array.from({ length: prepState.partySize }, (_, slotIndex) => {
+    const slotId = prepState.heroSlots[slotIndex] || '';
+    const tpl = slotId ? getHeroTemplate(slotId) : null;
+    const sourceHeroId = tpl?.sourceHeroId || tpl?.id || '';
+    const isCustom = Boolean(tpl?.isCustom);
+    const pickedSkills = tpl
+      ? prepState.selectedSkills[slotId] || tpl.defaultSkills
+      : [];
+    const displayedAc = tpl
+      ? Number.isFinite(tpl.baseAc)
+        ? tpl.baseAc + (pickedSkills.includes('f_defense_style') ? 1 : 0)
+        : tpl.ac
+      : null;
+    const selectableSkills = tpl?.skills.filter(skill => !skill.isRacial) || [];
     const card = document.createElement('div');
-    card.className = `fantasy-panel rounded-2xl p-4 flex flex-col justify-between transition ${
-      isSelected ? 'ring-2 ring-amber-400/80 border-amber-400' : 'opacity-80 hover:opacity-100'
+    card.className = `fantasy-panel rounded-2xl p-3.5 sm:p-4 flex flex-col gap-3 min-h-[190px] transition ${
+      tpl ? 'border-amber-400/35' : 'border-dashed border-slate-700'
     }`;
 
-    const skillsHtml = tpl.skills.map(sk => {
+    const skillsHtml = selectableSkills.map(sk => {
       const on = pickedSkills.includes(sk.id);
       const costLabel = sk.spellLevel ? `${sk.spellLevel}環` : sk.isBonusAction ? '附贈' : sk.isFreeAction ? '自由' : '主要';
       return `
-        <button type="button" data-skill-btn="1" class="w-full px-2.5 py-1.5 rounded-xl border text-left text-xs flex items-center justify-between gap-1.5 transition ${
+        <button type="button" data-skill-btn="${escapeHtml(sk.id)}" class="w-full px-2.5 py-1.5 rounded-xl border text-left text-xs flex items-center justify-between gap-1.5 transition ${
           on ? 'bg-amber-500/20 border-amber-400 text-white font-bold' : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:border-slate-600'
         }">
           <span class="truncate"><i class="fa-solid ${sk.icon} mr-1.5 text-amber-400"></i>${sk.name}</span>
@@ -212,53 +271,77 @@ export function renderPrepCards() {
     }).join('');
 
     card.innerHTML = `
-      <div>
-        <div class="flex items-start justify-between gap-2 mb-3">
-          <div class="flex items-center gap-2.5">
-            <div class="w-10 h-10 rounded-xl bg-gradient-to-br ${tpl.tokenBg} border flex items-center justify-center text-white text-base shadow">
-              <i class="fa-solid ${tpl.icon}"></i>
-            </div>
-            <div>
-              <h3 class="font-bold text-white text-sm">${tpl.name}</h3>
-              <div class="text-[11px] text-amber-300/90">${tpl.className}</div>
-            </div>
+      <label class="block text-[11px] font-bold text-slate-400">
+        冒險者欄 ${slotIndex + 1}
+        <select data-hero-slot="${slotIndex}" aria-label="第 ${slotIndex + 1} 個冒險者欄職業或自訂角色"
+          class="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white focus:border-amber-400 focus:outline-none">
+          <option value="">選擇職業或自訂角色…</option>
+          <optgroup label="十二大職業">
+            ${HERO_TEMPLATES.map(hero => `<option value="${escapeHtml(hero.id)}" ${sourceHeroId === hero.id ? 'selected' : ''}>${escapeHtml(hero.className.replace(/ Lv\.\d+.*$/, ''))} · ${escapeHtml(hero.name)}</option>`).join('')}
+          </optgroup>
+          ${customHeroes.length ? `<optgroup label="自訂角色">${customHeroes.map(hero => `<option value="${escapeHtml(hero.id)}" ${sourceHeroId === hero.id ? 'selected' : ''}>${escapeHtml(hero.name)} · ${escapeHtml(hero.className)}</option>`).join('')}</optgroup>` : ''}
+        </select>
+      </label>
+      ${tpl ? `
+        <div class="flex items-center gap-2">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br ${tpl.tokenBg} border flex items-center justify-center text-white shadow">
+            <i class="fa-solid ${tpl.icon}"></i>
           </div>
-          <button type="button" onclick="toggleHeroSelection('${tpl.id}')" class="px-2.5 py-1 rounded-lg text-xs font-bold border transition ${
-            isSelected ? 'bg-amber-500 text-slate-950 border-amber-300' : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-amber-400'
-          }">
-            ${isSelected ? '✓ 已入隊' : '+ 加入隊伍'}
-          </button>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5">
+              <h3 class="truncate font-bold text-white text-sm">${escapeHtml(tpl.name)}</h3>
+              ${isCustom ? '<span class="shrink-0 rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-black text-amber-200">自訂</span>' : ''}
+            </div>
+            <div class="text-[10px] text-amber-300/90">${escapeHtml(tpl.className)}</div>
+          </div>
+          ${isCustom ? `<button type="button" data-delete-custom="${escapeHtml(sourceHeroId)}" aria-label="刪除自訂角色 ${escapeHtml(tpl.name)}" class="rounded-lg px-2 py-1 text-[10px] font-bold text-rose-200 bg-rose-950/60 hover:bg-rose-900">刪除</button>` : ''}
         </div>
-        <div class="flex flex-wrap gap-1.5 text-[11px] text-slate-300 mb-3 bg-slate-950/70 p-2 rounded-xl border border-slate-800/80">
-          <span>HP <b>${tpl.maxHp}</b></span>
-          <span>·</span>
-          <span>AC <b>${tpl.ac}</b></span>
-          <span>·</span>
-          <span>移動 <b>${tpl.move}格</b></span>
-          <span>·</span>
-          <span class="text-amber-300">${tpl.roleTag}</span>
+        <div class="flex flex-wrap gap-1.5 text-[10px] text-slate-300 bg-slate-950/70 p-2 rounded-xl border border-slate-800/80">
+          <span>HP <b>${tpl.maxHp}</b></span><span>AC <b>${displayedAc}</b></span>
+          <span>移動 <b>${tpl.move}格</b></span><span class="text-amber-300">${escapeHtml(tpl.roleTag)}</span>
         </div>
-        <div class="text-[11px] text-slate-400 mb-1.5 flex items-center justify-between">
-          <span>選擇能力／法術 (${pickedSkills.length}/3)</span>
-          <span>長按查看規則資料</span>
-        </div>
-        <div class="space-y-1.5">${skillsHtml}</div>
-        ${(tpl.classFeatures || []).length ? `<div class="mt-3 pt-2 border-t border-slate-800 text-[11px] text-slate-300"><div class="font-bold text-amber-300 mb-1">職業／子職業特性</div>${tpl.classFeatures.map(feature => `<p class="mb-1">${feature}</p>`).join('')}</div>` : ''}
-      </div>
+        ${tpl.skills.some(skill => skill.isRacial) ? `<div class="rounded-lg border border-amber-400/25 bg-amber-950/20 px-2 py-1.5 text-[10px] text-amber-200">種族能力：${tpl.skills.filter(skill => skill.isRacial).map(skill => escapeHtml(skill.name)).join('、')}</div>` : ''}
+        <details class="rounded-xl border border-slate-800 bg-slate-950/40">
+          <summary class="cursor-pointer px-2.5 py-2 text-[11px] font-bold text-slate-300">能力／法術配搭 <span class="text-amber-300">(${pickedSkills.length}/3)</span></summary>
+          <div class="space-y-1.5 px-2 pb-2">${skillsHtml}</div>
+          <p class="px-2 pb-2 text-[10px] text-slate-500">點擊切換；長按查看規則說明。</p>
+        </details>
+      ` : '<p class="text-xs text-slate-500">從上方選擇一個職業，或選擇已創建的自訂角色。</p>'}
     `;
 
-    const skillBtns = card.querySelectorAll('[data-skill-btn="1"]');
-    skillBtns.forEach((btn, idx) => {
-      const sk = tpl.skills[idx];
+    card.querySelector('[data-hero-slot]')?.addEventListener('change', event => {
+      selectHeroInSlot(slotIndex, event.currentTarget.value);
+    });
+    card.querySelector('[data-delete-custom]')?.addEventListener('click', event => {
+      deleteCustomHeroFromRoster(event.currentTarget.dataset.deleteCustom);
+    });
+    card.querySelectorAll('[data-skill-btn]').forEach(btn => {
+      const sk = selectableSkills.find(skill => skill.id === btn.dataset.skillBtn);
       bindLongPress(
         btn,
-        () => toggleSkillSelection(tpl.id, sk.id),
+        () => toggleSkillSelection(slotId, sk.id),
         () => openSkillDetailModal(tpl.name, sk)
       );
     });
-
     grid.appendChild(card);
   });
+}
+
+export function deleteCustomHeroFromRoster(heroId) {
+  try {
+    deleteCustomHero(heroId);
+    prepState.heroSlots = prepState.heroSlots.map(id =>
+      id && getBaseHeroId(id) === heroId ? '' : id
+    );
+    Object.keys(prepState.selectedSkills).forEach(id => {
+      if (getBaseHeroId(id) === heroId) delete prepState.selectedSkills[id];
+    });
+    syncActiveHeroIds();
+    renderPrepCards();
+    showToast('已刪除自訂角色；請補足出戰小隊人數。');
+  } catch (error) {
+    showToast(`無法刪除自訂角色：${error.message}`);
+  }
 }
 
 export function startCampaign() {
@@ -273,7 +356,12 @@ export function startCampaign() {
     showToast(`無法讀取傳承寶庫：${error.message}`);
     return;
   }
-  startNewCampaign(prepState.activeHeroIds, prepState.selectedSkills, selectedLegacyItem);
+  try {
+    startNewCampaign(prepState.activeHeroIds, prepState.selectedSkills, selectedLegacyItem);
+  } catch (error) {
+    showToast(`無法開始遠征：${error.message}`);
+    return;
+  }
   prepState.selectedLegacyUid = null;
   document.getElementById('result-modal').classList.add('hidden');
   document.getElementById('screen-prep').classList.add('hidden');

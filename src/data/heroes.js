@@ -29,6 +29,11 @@ export const HERO_TEMPLATES = [
         id: 'f_second_wind', name: '回氣復原 (Second Wind)', icon: 'fa-heart-pulse', isBonusAction: true, costType: 'encounter',
         type: 'self_heal', range: 0, diceCount: 1, diceSides: 10, healMod: 3, durationText: '即時恢復',
         desc: '【附贈動作 · 每次短休或長休恢復 1 次 · 即時】恢復 1d10+3 HP（不超過生命值上限）。'
+      },
+      {
+        id: 'f_defense_style', name: '戰鬥風格：防禦', icon: 'fa-shield-halved', type: 'passive',
+        range: 0, durationText: '持續生效',
+        desc: '【戰士戰鬥風格】穿著護甲時 AC +1。'
       }
     ],
     classFeatures: ['勇士：攻擊檢定擲出 19 或 20 時為重擊。'],

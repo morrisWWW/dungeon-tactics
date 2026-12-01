@@ -1,11 +1,50 @@
 /** 16×16 棋盤渲染、範圍預覽與格子點擊。 */
 import { beginActionUndoCapture, checkBattleOutcome, endCurrentUnitTurn, executePlayerAbilityOnTile, finishActionUndoCapture, resolveSingleAttack, selectActionMode, triggerZoneEffectsOnUnit } from '../core/combat.js';
 import { sleep } from '../core/dice.js';
-import { getAffectedTilesForAoe, getPathOpportunityAttackers } from '../core/geometry.js';
+import { chebyshevDist, getAffectedTilesForAoe, getPathOpportunityAttackers, hasLineOfSight } from '../core/geometry.js';
 import { battleState, getCurrentUnit, getUnitAt, isPillar } from '../core/state.js';
 import { BOARD_SIZE } from '../data/constants.js';
+import { CONSUMABLES } from '../data/items.js';
 import { playSfx } from './audio.js';
 import { addCombatLog, renderAllBattleUI, showToast, updateInspector } from './hudView.js';
+
+const ATTACK_SKILL_TYPES = new Set([
+  'attack', 'auto_hit', 'save_dmg', 'save_status', 'aoe_save', 'aoe_attack',
+  'multi_attack', 'sneak_attack', 'reckless_attack', 'frenzy_attack',
+  'spiritual_weapon', 'wolf_bite', 'monk_flurry', 'twinned_attack',
+  'divine_smite', 'shadow_strike', 'hex_curse'
+]);
+
+function getAttackRangeTiles(unit) {
+  const mode = battleState.selectedActionMode;
+  let attack;
+  if (mode === 'basic' || mode === 'extra_attack') {
+    attack = unit.basicAttack;
+  } else if (mode?.startsWith('skill:')) {
+    attack = unit.skills.find(skill => `skill:${skill.id}` === mode);
+    if (!attack || !ATTACK_SKILL_TYPES.has(attack.type)) return new Set();
+  } else if (mode === 'consumable:scroll_fireball') {
+    attack = CONSUMABLES.scroll_fireball;
+  } else {
+    return new Set();
+  }
+  if (!attack) return new Set();
+
+  const range = attack.range ?? 1;
+  const ignoresLineOfSight = range <= 1 || attack.ignoreCover ||
+    attack.type === 'aoe_attack' ||
+    ['cone15', 'cube15_self', 'line30'].includes(attack.aoeShape);
+  const tiles = new Set();
+  for (let x = 0; x < BOARD_SIZE; x++) {
+    for (let y = 0; y < BOARD_SIZE; y++) {
+      if (x === unit.x && y === unit.y) continue;
+      if (chebyshevDist(unit.x, unit.y, x, y) > range) continue;
+      if (!ignoresLineOfSight && !hasLineOfSight(unit.x, unit.y, x, y)) continue;
+      tiles.add(`${x},${y}`);
+    }
+  }
+  return tiles;
+}
 
 export async function handleTileClick(x, y) {
   if (!battleState.active || battleState.isAnimating) return;
@@ -118,6 +157,9 @@ export function renderBoard() {
   board.innerHTML = '';
 
   const currUnit = getCurrentUnit();
+  const attackRangeTiles = currUnit?.faction === 'player'
+    ? getAttackRangeTiles(currUnit)
+    : new Set();
 
   for (let y = 0; y < BOARD_SIZE; y++) {
     for (let x = 0; x < BOARD_SIZE; x++) {
@@ -142,6 +184,9 @@ export function renderBoard() {
 
       if (battleState.reachableTiles.some(t => t.x === x && t.y === y)) {
         tile.classList.add('tile-move');
+      }
+      if (attackRangeTiles.has(`${x},${y}`)) {
+        tile.classList.add('tile-attack-range');
       }
       if (battleState.validTargetTiles.some(t => t.x === x && t.y === y)) {
         const occupant = getUnitAt(x, y);
@@ -209,10 +254,15 @@ export function updateAoeHoverPreview() {
   const currUnit = getCurrentUnit();
   if (!battleState.active || !battleState.hoverTile || !currUnit || currUnit.faction !== 'player') return;
   const mode = battleState.selectedActionMode;
-  if (!mode || !mode.startsWith('skill:')) return;
-
-  const sk = currUnit.skills.find(s => `skill:${s.id}` === mode);
-  if (!sk || (sk.type !== 'aoe_save' && sk.type !== 'aoe_buff' && sk.type !== 'aoe_attack')) return;
+  let sk;
+  if (mode?.startsWith('skill:')) {
+    sk = currUnit.skills.find(skill => `skill:${skill.id}` === mode);
+    if (!sk || (sk.type !== 'aoe_save' && sk.type !== 'aoe_buff' && sk.type !== 'aoe_attack')) return;
+  } else if (mode === 'consumable:scroll_fireball') {
+    sk = CONSUMABLES.scroll_fireball;
+  } else {
+    return;
+  }
 
   const validHover = battleState.validTargetTiles.some(t => t.x === battleState.hoverTile.x && t.y === battleState.hoverTile.y);
   if (!validHover) return;

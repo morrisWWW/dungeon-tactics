@@ -9,6 +9,7 @@ import {
   syncPartyFromBattle
 } from '../core/campaignState.js';
 import { battleState, prepState } from '../core/state.js';
+import { rollDiceSet } from '../core/dice.js';
 import {
   CONSUMABLES,
   createItemInstance,
@@ -199,7 +200,7 @@ function renderMapHeader() {
   const title = document.getElementById('campaign-act-title');
   title.textContent = `第 ${campaignState.act} 幕：${ACT_TITLES[campaignState.act] || '暗影地牢'}`;
   document.getElementById('campaign-act-description').textContent =
-    `隊伍 Lv.${campaignState.level} · ${campaignState.partySize} 人編制；生命、法術位與職業資源會延續至下一場戰鬥。`;
+    `隊伍 Lv.${campaignState.level} · ${campaignState.partySize} 人編制；資源跨場保留，全程共 3 次短休（幕間長休不補回）。`;
   document.getElementById('campaign-gold').textContent = campaignState.gold;
   document.getElementById('campaign-short-rests').textContent = campaignState.shortRests;
   document.getElementById('campaign-short-rest-cap').textContent = campaignState.maxShortRests;
@@ -334,6 +335,17 @@ function renderCampaignInventory() {
   const partyHtml = campaignState.party.map(member => {
     const equipment = member.equipment || { weapon: null, armor: null, relic: null };
     const bonuses = getEquipmentBonuses(equipment);
+    const potionButtons = ['potion_heal', 'potion_greater'].map(itemId => {
+      const item = CONSUMABLES[itemId];
+      const stock = campaignState.consumables[itemId] || 0;
+      return `
+        <button type="button" data-use-potion="${itemId}" data-use-potion-hero="${escapeHtml(member.id)}"
+          class="rounded-lg border border-emerald-500/30 bg-emerald-950/30 px-2 py-1.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-900/50 disabled:opacity-40"
+          ${stock <= 0 || member.hp >= member.maxHp ? 'disabled' : ''}>
+          使用${escapeHtml(item.name)} ×${stock}
+        </button>
+      `;
+    }).join('');
     const itemSlots = EQUIPMENT_SLOTS.map(slot => {
       const currentItem = equipment[slot.key];
       const options = campaignState.bagItems
@@ -358,6 +370,7 @@ function renderCampaignInventory() {
           <div class="text-[10px] text-emerald-200">AC ${member.ac + bonuses.acBonus} · 命中 +${bonuses.atkBonus} · 移動 ${member.move + bonuses.moveBonus} · 法術 DC +${bonuses.spellDcBonus}</div>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">${itemSlots}</div>
+        <div class="mt-2 flex flex-wrap gap-2" aria-label="${escapeHtml(member.name)}治療藥水">${potionButtons}</div>
       </article>
     `;
   }).join('');
@@ -381,6 +394,9 @@ function renderCampaignInventory() {
       <span class="rounded-lg bg-slate-900 px-2 py-1">消耗品 ${consumableCount} 個</span>
       ${consumableHtml}
     </div>
+    <p class="rounded-lg border border-emerald-500/20 bg-emerald-950/20 px-3 py-2 text-[10px] text-emerald-100">
+      治療藥水可在戰鬥右側「戰鬥消耗品」區以附贈動作飲用；也可在路線圖背包中選擇隊員直接使用。
+    </p>
     <section class="space-y-2"><h3 class="text-xs font-black text-indigo-200">隊員裝備與即時屬性預覽</h3>${partyHtml}</section>
     <section class="space-y-2"><h3 class="text-xs font-black text-amber-200">未裝備背包物品</h3><div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${bagHtml}</div></section>
   `;
@@ -396,6 +412,37 @@ function renderCampaignInventory() {
       }
     });
   });
+  content.querySelectorAll('[data-use-potion]').forEach(button => {
+    button.addEventListener('click', () => useCampaignPotionOnMap(
+      button.dataset.usePotionHero,
+      button.dataset.usePotion
+    ));
+  });
+}
+
+function useCampaignPotionOnMap(heroId, itemId) {
+  const member = campaignState.party.find(candidate => candidate.id === heroId);
+  const item = CONSUMABLES[itemId];
+  if (battleState.active || !member || !item || !['potion_heal', 'potion_greater'].includes(itemId)) {
+    showToast('目前無法使用這瓶治療藥水。');
+    return;
+  }
+  if ((campaignState.consumables[itemId] || 0) <= 0) {
+    showToast('背包中沒有這種治療藥水。');
+    return;
+  }
+  if (member.hp >= member.maxHp) {
+    showToast(`${member.name} 的生命值已全滿。`);
+    return;
+  }
+  const restored = rollDiceSet(item.diceCount, item.diceSides).total + item.healBonus;
+  const actualRestored = Math.min(restored, member.maxHp - member.hp);
+  member.hp += actualRestored;
+  campaignState.consumables[itemId] -= 1;
+  playSfx('heal');
+  renderCampaignMap();
+  renderCampaignInventory();
+  showToast(`${member.name} 使用《${item.name}》，恢復 ${actualRestored} HP。`);
 }
 
 export function openCampaignInventory() {
@@ -489,6 +536,7 @@ export function claimCampaignReward() {
     return;
   }
   const node = findNode(reward.nodeId);
+  const completedFinalAct = node?.type === 'boss' && campaignState.act === 3;
   if (reward.lootOptions?.length && !reward.selectedLootUid) {
     showToast('請先從戰利品寶箱選擇 1 件裝備。');
     return;
@@ -506,12 +554,15 @@ export function claimCampaignReward() {
       const levelSummary = getLevelUpSummary(campaignState.party, nextLevel);
       advancePartyLevel(campaignState.party, nextLevel);
       campaignState.level = nextLevel;
-      campaignState.shortRests = Math.min(campaignState.maxShortRests, campaignState.shortRests + 1);
       beginNextAct();
       showToast(`第 ${campaignState.act - 1} 幕完成！全隊升至 Lv.${nextLevel}，完成長休並進入第 ${campaignState.act} 幕。${levelSummary.join('；')}`);
     } else {
       campaignState.isComplete = true;
     }
+  }
+  if (completedFinalAct) {
+    endCampaign('🏆 恭喜完成三幕遠征！已返回首頁，可開始新一輪冒險。');
+    return;
   }
   document.getElementById('result-modal').classList.add('hidden');
   document.getElementById('screen-battle').classList.add('hidden');
@@ -541,7 +592,7 @@ function showPreparationScreen() {
   document.getElementById('screen-prep').classList.remove('hidden');
 }
 
-export function endCampaign() {
+export function endCampaign(message = '遠征已結束。') {
   showPreparationScreen();
   campaignState.isCampaignMode = false;
   campaignState.act = 1;
@@ -558,12 +609,17 @@ export function endCampaign() {
   campaignState.pendingReward = null;
   campaignState.isComplete = false;
   prepState.partySize = 4;
-  prepState.activeHeroIds = ['fighter', 'wizard', 'cleric', 'rogue'];
+  prepState.heroSlots = Array(4).fill('');
+  prepState.activeHeroIds = [];
   prepState.selectedSkills = {};
   prepState.selectedLegacyUid = null;
   activeShopNodeId = null;
   activeShopOffers = null;
-  showToast('遠征已結束。');
+  if (typeof window.renderPrepCards !== 'function') {
+    throw new Error('戰前整備畫面尚未初始化。');
+  }
+  window.renderPrepCards();
+  showToast(message);
 }
 
 export function initializeCampaignMapUI() {
