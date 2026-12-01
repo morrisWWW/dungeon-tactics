@@ -9,7 +9,9 @@ export const HERO_TEMPLATES = [
     tokenBg: 'from-amber-600 to-amber-800 border-amber-300',
     wearsArmor: true,
     maxHp: 31,
+    baseAc: 17,
     ac: 18,
+    hasShield: true,
     move: 6,
     profBonus: 2,
     critMin: 19,
@@ -21,12 +23,12 @@ export const HERO_TEMPLATES = [
     },
     skills: [
       {
-        id: 'f_surge', name: '動作如潮 (Action Surge)', icon: 'fa-bolt', isFreeAction: true, costType: 'encounter',
+        id: 'f_surge', name: '動作如潮 (Action Surge)', icon: 'fa-bolt', isFreeAction: true, costType: 'encounter', isCoreFeature: true,
         type: 'action_surge', range: 0, durationText: '即時生效',
         desc: '【不需動作 · 每次短休或長休恢復 1 次 · 即時】在自己的回合額外執行一個動作（不能再執行「動作如潮」）。'
       },
       {
-        id: 'f_second_wind', name: '回氣復原 (Second Wind)', icon: 'fa-heart-pulse', isBonusAction: true, costType: 'encounter',
+        id: 'f_second_wind', name: '回氣復原 (Second Wind)', icon: 'fa-heart-pulse', isBonusAction: true, costType: 'encounter', isCoreFeature: true,
         type: 'self_heal', range: 0, diceCount: 1, diceSides: 10, healMod: 3, durationText: '即時恢復',
         desc: '【附贈動作 · 每次短休或長休恢復 1 次 · 即時】恢復 1d10+3 HP（不超過生命值上限）。'
       },
@@ -37,7 +39,7 @@ export const HERO_TEMPLATES = [
       }
     ],
     classFeatures: ['勇士：攻擊檢定擲出 19 或 20 時為重擊。'],
-    defaultSkills: ['f_surge', 'f_second_wind']
+    defaultSkills: ['f_defense_style']
   },
   {
     id: 'wizard',
@@ -59,30 +61,30 @@ export const HERO_TEMPLATES = [
     },
     skills: [
       {
-        id: 'w_mage_armor', name: '法師護甲 (Mage Armor)', icon: 'fa-shield', spellLevel: 1,
+        id: 'w_mage_armor', name: '法師護甲 (Mage Armor)', icon: 'fa-shield', spellLevel: 1, spellSchool: 'abjuration',
         type: 'buff', range: 1, targetSelfOrAlly: true, durationText: '8 小時（整場戰鬥）',
         applyStatus: { id: 'mage_armor', name: '法師護甲', duration: 99, mageArmor: true },
         desc: '【1 環防護 · 觸碰 · 專注否 · 最長 8 小時】觸碰一名未穿著護甲的自願生物；其 AC 變為 13 + 敏捷調整值。目標穿上護甲時法術結束。'
       },
       {
-        id: 'w_magic_missile', name: '魔法飛彈 (Magic Missile)', icon: 'fa-wand-sparkles', spellLevel: 1,
+        id: 'w_magic_missile', name: '魔法飛彈 (Magic Missile)', icon: 'fa-wand-sparkles', spellLevel: 1, spellSchool: 'evocation',
         type: 'auto_hit', range: 24, missiles: 3, diceCount: 1, diceSides: 4, dmgMod: 1, dmgType: '力場', durationText: '即時必中',
         desc: '【1 環塑能 · 射程 120 呎 · 即時】創造 3 枚必中飛彈，每枚造成 1d4+1 力場傷害；本棋戰版本將三枚飛彈集中於所選可見目標。'
       },
       {
-        id: 'w_burning_hands', name: '燃燒之手 (Burning Hands)', icon: 'fa-fire', spellLevel: 1,
+        id: 'w_burning_hands', name: '燃燒之手 (Burning Hands)', icon: 'fa-fire', spellLevel: 1, spellSchool: 'evocation',
         type: 'aoe_save', range: 3, aoeShape: 'cone15', saveStat: 'dex', saveDc: 13, halfOnSave: true,
         diceCount: 3, diceSides: 6, dmgMod: 0, dmgType: '火焰', durationText: '即時 15 呎錐形',
         desc: '【1 環塑能 · 自身發出 15 呎錐形 · 即時】錐形內生物進行敏捷豁免（DC 13），失敗受 3d6 火焰傷害，成功則傷害減半。所有生物均可能受影響。'
       },
       {
-        id: 'w_thunderwave', name: '雷鳴波 (Thunderwave)', icon: 'fa-wave-square', spellLevel: 1,
+        id: 'w_thunderwave', name: '雷鳴波 (Thunderwave)', icon: 'fa-wave-square', spellLevel: 1, spellSchool: 'evocation',
         type: 'aoe_save', range: 1, aoeShape: 'cube15_self', saveStat: 'con', saveDc: 13, halfOnSave: true, pushDistance: 2,
         diceCount: 2, diceSides: 8, dmgMod: 0, dmgType: '雷鳴', durationText: '即時 15 呎立方',
         desc: '【1 環塑能 · 自身發出 15 呎立方體 · 即時】立方體內生物進行體質豁免（DC 13），失敗受 2d8 雷鳴傷害並被推離施法者 10 呎，成功則傷害減半且不被推動。所有生物均可能受影響。'
       },
       {
-        id: 'w_hold_person', name: '人類定身術 (Hold Person)', icon: 'fa-link', spellLevel: 2, concentration: true,
+        id: 'w_hold_person', name: '人類定身術 (Hold Person)', icon: 'fa-link', spellLevel: 2, spellSchool: 'enchantment', concentration: true,
         type: 'save_status', range: 12, targetCreatureType: 'humanoid', saveStat: 'wis', saveDc: 13, durationText: '⚡專注 · 最長 1 分鐘',
         applyStatus: { id: 'paralyzed', name: '⚡麻痺', duration: 99, stunned: true, rooted: true, incomingAdvantage: true, meleeAutoCrit: true, strSaveAutoFail: true, dexSaveAutoFail: true, repeatSave: 'wis' },
         desc: '【2 環惑控 · 射程 60 呎 · 專注，最長 1 分鐘】人形生物進行感知豁免（DC 13）；失敗則麻痺。目標在其每回合結束時可重複豁免，成功即終止法術。'

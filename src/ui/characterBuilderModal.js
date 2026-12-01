@@ -1,5 +1,20 @@
 import { saveCustomHero } from '../core/customHeroes.js';
+import { getLevelUpSkills } from '../core/levelUp.js';
 import { HERO_TEMPLATES } from '../data/heroes.js';
+import {
+  getDefaultFightingStyleId,
+  getDefaultSubclassId,
+  getClassSkillOptions,
+  getFighterSelectionValidation,
+  isCantripSkill,
+  getSubclassSpellValidation,
+  getSpellcastingAbility,
+  getSubclassSpellSlots,
+  getSpellSelectionLimit,
+  getSubclass,
+  getSubclassOptions,
+  isSpellSkill
+} from '../data/classRules.js';
 import {
   ABILITIES,
   BACKGROUNDS,
@@ -9,7 +24,13 @@ import {
   SKILL_PROFICIENCIES,
   STARTING_ARMORS,
   STARTING_WEAPONS,
-  calcAbilityMod
+  calculateArmorClass,
+  calcAbilityMod,
+  getArmorsForClass,
+  getDefaultArmorId,
+  getDefaultWeaponLoadout,
+  getShieldsForClass,
+  getWeaponsForClass
 } from '../data/characterOptions.js';
 import { playSfx } from './audio.js';
 import { showToast } from './hudView.js';
@@ -19,10 +40,6 @@ const HIT_DICE = {
   fighter: 10, wizard: 6, cleric: 8, rogue: 8,
   barbarian: 12, warlock: 8, bard: 8, ranger: 10,
   druid: 8, monk: 8, paladin: 10, sorcerer: 6
-};
-const SPELLCASTING_STATS = {
-  wizard: 'int', cleric: 'wis', warlock: 'cha', bard: 'cha',
-  ranger: 'wis', druid: 'wis', paladin: 'cha', sorcerer: 'cha'
 };
 const DEFAULT_SCORES = Object.fromEntries(ABILITIES.map(({ key }) => [key, 8]));
 const RECOMMENDED_SCORE_ORDER = {
@@ -67,6 +84,10 @@ function getSelectedClass() {
   return HERO_TEMPLATES.find(hero => hero.id === getForm()?.elements.classId.value) || HERO_TEMPLATES[0];
 }
 
+function getSelectedSubclassId() {
+  return getForm()?.elements.subclassId.value || getDefaultSubclassId(getSelectedClass().id);
+}
+
 function getSelectedSkills() {
   return [...(getForm()?.querySelectorAll('[name="builder-skill"]:checked') || [])]
     .map(input => input.value);
@@ -84,25 +105,6 @@ function getRaceBonuses(race) {
 
 function getPointCostTotal(scores = builderScores) {
   return Object.values(scores).reduce((sum, score) => sum + POINT_BUY_COSTS[score], 0);
-}
-
-function getArmorDexBonus(armor, dexterityModifier) {
-  if (armor.dexCap === 0) return 0;
-  return armor.dexCap === null ? dexterityModifier : Math.min(dexterityModifier, armor.dexCap);
-}
-
-function calculateArmorClass(classId, modifiers, armor, shield, selectedSkills) {
-  const shieldBonus = shield?.acBonus || 0;
-  let ac = armor.armorBase + getArmorDexBonus(armor, modifiers.dex) + shieldBonus;
-  if (armor.id === 'robe') {
-    if (classId === 'barbarian') ac = 10 + modifiers.dex + modifiers.con + shieldBonus;
-    if (classId === 'monk') {
-      ac = shield ? 10 + modifiers.dex + shieldBonus : 10 + modifiers.dex + modifiers.wis;
-    }
-    if (classId === 'sorcerer') ac = 13 + modifiers.dex + shieldBonus;
-  }
-  if (armor.id !== 'robe' && selectedSkills.includes('f_defense_style')) ac += 1;
-  return ac;
 }
 
 function renderScoreControls() {
@@ -137,26 +139,78 @@ function renderClassSkills(reset = false) {
   const form = getForm();
   if (!form) return;
   const hero = getSelectedClass();
-  const classSkills = (hero.skills || []).filter(skill => !skill.isRacial);
+  const classSkills = getClassSkillOptions(
+    hero.id,
+    getSelectedSubclassId(),
+    hero.skills || [],
+    getLevelUpSkills(hero.id)
+  )
+    .filter(skill => !skill.isRacial && !skill.isCoreFeature);
   const selected = reset ? [...hero.defaultSkills] : getSelectedSkills();
-  for (const skill of classSkills) {
-    if (selected.length >= 3) break;
-    if (!selected.includes(skill.id)) selected.push(skill.id);
+  const defaultStyleId = getDefaultFightingStyleId(hero.id);
+  if (defaultStyleId && !selected.some(skillId =>
+    classSkills.some(skill => skill.id === skillId && skill.fighterChoiceGroup === 'fightingStyle')
+  )) selected.push(defaultStyleId);
+  if (reset) {
+    const spellLimit = getSpellSelectionLimit(
+      hero.id, getDerivedStats().modifiers, 3, getSelectedSubclassId()
+    );
+    const defaultSpells = selected.filter(skillId =>
+      isSpellSkill(classSkills.find(skill => skill.id === skillId))
+    );
+    defaultSpells.slice(spellLimit).forEach(skillId => {
+      selected.splice(selected.indexOf(skillId), 1);
+    });
   }
   form.querySelector('#builder-skill-options').innerHTML = classSkills.map(skill => {
     const checked = selected.includes(skill.id);
+    const locked = skill.minLevel > 3;
+    const optionType = locked
+      ? `Lv.${skill.minLevel} 解鎖`
+      : skill.isCantrip
+        ? '戲法'
+        : skill.requiresActionAndBonusAction
+          ? '主要動作＋附贈動作'
+          : skill.isReaction && skill.isBonusAction
+            ? '反應法術（戰棋中以附贈動作預備）'
+            : skill.isReaction || skill.maneuverReaction
+              ? '反應動作'
+              : skill.type === 'passive' || skill.isPassive
+                ? '被動能力'
+                : skill.isBonusAction
+                  ? '附贈動作'
+                  : skill.spellLevel
+                    ? `${skill.spellLevel} 環法術`
+                    : '職業能力';
     return `
       <label class="flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-950/70 p-2 text-xs">
-        <input type="checkbox" name="builder-skill" value="${escapeHtml(skill.id)}" ${checked ? 'checked' : ''} class="mt-0.5 accent-amber-400">
+        <input type="checkbox" name="builder-skill" value="${escapeHtml(skill.id)}" ${checked ? 'checked' : ''} ${locked ? 'disabled' : ''} class="mt-0.5 accent-amber-400">
         <span class="min-w-0 flex-1">
           <span class="block font-bold text-white">${escapeHtml(skill.name)}</span>
-          <span class="block text-[10px] text-slate-400">${escapeHtml(skill.isBonusAction ? '附贈動作' : skill.spellLevel ? `${skill.spellLevel} 環法術` : '職業能力')}</span>
+          <span class="block text-[10px] text-slate-400">${escapeHtml(optionType)}</span>
         </span>
       </label>
     `;
   }).join('');
   lastClassId = hero.id;
   updatePreview();
+}
+
+function renderSubclassOptions(reset = false) {
+  const form = getForm();
+  if (!form) return;
+  const classId = getSelectedClass().id;
+  const options = getSubclassOptions(classId);
+  const previous = reset ? null : form.elements.subclassId.value;
+  const selectedId = options.some(option => option.id === previous)
+    ? previous
+    : getDefaultSubclassId(classId);
+  form.elements.subclassId.innerHTML = options.map(option =>
+    `<option value="${escapeHtml(option.id)}">${escapeHtml(option.name)}</option>`
+  ).join('');
+  form.elements.subclassId.value = selectedId;
+  const selected = getSubclass(classId, selectedId);
+  form.querySelector('#builder-subclass-feature').textContent = selected?.feature || '';
 }
 
 function getDerivedStats() {
@@ -167,6 +221,7 @@ function getDerivedStats() {
   const feat = race.bonusFeat
     ? FEATS.find(option => option.id === form.elements.featId.value) || FEATS[0]
     : null;
+  const subclassId = getSelectedSubclassId();
   const bonuses = getRaceBonuses(race);
   const scores = Object.fromEntries(ABILITIES.map(({ key }) => [key, builderScores[key] + (bonuses[key] || 0)]));
   const modifiers = Object.fromEntries(ABILITIES.map(({ key }) => [key, calcAbilityMod(scores[key])]));
@@ -175,19 +230,47 @@ function getDerivedStats() {
     (background.bonuses.hp || 0) + (feat?.hpPerLevel || 0) * 3;
   const armor = STARTING_ARMORS.find(option => option.id === form.elements.armorId.value) || STARTING_ARMORS[0];
   const shield = STARTING_ARMORS.find(option => option.id === form.elements.shieldId.value);
-  const ac = calculateArmorClass(classHero.id, modifiers, armor, shield, getSelectedSkills());
+  const ac = calculateArmorClass(
+    classHero.id,
+    modifiers,
+    armor.id,
+    shield?.id || '',
+    subclassId,
+    getSelectedSkills().some(skillId => {
+      const style = getClassSkillOptions(classHero.id, subclassId, classHero.skills || [])
+        .find(skill => skill.id === skillId);
+      return style?.fighterStyle === 'defense';
+    })
+  );
 
   const weapon = STARTING_WEAPONS.find(option => option.id === form.elements.weaponId.value) || STARTING_WEAPONS[0];
-  const attackAbility = weapon.finesse ? Math.max(modifiers.str, modifiers.dex) : modifiers[weapon.ability];
-  const weaponDamageBonus = attackAbility + (weapon.ranged && feat?.ignoreCoverFeat ? 2 : 0);
-  const spellcastingStat = SPELLCASTING_STATS[classHero.id];
+  const attackAbility = weapon.ranged
+    ? modifiers.dex
+    : weapon.finesse
+      ? Math.max(modifiers.str, modifiers.dex)
+      : modifiers.str;
+  const versatileTwoHanded = weapon.handedness === 'versatile' && !shield;
+  const weaponDiceSides = versatileTwoHanded && weapon.versatileDiceSides
+    ? weapon.versatileDiceSides
+    : weapon.diceSides;
+  const selectedStyle = getSelectedSkills().map(skillId =>
+    getClassSkillOptions(classHero.id, subclassId, classHero.skills || [])
+      .find(skill => skill.id === skillId)
+  ).find(skill => skill?.fighterChoiceGroup === 'fightingStyle')?.fighterStyle;
+  const duelingBonus = selectedStyle === 'dueling' &&
+    !weapon.ranged && !versatileTwoHanded && weapon.handedness !== 'two'
+    ? 2
+    : 0;
+  const weaponDamageBonus = attackAbility + duelingBonus +
+    (weapon.ranged && feat?.ignoreCoverFeat ? 2 : 0);
+  const spellcastingStat = getSpellcastingAbility(classHero.id, subclassId);
   const spellSaveDc = spellcastingStat
     ? 8 + 2 + modifiers[spellcastingStat] + (background.bonuses.spellDc || 0)
     : null;
   const initiativeBonus = modifiers.dex + (background.bonuses.initiative || 0) + (feat?.initiativeBonus || 0);
   return {
-    classHero, race, background, feat, bonuses, scores, modifiers, maxHp, ac, weapon,
-    attackAbility, weaponDamageBonus, spellSaveDc, initiativeBonus,
+    classHero, subclassId, race, background, feat, bonuses, scores, modifiers, maxHp, ac, weapon,
+    attackAbility, weaponDamageBonus, weaponDiceSides, spellSaveDc, initiativeBonus,
     remainingPoints: 27 - getPointCostTotal()
   };
 }
@@ -201,7 +284,7 @@ function updatePreview() {
   form.querySelector('#builder-preview-initiative').textContent =
     `${derived.initiativeBonus >= 0 ? '+' : ''}${derived.initiativeBonus}`;
   form.querySelector('#builder-preview-attack').textContent =
-    `+${2 + derived.attackAbility} 命中 · ${derived.weapon.diceCount}d${derived.weapon.diceSides}${derived.weaponDamageBonus >= 0 ? '+' : ''}${derived.weaponDamageBonus} ${derived.weapon.damageType}${derived.weapon.heavy && derived.feat?.greatWeaponMaster ? ' · 可選命中 -5 / 傷害 +10' : ''}`;
+    `+${2 + derived.attackAbility} 命中 · ${derived.weapon.diceCount}d${derived.weaponDiceSides}${derived.weaponDamageBonus >= 0 ? '+' : ''}${derived.weaponDamageBonus} ${derived.weapon.damageType}${derived.weapon.heavy && derived.feat?.greatWeaponMaster ? ' · 可選命中 -5 / 傷害 +10' : ''}`;
   form.querySelector('#builder-preview-dc').textContent = derived.spellSaveDc ?? '—';
   form.querySelector('#builder-preview-scores').innerHTML = ABILITIES.map(({ key, label }) =>
     `<span>${label} ${derived.scores[key]} (${derived.modifiers[key] >= 0 ? '+' : ''}${derived.modifiers[key]})</span>`
@@ -209,6 +292,8 @@ function updatePreview() {
   form.querySelector('#builder-preview-race').textContent = derived.race.name;
   form.querySelector('#builder-preview-background').textContent = derived.background.name;
   form.querySelector('#builder-preview-class').textContent = derived.classHero.className.split(' Lv.')[0];
+  form.querySelector('#builder-preview-subclass').textContent =
+    getSubclass(derived.classHero.id, derived.subclassId)?.name || '';
 
   const raceBonusControls = form.querySelector('#builder-human-bonuses');
   raceBonusControls.classList.toggle('hidden', !derived.race.bonusFeat);
@@ -216,12 +301,35 @@ function updatePreview() {
   featControls.classList.toggle('hidden', !derived.race.bonusFeat);
   form.querySelector('#builder-human-skill-control').classList.toggle('hidden', !derived.race.bonusSkillChoice);
   const name = form.elements.heroName.value.trim();
-  const skillCount = getSelectedSkills().length;
+  const spellOptions = getClassSkillOptions(
+    derived.classHero.id, derived.subclassId, derived.classHero.skills,
+    getLevelUpSkills(derived.classHero.id)
+  );
+  const selectedSpells = getSelectedSkills().map(skillId =>
+    spellOptions.find(skill => skill.id === skillId)
+  ).filter(skill => isSpellSkill(skill) || isCantripSkill(skill));
+  const selectedCantripCount = selectedSpells.filter(isCantripSkill).length;
+  const selectedLeveledSpellCount = selectedSpells.filter(isSpellSkill).length;
+  const spellLimit = getSpellSelectionLimit(
+    derived.classHero.id, derived.modifiers, 3, derived.subclassId
+  );
+  const spellError = getSubclassSpellValidation(
+    derived.classHero.id, derived.subclassId, selectedSpells, spellLimit
+  );
+  const fighterError = getFighterSelectionValidation(
+    derived.classHero.id, derived.subclassId, getSelectedSkills()
+  );
   form.querySelector('#builder-validation').textContent =
     derived.remainingPoints < 0 ? '購點總數超出 27 點。' :
       derived.race.bonusFeat && Object.keys(derived.bonuses).length !== 2 ? '變體人類需選擇兩項不同屬性加值。' :
         !name ? '請輸入角色名稱。' :
-          skillCount !== 3 ? '請剛好選擇 3 個職業技能／法術。' : '';
+          spellError || fighterError;
+  form.querySelector('#builder-skill-count').textContent =
+    derived.classHero.id === 'fighter' && derived.subclassId === 'eldritch_knight'
+      ? `能力 ${getSelectedSkills().length - selectedSpells.length} 項 · 戲法 ${selectedCantripCount}/2 · 法術 ${selectedLeveledSpellCount}/${spellLimit}`
+      : spellLimit > 0
+    ? `能力 ${getSelectedSkills().length - selectedSpells.length} 項 · 法術 ${selectedLeveledSpellCount}/${spellLimit}`
+    : `已選能力／法術 ${getSelectedSkills().length} 項`;
   form.querySelector('#builder-create').disabled = Boolean(form.querySelector('#builder-validation').textContent);
 }
 
@@ -268,6 +376,10 @@ function renderModalMarkup() {
               <label class="text-xs font-bold text-slate-300">職業
                 <select name="classId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white">${classOptions}</select>
               </label>
+              <label class="text-xs font-bold text-slate-300">子職業（2014 PHB）
+                <select name="subclassId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"></select>
+                <span id="builder-subclass-feature" class="mt-1 block text-[10px] leading-relaxed text-slate-400"></span>
+              </label>
               <button type="button" id="builder-recommend" class="self-end rounded-lg border border-amber-400/40 bg-amber-950/30 px-3 py-2 text-xs font-bold text-amber-200">✨ 一鍵推薦職業配點</button>
             </section>
             <section id="builder-human-bonuses" class="hidden rounded-xl border border-amber-400/30 bg-amber-950/15 p-3">
@@ -303,13 +415,14 @@ function renderModalMarkup() {
               </label>
             </section>
             <section>
-              <div class="flex items-center justify-between gap-2 mb-2"><h3 class="text-sm font-black text-white">職業技能／法術（選 3）</h3><span id="builder-skill-count" class="text-[10px] text-slate-400"></span></div>
+              <div class="flex items-center justify-between gap-2 mb-2"><h3 class="text-sm font-black text-white">職業能力與可用法術</h3><span id="builder-skill-count" class="text-[10px] text-slate-400"></span></div>
               <div id="builder-skill-options" class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto"></div>
+              <p class="mt-1 text-[10px] text-slate-500">能力不設三項上限；法術依職業 Lv.3 已知／準備數量限制，Lv.5 法術會在升級時解鎖。</p>
             </section>
           </div>
           <aside class="rounded-xl border border-amber-400/35 bg-slate-950/80 p-4 h-fit lg:sticky lg:top-4">
             <h3 class="text-sm font-black text-amber-200">即時角色屬性預覽</h3>
-            <p class="text-xs text-slate-300 mt-1"><span id="builder-preview-race"></span> · <span id="builder-preview-background"></span> · <span id="builder-preview-class"></span> Lv.3</p>
+            <p class="text-xs text-slate-300 mt-1"><span id="builder-preview-race"></span> · <span id="builder-preview-background"></span> · <span id="builder-preview-class"></span>（<span id="builder-preview-subclass"></span>）Lv.3</p>
             <div id="builder-preview-scores" class="grid grid-cols-2 gap-1 mt-3 text-[11px] text-slate-300"></div>
             <div class="grid grid-cols-2 gap-2 mt-4 text-xs">
               <div class="rounded-lg bg-slate-900 p-2">最大 HP <b id="builder-preview-hp" class="text-emerald-200"></b></div>
@@ -327,6 +440,43 @@ function renderModalMarkup() {
   `;
 }
 
+function renderEquipmentOptions() {
+  const form = getForm();
+  if (!form) return;
+  const classId = getSelectedClass().id;
+  const subclassId = getSelectedSubclassId();
+  const mainHandSelect = form.elements.weaponId;
+  const armorSelect = form.elements.armorId;
+  const shieldSelect = form.elements.shieldId;
+  const currentWeapon = mainHandSelect.value;
+  const currentArmor = armorSelect.value;
+  const currentShield = shieldSelect.value;
+  const weapons = getWeaponsForClass(classId, subclassId);
+  const armors = getArmorsForClass(classId, subclassId);
+  const shields = getShieldsForClass(classId, subclassId);
+  const defaultLoadout = getDefaultWeaponLoadout(classId);
+  const defaultArmor = getDefaultArmorId(classId, subclassId);
+
+  mainHandSelect.innerHTML = weapons.map(weapon =>
+    `<option value="${escapeHtml(weapon.id)}">${escapeHtml(weapon.name)} · ${weapon.diceCount}d${weapon.diceSides}</option>`
+  ).join('');
+  armorSelect.innerHTML = armors.map(armor =>
+    `<option value="${escapeHtml(armor.id)}">${escapeHtml(armor.name)}</option>`
+  ).join('');
+  shieldSelect.innerHTML = `<option value="">不使用盾牌</option>${shields.map(shield =>
+    `<option value="${escapeHtml(shield.id)}">${escapeHtml(shield.name)}</option>`
+  ).join('')}`;
+  mainHandSelect.value = weapons.some(weapon => weapon.id === currentWeapon)
+    ? currentWeapon
+    : defaultLoadout.mainHand;
+  armorSelect.value = armors.some(armor => armor.id === currentArmor)
+    ? currentArmor
+    : defaultArmor;
+  shieldSelect.value = shields.some(shield => shield.id === currentShield)
+    ? currentShield
+    : defaultLoadout.offHand;
+}
+
 function buildCustomHero() {
   const form = getForm();
   const derived = getDerivedStats();
@@ -338,14 +488,22 @@ function buildCustomHero() {
   const modifiers = derived.modifiers;
   const weapon = derived.weapon;
   const selectedSkills = getSelectedSkills();
+  const selectedSubclass = getSubclass(classHero.id, derived.subclassId);
+  const classSkillOptions = getClassSkillOptions(
+    classHero.id, derived.subclassId, classHero.skills || [], getLevelUpSkills(classHero.id)
+  );
   const id = `custom_${globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`}`;
-  const attackAbility = weapon.finesse ? Math.max(modifiers.str, modifiers.dex) : modifiers[weapon.ability];
+  const attackAbility = weapon.ranged
+    ? modifiers.dex
+    : weapon.finesse
+      ? Math.max(modifiers.str, modifiers.dex)
+      : modifiers.str;
   const proficiencyBonus = 2;
-  const spellcastingStat = SPELLCASTING_STATS[classHero.id];
+  const spellcastingStat = getSpellcastingAbility(classHero.id, derived.subclassId);
   const spellSaveDc = spellcastingStat
     ? 8 + proficiencyBonus + modifiers[spellcastingStat]
     : 13;
-  const baseSkills = structuredClone(classHero.skills || []).map(skill => {
+  const baseSkills = structuredClone(classSkillOptions).map(skill => {
     const isSpell = Boolean(
       skill.isSpell || skill.spellLevel || skill.isRangedSpell ||
       (spellcastingStat && Number.isFinite(skill.saveDc))
@@ -376,20 +534,36 @@ function buildCustomHero() {
     (background.bonuses.hp || 0) + (feat?.hpPerLevel || 0) * 3;
   const armor = STARTING_ARMORS.find(option => option.id === form.elements.armorId.value) || STARTING_ARMORS[0];
   const shield = STARTING_ARMORS.find(option => option.id === form.elements.shieldId.value);
-  const ac = calculateArmorClass(classHero.id, modifiers, armor, shield, selectedSkills);
-  const baseAc = calculateArmorClass(
-    classHero.id,
-    modifiers,
-    armor,
-    shield,
-    selectedSkills.filter(skillId => skillId !== 'f_defense_style')
+  const ac = calculateArmorClass(
+    classHero.id, modifiers, armor.id, shield?.id || '', derived.subclassId,
+    selectedSkills.some(skillId => {
+      const style = classSkillOptions.find(skill => skill.id === skillId);
+      return style?.fighterStyle === 'defense';
+    })
   );
+  const baseAc = calculateArmorClass(
+    classHero.id, modifiers, armor.id, shield?.id || '', derived.subclassId, false
+  );
+  const versatileTwoHanded = weapon.handedness === 'versatile' && !shield;
+  const weaponDiceSides = versatileTwoHanded && weapon.versatileDiceSides
+    ? weapon.versatileDiceSides
+    : weapon.diceSides;
+  const sneakEligible = classHero.id === 'rogue' && (weapon.finesse || weapon.ranged);
+  const selectedStyle = classSkillOptions.find(skill =>
+    selectedSkills.includes(skill.id) && skill.fighterChoiceGroup === 'fightingStyle'
+  )?.fighterStyle;
+  const duelingBonus = selectedStyle === 'dueling' &&
+    !weapon.ranged && !versatileTwoHanded && weapon.handedness !== 'two'
+    ? 2
+    : 0;
 
   return {
     ...structuredClone(classHero),
     id,
     isCustom: true,
     classId: classHero.id,
+    subclassId: derived.subclassId,
+    subclassName: selectedSubclass?.name || '',
     name: form.elements.heroName.value.trim(),
     className: `${classHero.className.split(' Lv.')[0]} Lv.3（自訂）`,
     roleTag: `${race.name} · ${background.name}`,
@@ -397,6 +571,7 @@ function buildCustomHero() {
     maxHp,
     ac,
     baseAc,
+    hasShield: Boolean(shield),
     move: classHero.move || 6,
     profBonus: proficiencyBonus,
     stats: modifiers,
@@ -404,22 +579,25 @@ function buildCustomHero() {
     basicAttack: {
       id: `${id}_weapon`,
       name: `${weapon.name}攻擊`,
-      type: 'attack',
+      type: sneakEligible ? 'sneak_attack' : 'attack',
       range: weapon.range,
       isRangedWeapon: Boolean(weapon.ranged),
+      reachWeapon: Boolean(weapon.reach),
       isWeaponAttack: true,
       heavyWeapon: Boolean(weapon.heavy),
+      twoHanded: Boolean(weapon.handedness === 'two' || versatileTwoHanded),
       atkMod: proficiencyBonus + attackAbility,
       diceCount: weapon.diceCount,
-      diceSides: weapon.diceSides,
-      dmgMod: attackAbility,
+      diceSides: weaponDiceSides,
+      dmgMod: attackAbility + duelingBonus,
       dmgType: weapon.damageType,
-      desc: `${weapon.name}：命中 +${proficiencyBonus + attackAbility}，造成 ${weapon.diceCount}d${weapon.diceSides}${attackAbility >= 0 ? '+' : ''}${attackAbility} ${weapon.damageType}傷害。`
+      desc: `${weapon.name}：命中 +${proficiencyBonus + attackAbility}，造成 ${weapon.diceCount}d${weaponDiceSides}${attackAbility >= 0 ? '+' : ''}${attackAbility + duelingBonus} ${weapon.damageType}傷害。`
     },
     skills: baseSkills,
     defaultSkills: [...selectedSkills],
     selectedSkills: [...selectedSkills],
-    spellSlots: classHero.spellSlots ? { ...classHero.spellSlots } : null,
+    spellSlots: getSubclassSpellSlots(classHero.id, derived.subclassId, 3) ||
+      (classHero.spellSlots ? { ...classHero.spellSlots } : null),
     backgroundId: background.id,
     raceId: race.id,
     raceName: race.name,
@@ -440,7 +618,11 @@ function buildCustomHero() {
     skillProficiencies: race.bonusSkillChoice ? [form.elements.humanSkill.value] : [],
     spellcastingStat,
     equipmentChoices: { weaponId: weapon.id, armorId: armor.id, shieldId: shield?.id || null },
-    classFeatures: [...(classHero.classFeatures || []), ...race.features.map(feature => `${race.name}：${feature}`)]
+    classFeatures: [
+      ...(classHero.classFeatures || []),
+      ...(selectedSubclass ? [`${selectedSubclass.name}：${selectedSubclass.feature}`] : []),
+      ...race.features.map(feature => `${race.name}：${feature}`)
+    ]
   };
 }
 
@@ -468,7 +650,14 @@ function handleCreate(event) {
 function handleFormChange(event) {
   const form = getForm();
   if (event.target.name === 'classId' && event.target.value !== lastClassId) {
+    renderSubclassOptions(true);
+    renderEquipmentOptions();
     renderClassSkills(true);
+  }
+  if (event.target.name === 'subclassId') {
+    renderSubclassOptions();
+    renderEquipmentOptions();
+    renderClassSkills();
   }
   if (event.target.name === 'humanBonusOne' && event.target.value === form.elements.humanBonusTwo.value) {
     const alternate = ABILITIES.find(ability => ability.key !== event.target.value);
@@ -480,7 +669,6 @@ function handleFormChange(event) {
   }
   renderScoreControls();
   updatePreview();
-  form.querySelector('#builder-skill-count').textContent = `${getSelectedSkills().length} / 3`;
 }
 
 function handleScoreAdjust(event) {
@@ -502,12 +690,60 @@ function handleScoreAdjust(event) {
 
 function handleSkillChange(event) {
   if (event.target.name !== 'builder-skill') return;
-  const selected = getSelectedSkills();
-  if (selected.length > 3) {
-    event.target.checked = false;
-    showToast('職業技能／法術最多選擇 3 個。');
+  const classId = getSelectedClass().id;
+  const subclassId = getSelectedSubclassId();
+  const skillOptions = getClassSkillOptions(
+    classId, subclassId, getSelectedClass().skills, getLevelUpSkills(classId)
+  );
+  const selectedSkill = skillOptions.find(skill => skill.id === event.target.value);
+  if (event.target.checked && isCantripSkill(selectedSkill) &&
+    classId === 'fighter' && subclassId === 'eldritch_knight') {
+    const selectedCantrips = getSelectedSkills().filter(skillId =>
+      isCantripSkill(skillOptions.find(skill => skill.id === skillId))
+    );
+    if (selectedCantrips.length > 2) {
+      event.target.checked = false;
+      showToast('魔武士最多選擇兩個戲法。');
+      updatePreview();
+      return;
+    }
   }
-  getForm().querySelector('#builder-skill-count').textContent = `${getSelectedSkills().length} / 3`;
+  if (event.target.checked && selectedSkill?.fighterChoiceGroup === 'fightingStyle') {
+    const styleIds = new Set(skillOptions
+      .filter(skill => skill.fighterChoiceGroup === 'fightingStyle')
+      .map(skill => skill.id));
+    getForm().querySelectorAll('[name="builder-skill"]').forEach(input => {
+      if (input !== event.target && styleIds.has(input.value)) input.checked = false;
+    });
+  }
+  if (event.target.checked && selectedSkill?.fighterChoiceGroup === 'battleMasterManeuver') {
+    const maneuverIds = new Set(skillOptions
+      .filter(skill => skill.fighterChoiceGroup === 'battleMasterManeuver')
+      .map(skill => skill.id));
+    const selectedManeuvers = getSelectedSkills().filter(skillId => maneuverIds.has(skillId));
+    if (selectedManeuvers.length > 3) {
+      event.target.checked = false;
+      showToast('戰鬥大師最多選擇三項戰技。');
+      updatePreview();
+      return;
+    }
+  }
+  const selectedSpellCount = getSelectedSkills().filter(skillId =>
+    isSpellSkill(getClassSkillOptions(
+      classId,
+      subclassId,
+      getSelectedClass().skills,
+      getLevelUpSkills(classId)
+    )
+      .find(skill => skill.id === skillId))
+  ).length;
+  const spellLimit = getSpellSelectionLimit(
+    classId, getDerivedStats().modifiers, 3, subclassId
+  );
+  if (spellLimit > 0 && selectedSpellCount > spellLimit) {
+    event.target.checked = false;
+    showToast(`此職業 Lv.3 最多選擇 ${spellLimit} 個已知／準備法術。`);
+  }
   updatePreview();
 }
 
@@ -520,6 +756,8 @@ export function openCharacterBuilder() {
   const form = getForm();
   form.reset();
   form.elements.classId.value = 'fighter';
+  renderSubclassOptions(true);
+  renderEquipmentOptions();
   form.elements.humanBonusOne.value = 'str';
   form.elements.humanBonusTwo.value = 'con';
   renderClassSkills(true);
@@ -558,6 +796,8 @@ export function initializeCharacterBuilder() {
     if (event.target.closest('#builder-recommend')) recommendCharacterScores();
   });
   form.addEventListener('change', handleSkillChange);
+  renderSubclassOptions(true);
+  renderEquipmentOptions();
   renderClassSkills(true);
   renderScoreControls();
   updatePreview();

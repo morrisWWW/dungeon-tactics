@@ -1,4 +1,24 @@
 import { createItemInstance } from '../data/items.js';
+import {
+  getClassSkillOptions,
+  getDefaultSubclassId,
+  getFighterSelectionValidation,
+  getSubclassResourcePool,
+  isCantripSkill,
+  getSpellSelectionLimit,
+  getSubclassSpellValidation,
+  getSubclass,
+  getSubclassSpellSlots,
+  isSpellSkill
+} from '../data/classRules.js';
+import {
+  calculateArmorClass,
+  getArmorsForClass,
+  getDefaultArmorId,
+  getDefaultWeaponLoadout,
+  getShieldsForClass,
+  getWeaponsForClass
+} from '../data/characterOptions.js';
 import { getHeroTemplate } from './customHeroes.js';
 
 const MAX_SHORT_RESTS = 3;
@@ -90,7 +110,13 @@ function restoreParty(percent) {
   });
 }
 
-export function startNewCampaign(heroIds, selectedSkillsMap = {}, legacyItem = null) {
+export function startNewCampaign(
+  heroIds,
+  selectedSkillsMap = {},
+  legacyItem = null,
+  selectedSubclassesMap = {},
+  equipmentChoicesMap = {}
+) {
   if (!Array.isArray(heroIds) || ![4, 6].includes(heroIds.length) || new Set(heroIds).size !== heroIds.length) {
     throw new RangeError('遠征需要恰好 4 名或 6 名已填妥的冒險者欄位。');
   }
@@ -99,34 +125,102 @@ export function startNewCampaign(heroIds, selectedSkillsMap = {}, legacyItem = n
   const party = heroIds.map(id => {
     const hero = getHeroTemplate(id);
     if (!hero) throw new RangeError(`找不到英雄模板：${id}`);
-    const selectedSkills = selectedSkillsMap[id] || hero.defaultSkills;
+    const classId = hero.classId || hero.id;
+    const subclassId = selectedSubclassesMap[id] || hero.subclassId || getDefaultSubclassId(classId);
+    const selectedSubclass = getSubclass(classId, subclassId);
+    if (!selectedSubclass) {
+      throw new RangeError(`找不到職業 ${classId} 的子職業：${subclassId}`);
+    }
+    const skillOptions = getClassSkillOptions(classId, subclassId, hero.skills || []);
+    const selectedSkills = (selectedSkillsMap[id] || hero.defaultSkills)
+      .filter(skillId => skillOptions.some(skill => skill.id === skillId && !skill.isCoreFeature));
+    if (classId === 'fighter' && !selectedSkills.some(skillId =>
+      skillOptions.some(skill => skill.id === skillId && skill.fighterChoiceGroup === 'fightingStyle')
+    )) selectedSkills.push('f_defense_style');
+    if (classId === 'ranger' && !selectedSkills.some(skillId =>
+      skillOptions.some(skill => skill.id === skillId && skill.fighterChoiceGroup === 'fightingStyle')
+    )) selectedSkills.push('r_archery_style');
+    const fighterValidation = getFighterSelectionValidation(classId, subclassId, selectedSkills);
+    if (fighterValidation) throw new RangeError(`${hero.name}：${fighterValidation}`);
+    const selectedSpells = selectedSkills.map(skillId =>
+      skillOptions.find(skill => skill.id === skillId)
+    ).filter(skill => isSpellSkill(skill) || isCantripSkill(skill));
+    const spellValidation = getSubclassSpellValidation(
+      classId,
+      subclassId,
+      selectedSpells,
+      getSpellSelectionLimit(classId, hero.stats, 3, subclassId)
+    );
+    if (spellValidation) throw new RangeError(`${hero.name}：${spellValidation}`);
+    const equipmentChoice = equipmentChoicesMap[id] || {};
+    const defaultWeaponLoadout = getDefaultWeaponLoadout(classId);
+    const customEquipment = hero.equipmentChoices || {};
+    const weaponLoadout = {
+      mainHand: equipmentChoice.mainHand || customEquipment.weaponId || defaultWeaponLoadout.mainHand,
+      offHand: equipmentChoice.offHand !== undefined
+        ? equipmentChoice.offHand
+        : customEquipment.shieldId || defaultWeaponLoadout.offHand
+    };
+    const armorId = equipmentChoice.armorId || customEquipment.armorId || getDefaultArmorId(classId, subclassId);
+    if (!getWeaponsForClass(classId, subclassId).some(weapon => weapon.id === weaponLoadout.mainHand)) {
+      throw new RangeError(`${hero.name}：所選主手武器不屬於其熟練武器。`);
+    }
+    const mainWeapon = getWeaponsForClass(classId, subclassId).find(weapon => weapon.id === weaponLoadout.mainHand);
+    const offhandWeapon = getWeaponsForClass(classId, subclassId).find(weapon => weapon.id === weaponLoadout.offHand);
+    const shield = getShieldsForClass(classId, subclassId).find(option => option.id === weaponLoadout.offHand);
+    if (weaponLoadout.offHand && !offhandWeapon && !shield) {
+      throw new RangeError(`${hero.name}：所選副手物品無效或未受熟練訓練。`);
+    }
+    if (mainWeapon.handedness === 'two' && weaponLoadout.offHand) {
+      throw new RangeError(`${hero.name}：雙手武器不能同時裝備副手武器或盾牌。`);
+    }
+    if (offhandWeapon && (!mainWeapon.light || !offhandWeapon.light ||
+      mainWeapon.ranged || offhandWeapon.ranged ||
+      mainWeapon.handedness === 'two' || offhandWeapon.handedness === 'two')) {
+      throw new RangeError(`${hero.name}：雙武器攻擊需要兩把輕型單手近戰武器。`);
+    }
+    if (!getArmorsForClass(classId, subclassId).some(armor => armor.id === armorId)) {
+      throw new RangeError(`${hero.name}：所選護甲類型不屬於其護甲熟練範圍。`);
+    }
+    const armorStyleSelected = selectedSkills.some(skillId =>
+      skillOptions.some(skill => skill.id === skillId &&
+        skill.fighterChoiceGroup === 'fightingStyle' && skill.fighterStyle === 'defense')
+    );
+    const ac = calculateArmorClass(
+      classId, hero.stats, armorId, shield?.id || '', subclassId, armorStyleSelected
+    );
+    const spellSlots = getSubclassSpellSlots(classId, subclassId, 3) || hero.spellSlots;
+    const resourcePool = getSubclassResourcePool(classId, subclassId) || hero.resourcePool;
     const sourceHeroId = hero.sourceHeroId || hero.id;
     const occurrence = (heroNameCounts.get(sourceHeroId) || 0) + 1;
     heroNameCounts.set(sourceHeroId, occurrence);
 
     return {
       id: hero.id,
-      classId: hero.classId || hero.id,
+      classId,
       name: occurrence > 1 ? `${hero.name} ${occurrence}` : hero.name,
-      className: hero.className.replace(/Lv\.\d+/, 'Lv.3'),
+      className: `${hero.className.split(' Lv.')[0]} Lv.3（${selectedSubclass.name}）`,
+      subclassId,
+      subclassName: selectedSubclass.name,
       level: 3,
       profBonus: hero.profBonus,
       icon: hero.icon,
       tokenBg: hero.tokenBg,
       maxHp: hero.maxHp,
       hp: hero.maxHp,
-      ac: Number.isFinite(hero.baseAc)
-        ? hero.baseAc + (selectedSkills.includes('f_defense_style') ? 1 : 0)
-        : hero.ac,
+      ac,
+      hasShield: Boolean(shield),
       move: hero.move,
       stats: { ...hero.stats },
-      spellSlots: copySpellSlots(hero.spellSlots),
-      maxSpellSlots: copySpellSlots(hero.spellSlots),
-      resourcePool: hero.resourcePool ? { ...hero.resourcePool } : null,
-      maxResourcePool: hero.resourcePool?.max ?? null,
+      spellSlots: copySpellSlots(spellSlots),
+      maxSpellSlots: copySpellSlots(spellSlots),
+      resourcePool: resourcePool ? { ...resourcePool } : null,
+      maxResourcePool: resourcePool?.max ?? null,
       backgroundGoldBonus: hero.backgroundGoldBonus || 0,
       toughFeat: Boolean(hero.toughFeat),
       selectedSkills: [...selectedSkills],
+      weaponLoadout,
+      armorId,
       equipment: { weapon: null, armor: null, relic: null }
     };
   });

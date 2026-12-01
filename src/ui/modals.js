@@ -50,7 +50,17 @@ export function openSkillDetailModal(ownerName, ability) {
   playSfx('click');
   document.getElementById('sd-tag').textContent = `${ownerName} · 5e 技能典籍`;
   document.getElementById('sd-name').textContent = ability.name;
-  const actionType = ability.isFreeAction ? '自由動作' : ability.isBonusAction ? '附贈動作' : '主要動作';
+  const actionType = ability.requiresActionAndBonusAction
+    ? '主要動作＋附贈動作'
+    : ability.isReaction || ability.maneuverReaction
+      ? ability.isBonusAction ? '附贈動作（預備反應）' : '反應動作'
+      : ability.type === 'passive' || ability.isPassive
+        ? '被動能力'
+        : ability.isFreeAction
+          ? '自由動作'
+          : ability.isBonusAction
+            ? '附贈動作'
+            : '主要動作';
   const rangeText = ability.range > 0 ? `${ability.range} 格 (${ability.range * 5} 呎)` : '自身 / 範圍';
   const durationText = ability.durationText || '即時生效';
   const shapeText = ability.aoeShape ? getAoeShapeLabel(ability.aoeShape) : '單體目標';

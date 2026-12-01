@@ -90,12 +90,13 @@ export function getPathOpportunityAttackers(mover, path) {
       if (!other.hasReaction || seenUids.has(other.uid)) return;
       if (other.statuses.some(s => s.stunned)) return;
 
-      const atkRange = other.basicAttack ? other.basicAttack.range : (other.attack ? other.attack.range : 1);
-      if (atkRange > 1) return;
+      const attack = other.basicAttack || other.attack;
+      if (attack?.isRangedWeapon || ((attack?.range || 1) > 1 && !attack?.reachWeapon)) return;
+      const atkRange = attack?.range || 1;
 
-      const wasAdjacent = chebyshevDist(from.x, from.y, other.x, other.y) <= 1;
-      const stillAdjacent = chebyshevDist(to.x, to.y, other.x, other.y) <= 1;
-      if (wasAdjacent && !stillAdjacent) {
+      const wasWithinReach = chebyshevDist(from.x, from.y, other.x, other.y) <= atkRange;
+      const stillWithinReach = chebyshevDist(to.x, to.y, other.x, other.y) <= atkRange;
+      if (wasWithinReach && !stillWithinReach) {
         seenUids.add(other.uid);
         attackers.push(other);
       }

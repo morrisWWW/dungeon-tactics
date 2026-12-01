@@ -8,6 +8,8 @@ export const prepState = {
   heroSlots: Array(4).fill(''),
   activeHeroIds: [],
   selectedSkills: {},
+  selectedSubclasses: {},
+  equipmentChoices: {},
   selectedLegacyUid: null
 };
 

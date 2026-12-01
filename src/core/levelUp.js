@@ -1,4 +1,6 @@
 /** 三幕戰役的 Lv.3 至 Lv.5 角色成長。 */
+import { getSubclassSpellSlots } from '../data/classRules.js';
+
 const PRIMARY_STATS = {
   fighter: 'str',
   wizard: 'int',
@@ -121,6 +123,8 @@ export function getLevelCombatBonuses(heroId, level) {
 
 function spellSlotsFor(member, level) {
   const classId = getClassId(member);
+  const subclassSlots = getSubclassSpellSlots(classId, member.subclassId, level);
+  if (subclassSlots) return subclassSlots;
   if (classId === 'warlock') {
     return level >= 5 ? { 1: 0, 2: 0, 3: 2 } : { 1: 0, 2: 2 };
   }

@@ -1,5 +1,5 @@
 /** 16×16 棋盤渲染、範圍預覽與格子點擊。 */
-import { beginActionUndoCapture, checkBattleOutcome, endCurrentUnitTurn, executePlayerAbilityOnTile, finishActionUndoCapture, resolveSingleAttack, selectActionMode, triggerZoneEffectsOnUnit } from '../core/combat.js';
+import { beginActionUndoCapture, checkBattleOutcome, endCurrentUnitTurn, executePlayerAbilityOnTile, finishActionUndoCapture, finishPlayerStep, resolveSingleAttack, selectActionMode, triggerZoneEffectsOnUnit } from '../core/combat.js';
 import { sleep } from '../core/dice.js';
 import { chebyshevDist, getAffectedTilesForAoe, getPathOpportunityAttackers, hasLineOfSight } from '../core/geometry.js';
 import { battleState, getCurrentUnit, getUnitAt, isPillar } from '../core/state.js';
@@ -18,8 +18,8 @@ const ATTACK_SKILL_TYPES = new Set([
 function getAttackRangeTiles(unit) {
   const mode = battleState.selectedActionMode;
   let attack;
-  if (mode === 'basic' || mode === 'extra_attack') {
-    attack = unit.basicAttack;
+  if (mode === 'basic' || mode === 'extra_attack' || mode === 'offhand_attack') {
+    attack = mode === 'offhand_attack' ? unit.offhandAttack : unit.basicAttack;
   } else if (mode?.startsWith('skill:')) {
     attack = unit.skills.find(skill => `skill:${skill.id}` === mode);
     if (!attack || !ATTACK_SKILL_TYPES.has(attack.type)) return new Set();
@@ -51,27 +51,36 @@ export async function handleTileClick(x, y) {
   const unit = getCurrentUnit();
   if (!unit || unit.faction !== 'player') return;
 
-  if (battleState.selectedActionMode === 'move') {
+  const isManeuverAllyMove = battleState.selectedActionMode === 'maneuver_ally_move';
+  if (battleState.selectedActionMode === 'move' || isManeuverAllyMove) {
+    const maneuverSelection = isManeuverAllyMove ? battleState.multiSelectState : null;
+    const movingUnit = isManeuverAllyMove
+      ? battleState.units.find(candidate => candidate.uid === maneuverSelection?.allyUid)
+      : unit;
+    if (!movingUnit) return;
     const moveOption = battleState.reachableTiles.find(t => t.x === x && t.y === y);
     if (!moveOption) return;
 
-    if (unit.statuses.some(s => s.rooted)) {
-      showToast('此角色目前被束縛，無法移動！');
+    if (movingUnit.statuses.some(s => s.rooted)) {
+      showToast(`${movingUnit.name} 目前被束縛，無法移動！`);
       return;
     }
 
     const undoDiceCount = beginActionUndoCapture();
     battleState.isAnimating = true;
     try {
-      const oaAttackers = getPathOpportunityAttackers(unit, moveOption.path);
-      unit.x = moveOption.x;
-      unit.y = moveOption.y;
-      unit.remainingMove = Math.max(0, Math.round((unit.remainingMove - moveOption.dist) * 10) / 10);
+      const oaAttackers = getPathOpportunityAttackers(movingUnit, moveOption.path)
+        .filter(defender => !isManeuverAllyMove || defender.uid !== maneuverSelection.targetUid);
+      movingUnit.x = moveOption.x;
+      movingUnit.y = moveOption.y;
+      if (!isManeuverAllyMove) {
+        movingUnit.remainingMove = Math.max(0, Math.round((movingUnit.remainingMove - moveOption.dist) * 10) / 10);
+      }
       playSfx('click');
       renderAllBattleUI();
 
       for (const defender of oaAttackers) {
-        if (!battleState.active || unit.hp <= 0 || unit.isDead) break;
+        if (!battleState.active || movingUnit.hp <= 0 || movingUnit.isDead) break;
         if (!defender.hasReaction || defender.hp <= 0 || defender.isDead) continue;
 
         defender.hasReaction = false;
@@ -79,14 +88,14 @@ export async function handleTileClick(x, y) {
           name: '近戰借機攻擊', range: 1, atkMod: 4, diceCount: 1, diceSides: 6, dmgMod: 2, dmgType: '揮砍'
         };
         addCombatLog(
-          `<span class="text-rose-400 font-bold">⚡ 觸發借機攻擊！</span>【${unit.name}】離開【${defender.name}】的近戰觸及範圍，【${defender.name}】消耗反應揮刀攔截！`,
+          `<span class="text-rose-400 font-bold">⚡ 觸發借機攻擊！</span>【${movingUnit.name}】離開【${defender.name}】的近戰觸及範圍，【${defender.name}】消耗反應揮刀攔截！`,
           'border-rose-500 bg-rose-950/35'
         );
-        resolveSingleAttack(defender, unit, { ...oaSpec, name: `${oaSpec.name} (借機)` }, false, false);
+        resolveSingleAttack(defender, movingUnit, { ...oaSpec, name: `${oaSpec.name} (借機)` }, false, false);
         renderAllBattleUI();
         await sleep(320);
         if (checkBattleOutcome()) return;
-        if (unit.hp <= 0 || unit.isDead) {
+        if (movingUnit.hp <= 0 || movingUnit.isDead) {
           setTimeout(() => {
             if (battleState.active && getCurrentUnit()?.uid === unit.uid) endCurrentUnitTurn();
           }, 0);
@@ -94,10 +103,23 @@ export async function handleTileClick(x, y) {
         }
       }
 
-      triggerZoneEffectsOnUnit(unit, '移動踏入領域');
+      triggerZoneEffectsOnUnit(movingUnit, '移動踏入領域');
       if (checkBattleOutcome()) return;
-      selectActionMode('move', true);
+      if (isManeuverAllyMove) {
+        movingUnit.hasReaction = false;
+        battleState.multiSelectState = null;
+        battleState.reachableTiles = [];
+        battleState.selectedActionMode = 'move';
+        addCombatLog(
+          `<span class="text-amber-300 font-bold">🏃【${movingUnit.name}】</span>消耗反應移動 ${moveOption.dist} 格；【${maneuverSelection.targetName}】無法對這次移動發動借機攻擊。`,
+          'border-amber-400 bg-amber-950/25'
+        );
+        finishPlayerStep(unit);
+      } else {
+        selectActionMode('move', true);
+      }
     } finally {
+      movingUnit.statuses = movingUnit.statuses.filter(status => status.id !== 'evasive_footwork');
       battleState.isAnimating = false;
       finishActionUndoCapture(undoDiceCount);
       if (battleState.active) renderAllBattleUI();

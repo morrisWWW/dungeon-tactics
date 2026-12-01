@@ -39,9 +39,18 @@ export async function runGoblinAI(goblin) {
       }
     }
 
-    const targets = battleState.units.filter(u => u.faction === 'player' && !u.isDead && u.hp > 0);
-    if (targets.length === 0) {
+    const livingTargets = battleState.units.filter(u =>
+      u.faction === 'player' && !u.isDead && u.hp > 0
+    );
+    if (livingTargets.length === 0) {
       if (!checkBattleOutcome()) advanceTurnIndex();
+      return;
+    }
+    const targets = livingTargets.filter(target =>
+      !goblin.statuses.some(status => status.charmed && status.sourceUid === target.uid)
+    );
+    if (targets.length === 0) {
+      advanceTurnIndex();
       return;
     }
 

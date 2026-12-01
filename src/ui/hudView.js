@@ -280,6 +280,19 @@ export function renderActiveUnitPanel() {
     btnGrid.appendChild(basicBtn);
   }
 
+  if (unit.offhandAttackPending && unit.hasBonusAction && unit.offhandAttack) {
+    const offhandBtn = document.createElement('button');
+    offhandBtn.type = 'button';
+    offhandBtn.className = `col-span-full px-2.5 py-2 rounded-xl border text-left text-xs font-bold transition ${
+      battleState.selectedActionMode === 'offhand_attack'
+        ? 'bg-amber-500/25 border-amber-400 text-white ring-1 ring-amber-400'
+        : 'bg-slate-900 hover:bg-slate-800 border-amber-500/40 text-amber-200'
+    }`;
+    offhandBtn.textContent = `⚔️ 副手攻擊：${unit.offhandAttack.name}（附贈動作）`;
+    offhandBtn.addEventListener('click', () => selectActionMode('offhand_attack'));
+    btnGrid.appendChild(offhandBtn);
+  }
+
   if (unit.extraAttackPending) {
     const extraAttackBtn = document.createElement('button');
     extraAttackBtn.type = 'button';
@@ -309,7 +322,7 @@ export function renderActiveUnitPanel() {
     btnGrid.appendChild(cancelConcentrationBtn);
   }
 
-  if (unit.greatWeaponMaster && unit.basicAttack?.heavyWeapon && unit.basicAttack.range <= 1) {
+  if (unit.greatWeaponMaster && unit.basicAttack?.heavyWeapon && !unit.basicAttack.isRangedWeapon) {
     const powerAttackBtn = document.createElement('button');
     powerAttackBtn.type = 'button';
     powerAttackBtn.disabled = !unit.hasAction;
@@ -326,10 +339,21 @@ export function renderActiveUnitPanel() {
   }
 
   (unit.skills || []).forEach(sk => {
+    if (sk.type === 'passive' || sk.isReaction) return;
     const modeKey = `skill:${sk.id}`;
     const isAct = battleState.selectedActionMode === modeKey;
     const usable = canUseSkill(unit, sk);
-    const tag = sk.spellLevel ? `${sk.spellLevel}環` : sk.isBonusAction ? '附贈' : sk.isFreeAction ? '自由' : '主要';
+    const tag = sk.maneuverMovement
+      ? '移動中'
+      : sk.spellLevel
+      ? `${sk.spellLevel}環`
+      : sk.requiresActionAndBonusAction
+        ? '主要+附贈'
+        : sk.isBonusAction
+          ? '附贈'
+          : sk.isFreeAction
+            ? '自由'
+            : '主要';
 
     const skBtn = document.createElement('button');
     skBtn.type = 'button';
@@ -416,7 +440,8 @@ export function renderActiveUnitPanel() {
   undoBtn.disabled = !canUndo;
 
   const hasAnyBonus = (unit.skills || []).some(sk => sk.isBonusAction && canUseSkill(unit, sk));
-  if (!unit.hasAction && !hasAnyBonus) {
+  const hasOffhandAttack = unit.offhandAttackPending && unit.hasBonusAction;
+  if (!unit.hasAction && !hasAnyBonus && !hasOffhandAttack) {
     endLabel.textContent = '已完成行動 · 下一步';
     endBtn.classList.add('ring-2', 'ring-amber-300');
     if (stepStatus) stepStatus.textContent = '主要與附贈動作已用完';
