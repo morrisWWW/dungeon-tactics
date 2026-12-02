@@ -132,6 +132,25 @@ function getSweepingAttackTargets(unit, primaryX, primaryY, reach) {
 }
 
 function rollD20ForUnit(unit, label = '檢定') {
+  /* 預言學派 Portent：可用預先擲好的 d20 替換此次檢定 */
+  if (unit && unit.subclassId === 'divination' && unit.portentDice && unit.portentDice.length > 0) {
+    const usePortent = unit.faction === 'player'
+      ? window.confirm(`【${unit.name}】預言骰可用：${unit.portentDice.join('、')}，是否使用其中一個替換此次 ${label}？`)
+      : true;
+    if (usePortent) {
+      // 玩家選最高，敵人選最低（簡化AI）
+      const portentDie = unit.faction === 'player'
+        ? Math.max(...unit.portentDice)
+        : Math.min(...unit.portentDice);
+      unit.portentDice = unit.portentDice.filter(d => d !== portentDie);
+      addCombatLog(
+        `<span class="text-violet-300 font-bold">🔮【${unit.name}】</span>使用預言骰 ${portentDie} 代替 ${label}。`,
+        'border-violet-400 bg-violet-950/25'
+      );
+      return portentDie;
+    }
+  }
+
   const result = rollDie(20);
   if (result !== 1 || !unit?.halflingLuck) return result;
   const reroll = rollDie(20);
@@ -688,8 +707,18 @@ export function startUnitTurn() {
   unit.colossusUsedThisTurn = false;
   unit.rageAttackedThisTurn = false;
   unit.rageTookDamageThisTurn = false;
+  unit.grimHarvestUsedThisTurn = false;
   unit.hasTakenTurnThisCombat = true;
   battleState.multiSelectState = null;
+
+  /* 預言學派 Portent：每回合開始時若無預言骰，擲取2d20 */
+  if (unit.subclassId === 'divination' && !unit.portentDice) {
+    unit.portentDice = [rollDie(20), rollDie(20)];
+    addCombatLog(
+      `<span class="text-violet-300 font-bold">🔮【${unit.name}】</span>預言骰已擲定：${unit.portentDice.join('、')}，可於本場戰鬥中替換一次d20檢定。`,
+      'border-violet-400 bg-violet-950/25'
+    );
+  }
 
   const expiringProne = unit.statuses.some(status =>
     status.prone && !['prone', 'grease_prone'].includes(status.id) &&
@@ -2052,6 +2081,26 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
   }
   const targetWasAlive = target.hp > 0;
   let finalDmg = Math.max(0, Math.floor(rawDmg));
+
+  /* 奧術守護（Abjuration Arcane Ward）：傷害優先由護盾吸收 */
+  if (target.arcaneWard && target.arcaneWard.current > 0) {
+    const wardAbsorb = Math.min(target.arcaneWard.current, finalDmg);
+    target.arcaneWard.current -= wardAbsorb;
+    finalDmg -= wardAbsorb;
+    if (wardAbsorb > 0) {
+      addCombatLog(
+        `<span class=\"text-sky-300 font-bold\">🛡️【${target.name}】</span>奧術守護吸收了 ${wardAbsorb} 點傷害（護盾剩餘 ${target.arcaneWard.current}/${target.arcaneWard.max}）。`,
+        'border-sky-400 bg-slate-900/75'
+      );
+      if (target.arcaneWard.current <= 0) {
+        addCombatLog(
+          `<span class=\"text-rose-400 font-bold\">💥【${target.name}】</span>奧術守護護盾已破碎！`,
+          'border-rose-500 bg-rose-950/50'
+        );
+      }
+    }
+  }
+
   if (target.statuses.some(s => s.id === 'raging')) target.rageTookDamageThisTurn = true;
 
   const physTypes = ['揮砍', '穿刺', '鈍擊', '物理'];
@@ -2185,6 +2234,23 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
         'border-fuchsia-400 bg-slate-900/70'
       );
     }
+  }
+
+  /* 死靈學派 Grim Harvest：以1環或更高法術擊殺生物時恢復生命值 */
+  if (
+    target.hp <= 0 && target.faction === 'enemy' && targetWasAlive &&
+    attacker?.faction === 'player' && attacker.classId === 'wizard' &&
+    attacker.subclassId === 'necromancy' &&
+    attacker.grimHarvestUsedThisTurn !== true
+  ) {
+    const isNecromancySpell = /\b(死靈|necromancy|animate_dead|vampiric|chill_touch|ray_of_sickness|false_life)\b/i.test(sourceLabel || '');
+    const healAmount = isNecromancySpell ? 3 * (attacker.level || 3) : 2 * (attacker.level || 3);
+    attacker.grimHarvestUsedThisTurn = true;
+    applyHealToUnit(attacker, attacker, healAmount, '收割生命');
+    addCombatLog(
+      `<span class="text-rose-400 font-bold">💀【${attacker.name}】</span>觸發死靈學派「收割生命」，從擊殺中汲取 ${healAmount} 點生命值！`,
+      'border-rose-500 bg-rose-950/50'
+    );
   }
   return finalDmg;
 }
@@ -2672,6 +2738,21 @@ export function applySavingEffectOnTarget(caster, target, skill, coverBonus = 0,
   if (!skill.aoeShape && isProhibitedHarmfulTarget(caster, target)) {
     return { saved: true, total: 0, dc: skill.saveDc || 13, damage: 0 };
   }
+
+  /* 塑能學派 Sculpt Spells：塑能法術中，友軍目標自動豁免成功且不受傷害 */
+  if (
+    caster.classId === 'wizard' &&
+    caster.subclassId === 'evocation' &&
+    skill.spellSchool === 'evocation' &&
+    target.faction === caster.faction
+  ) {
+    addCombatLog(
+      `<span class="text-orange-300 font-bold">🔥【${caster.name}】</span>塑形法術：【${target.name}】自動豁免成功，不受《${skill.name}》影響。`,
+      'border-orange-400 bg-slate-900/75'
+    );
+    return { saved: true, total: 99, dc: skill.saveDc || 13, damage: 0 };
+  }
+
   const statKey = skill.saveStat || 'dex';
   const dc = skill.saveDc || 13;
   const hasSaveAdvantage = (statKey === 'str' && target.statuses.some(s => s.id === 'raging')) ||
@@ -2782,6 +2863,32 @@ export function applySavingEffectOnTarget(caster, target, skill, coverBonus = 0,
     `<span class="text-purple-300 font-bold">✨【${caster.name}】</span>《${skill.name}》➔【${target.name}】${statKey.toUpperCase()}豁免 ${saveText} vs DC ${dc}（${saved ? '成功' : '失敗'}）${dmgText}。`,
     'border-purple-400 bg-slate-900/75'
   );
+
+  /* 奧術守護：防護學派施放1環或更高防護法術時創建/恢復護盾 */
+  if (
+    caster.classId === 'wizard' &&
+    caster.subclassId === 'abjuration' &&
+    skill.spellSchool === 'abjuration' &&
+    Number.isInteger(skill.spellLevel) &&
+    skill.spellLevel >= 1
+  ) {
+    const wardMax = 2 * (caster.level || 3) + (caster.stats?.int || 0);
+    if (!caster.arcaneWard || caster.arcaneWard.current <= 0) {
+      caster.arcaneWard = { current: wardMax, max: wardMax };
+      addCombatLog(
+        `<span class="text-sky-300 font-bold">🛡️【${caster.name}】</span>奧術守護護盾已建立（${wardMax} HP）。`,
+        'border-sky-400 bg-slate-900/75'
+      );
+    } else {
+      const heal = 2 * skill.spellLevel;
+      caster.arcaneWard.current = Math.min(caster.arcaneWard.max, caster.arcaneWard.current + heal);
+      addCombatLog(
+        `<span class="text-sky-300 font-bold">🛡️【${caster.name}】</span>奧術守護護盾恢復了 ${heal} HP（${caster.arcaneWard.current}/${caster.arcaneWard.max}）。`,
+        'border-sky-400 bg-slate-900/75'
+      );
+    }
+  }
+
   return { saved, total, dc, damage: dmg };
 }
 
@@ -3239,6 +3346,32 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
       spawnFloatingText(target.x, target.y, skill.applyStatus.name, 'text-amber-300');
       addCombatLog(`<span class="text-amber-300 font-bold">✨【${unit.name}】</span>對【${target.name}】施放《${skill.name}》（${skill.applyStatus.name}，${formatStatusDuration(skill.applyStatus)}）！`, 'border-amber-400 bg-slate-900/75');
     }
+
+    /* 奧術守護：防護學派施放1環或更高防護法術（buff）時創建/恢復護盾 */
+    if (
+      unit.classId === 'wizard' &&
+      unit.subclassId === 'abjuration' &&
+      skill.spellSchool === 'abjuration' &&
+      Number.isInteger(skill.spellLevel) &&
+      skill.spellLevel >= 1
+    ) {
+      const wardMax = 2 * (unit.level || 3) + (unit.stats?.int || 0);
+      if (!unit.arcaneWard || unit.arcaneWard.current <= 0) {
+        unit.arcaneWard = { current: wardMax, max: wardMax };
+        addCombatLog(
+          `<span class="text-sky-300 font-bold">🛡️【${unit.name}】</span>奧術守護護盾已建立（${wardMax} HP）。`,
+          'border-sky-400 bg-slate-900/75'
+        );
+      } else {
+        const heal = 2 * skill.spellLevel;
+        unit.arcaneWard.current = Math.min(unit.arcaneWard.max, unit.arcaneWard.current + heal);
+        addCombatLog(
+          `<span class="text-sky-300 font-bold">🛡️【${unit.name}】</span>奧術守護護盾恢復了 ${heal} HP（${unit.arcaneWard.current}/${unit.arcaneWard.max}）。`,
+          'border-sky-400 bg-slate-900/75'
+        );
+      }
+    }
+
     finishPlayerStep(unit);
     return;
   }

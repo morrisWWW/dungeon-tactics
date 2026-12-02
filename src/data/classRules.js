@@ -58,14 +58,14 @@ export const CLASS_SUBCLASSES = {
     subclass('great_old_one', '大遠古者宗主', '可心靈感應，並獲得大遠古者宗主法術。')
   ],
   wizard: [
-    subclass('abjuration', '防護學派', '以奧術守禦吸收傷害。'),
-    subclass('conjuration', '咒法學派', '強化咒法，並可短距離傳送。'),
-    subclass('divination', '預言學派', '預兆骰可替換攻擊、豁免或檢定結果。'),
-    subclass('enchantment', '惑控學派', '以催眠凝視魅惑生物。'),
-    subclass('evocation', '塑能學派', '熟練塑能法術並保護範圍內的盟友。'),
-    subclass('illusion', '幻術學派', '強化幻術，並可改變幻象的一部分。'),
-    subclass('necromancy', '死靈學派', '擊殺生物時汲取生命力。'),
-    subclass('transmutation', '變化學派', '製作變化之石並取得對應增益。')
+    subclass('abjuration', '防護學派', '2級：防護專精（抄錄防護法術金幣時間減半）；奧術守護（施放1環或更高防護法術時獲得等於 2×法師等級＋INT 的傷害吸收護盾）。'),
+    subclass('conjuration', '咒法學派', '2級：咒法專精（抄錄咒法法術金幣時間減半）；微型召喚（動作召喚一個無生命物體，持續至受傷或造成傷害）。'),
+    subclass('divination', '預言學派', '2級：預言專精（抄錄預言法術金幣時間減半）；預兆（長休後擲2d20，可替換自己或可見生物的一次d20檢定，每回合一次）。'),
+    subclass('enchantment', '惑控學派', '2級：惑控專精（抄錄惑控法術金幣時間減半）；催眠凝視（5呎內動作，WIS豁免失敗則魅惑、失能、速度為0）。'),
+    subclass('evocation', '塑能學派', '2級：塑能專精（抄錄塑能法術金幣時間減半）；塑形法術（塑能法術中選擇 1＋法術環級 名生物自動豁免成功且不受傷害）。'),
+    subclass('illusion', '幻術學派', '2級：幻術專精（抄錄幻術法術金幣時間減半）；強化微型幻象（學習微型幻象戲法，可同時創造聲音與影像）。'),
+    subclass('necromancy', '死靈學派', '2級：死靈專精（抄錄死靈法術金幣時間減半）；收割生命（以1環或更高法術擊殺生物時，每回合一次恢復 2×法術環級 HP，死靈學派法術則為 3×）。'),
+    subclass('transmutation', '變化學派', '2級：變化專精（抄錄變化法術金幣時間減半）；微型鍊成（暫時改變非魔法物體材質）。')
   ]
 };
 
@@ -142,6 +142,12 @@ const WIZARD_CANTRIPS = [
     type: 'buff', range: 0, targetSelfOnly: true, concentration: true,
     applyStatus: { id: 'true_strike', name: '克敵先機', duration: 2, nextAttackAdvantage: true },
     desc: '【預言戲法 · 動作 · 專注】棋戰簡化效果：下一次攻擊檢定具有優勢。'
+  },
+  {
+    id: 'w_minor_illusion', name: '微型幻象 (Minor Illusion)', icon: 'fa-mask',
+    isCantrip: true, isSpell: true, spellSchool: 'illusion',
+    type: 'buff', range: 6, targetSelfOnly: false, durationText: '持續 1 分鐘',
+    desc: '【幻術戲法 · 射程 30 呎 · 即時】創造一個聲音或影像的幻象；幻術學派 2 級「強化微型幻象」可同時創造聲音與影像。'
   }
 ];
 
@@ -248,6 +254,29 @@ const ADDITIONAL_WIZARD_SPELLS = [
       saveOnDamage: true
     },
     desc: '【1 環惑控 · 射程 60 呎 · 專注】目標進行感知豁免；失敗時倒地並陷入失能。目標在每回合結束及受傷時可重複豁免。'
+  },
+  {
+    id: 'w_hypnotic_gaze',
+    name: '催眠凝視 (Hypnotic Gaze)', icon: 'fa-eye',
+    spellLevel: 0,
+    isSpell: true,
+    spellSchool: 'enchantment',
+    subclassId: 'enchantment',
+    type: 'save_status',
+    range: 1,
+    saveStat: 'wis',
+    saveDc: 13,
+    durationText: '至你下回合結束',
+    applyStatus: {
+      id: 'hypnotic_gaze',
+      name: '催眠凝視：魅惑失能',
+      duration: 2,
+      charmed: true,
+      incapacitated: true,
+      rooted: true,
+      movePenalty: 99
+    },
+    desc: '【惑控學派 2 級 · 動作 · 觸及 5 呎】選擇一名你可見的生物進行感知豁免（DC 13）；失敗則被魅惑、陷入失能且速度為0，持續至你下回合結束。可用動作維持，但若你移動超過5呎、目標看不見或聽不見你、或目標受傷則效果結束。長休後才能再次對同一生物使用。'
   }
 ];
 
@@ -754,6 +783,7 @@ export function getClassSkillOptions(classId, subclassId, classSkills = [], addi
   const options = [...classSkills, ...additionalSkills]
     .filter(skill => !skill.subclassSpellAccess || hasWizardSpellcasting)
     .filter(skill => {
+      if (skill.subclassId && skill.subclassId !== subclassId) return false;
       if (skill.id === 'b_frenzy_strike') return subclassId === 'berserker';
       if (['dr_wild_shape', 'dr_wolf_bite'].includes(skill.id)) return subclassId === 'moon';
       if (skill.id === 'pl_sacred_weapon') return subclassId === 'devotion';
