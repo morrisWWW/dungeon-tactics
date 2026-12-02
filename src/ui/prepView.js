@@ -27,7 +27,8 @@ import {
   getSubclass,
   getSubclassOptions,
   getSubclassSpellValidation,
-  isSpellSkill
+  isSpellSkill,
+  sortSkillsBySpellLevel
 } from '../data/classRules.js';
 import { HERO_TEMPLATES } from '../data/heroes.js';
 import { formatItemBonuses } from '../data/items.js';
@@ -284,8 +285,10 @@ export function toggleSkillSelection(heroId, skillId) {
       const selectedCantripCount = list.filter(selectedId =>
         isCantripSkill(skillOptions.find(candidate => candidate.id === selectedId))
       ).length;
-      if (classId === 'fighter' && subclassId === 'eldritch_knight' && selectedCantripCount >= 2) {
-        showToast('魔武士最多選擇兩個戲法。');
+      const cantripLimit = classId === 'wizard' ? 3 :
+        classId === 'fighter' && subclassId === 'eldritch_knight' ? 2 : null;
+      if (cantripLimit !== null && selectedCantripCount >= cantripLimit) {
+        showToast(`${classId === 'wizard' ? '法師最多選擇三個戲法。' : '魔武士最多選擇兩個戲法。'}`);
         return;
       }
     }
@@ -442,7 +445,9 @@ export function renderPrepCards() {
     const allSkillOptions = tpl
       ? getClassSkillOptions(classId, selectedSubclassId, tpl.skills || [])
       : [];
-    const selectableSkills = allSkillOptions.filter(skill => !skill.isRacial && !skill.isCoreFeature);
+    const selectableSkills = sortSkillsBySpellLevel(
+      allSkillOptions.filter(skill => !skill.isRacial && !skill.isCoreFeature)
+    );
     const selectableSkillIds = new Set(selectableSkills.map(skill => skill.id));
     const pickedSkills = tpl
       ? (prepState.selectedSkills[slotId] || tpl.defaultSkills)
@@ -525,7 +530,7 @@ export function renderPrepCards() {
                 ? '自由'
                 : '主要';
       return `
-        <button type="button" data-skill-btn="${escapeHtml(sk.id)}" ${locked ? 'disabled title="Lv.7 解鎖"' : ''} class="w-full px-2.5 py-1.5 rounded-xl border text-left text-xs flex items-center justify-between gap-1.5 transition ${
+        <button type="button" data-skill-btn="${escapeHtml(sk.id)}" ${locked ? `disabled title="Lv.${sk.minLevel} 解鎖"` : ''} class="w-full px-2.5 py-1.5 rounded-xl border text-left text-xs flex items-center justify-between gap-1.5 transition ${
           on ? 'bg-amber-500/20 border-amber-400 text-white font-bold' : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:border-slate-600'
         }">
           <span class="truncate"><i class="fa-solid ${sk.icon} mr-1.5 text-amber-400"></i>${sk.name}</span>
@@ -597,7 +602,7 @@ export function renderPrepCards() {
         ${tpl.skills.some(skill => skill.isRacial) ? `<div class="rounded-lg border border-amber-400/25 bg-amber-950/20 px-2 py-1.5 text-[10px] text-amber-200">種族能力：${tpl.skills.filter(skill => skill.isRacial).map(skill => escapeHtml(skill.name)).join('、')}</div>` : ''}
         ${equipmentHtml}
         <details data-skill-list class="rounded-xl border border-slate-800 bg-slate-950/40">
-          <summary class="cursor-pointer px-2.5 py-2 text-[11px] font-bold text-slate-300">能力／法術配搭 <span class="text-amber-300">(${pickedSkills.length} 項${classId === 'fighter' && selectedSubclassId === 'eldritch_knight' ? ` · 戲法 ${selectedCantripCount}/2 · 法術 ${selectedLeveledSpellCount}/${spellLimit}` : spellLimit ? ` · 法術 ${selectedSpellCount}/${spellLimit}` : ''})</span></summary>
+          <summary class="cursor-pointer px-2.5 py-2 text-[11px] font-bold text-slate-300">能力／法術配搭 <span class="text-amber-300">(${pickedSkills.length} 項${classId === 'fighter' && selectedSubclassId === 'eldritch_knight' ? ` · 戲法 ${selectedCantripCount}/2 · 法術 ${selectedLeveledSpellCount}/${spellLimit}` : classId === 'wizard' ? ` · 戲法 ${selectedCantripCount}/3 · 法術 ${selectedLeveledSpellCount}/${spellLimit}` : spellLimit ? ` · 法術 ${selectedSpellCount}/${spellLimit}` : ''})</span></summary>
           <div class="space-y-1.5 px-2 pb-2">${skillsHtml}</div>
           <p class="px-2 pb-2 text-[10px] ${selectionValidation ? 'text-rose-300' : 'text-slate-500'}">${selectionValidation ? escapeHtml(selectionValidation) : '點擊切換；長按查看規則說明。'}</p>
         </details>

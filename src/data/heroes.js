@@ -86,12 +86,15 @@ export const HERO_TEMPLATES = [
       {
         id: 'w_hold_person', name: '人類定身術 (Hold Person)', icon: 'fa-link', spellLevel: 2, spellSchool: 'enchantment', concentration: true,
         type: 'save_status', range: 12, targetCreatureType: 'humanoid', saveStat: 'wis', saveDc: 13, durationText: '⚡專注 · 最長 1 分鐘',
-        applyStatus: { id: 'paralyzed', name: '⚡麻痺', duration: 99, stunned: true, rooted: true, incomingAdvantage: true, meleeAutoCrit: true, strSaveAutoFail: true, dexSaveAutoFail: true, repeatSave: 'wis' },
+        applyStatus: { id: 'paralyzed', name: '⚡麻痺', duration: 99, paralyzed: true, incapacitated: true, rooted: true, incomingAdvantage: true, meleeAutoCrit: true, strSaveAutoFail: true, dexSaveAutoFail: true, repeatSave: 'wis' },
         desc: '【2 環惑控 · 射程 60 呎 · 專注，最長 1 分鐘】人形生物進行感知豁免（DC 13）；失敗則麻痺。目標在其每回合結束時可重複豁免，成功即終止法術。'
       }
     ],
     classFeatures: ['塑能學派：塑能學派法術抄錄至法術書的金幣與時間減半；塑能法術可讓部分生物自動通過豁免並免受傷害（此簡化戰棋未提供逐名選取）。'],
-    defaultSkills: ['w_mage_armor', 'w_magic_missile', 'w_burning_hands']
+    defaultSkills: [
+      'w_blade_ward', 'w_fire_bolt', 'w_shocking_grasp',
+      'w_mage_armor', 'w_magic_missile', 'w_burning_hands'
+    ]
   },
   {
     id: 'cleric',
@@ -319,7 +322,7 @@ export const HERO_TEMPLATES = [
       {
         id: 'bd_laughter', name: '塔莎狂笑術 (Tasha\'s Hideous Laughter)', icon: 'fa-face-laugh-squint', spellLevel: 1, concentration: true,
         type: 'save_status', range: 6, saveStat: 'wis', saveDc: 13, durationText: '專注，最長 1 分鐘',
-        applyStatus: { id: 'tashas_laughter', name: '狂笑：倒地、失能', duration: 99, prone: true, incapacitated: true, meleeAdvantage: true, rangedAttackDisadvantage: true, repeatSave: 'wis', saveOnDamage: true },
+        applyStatus: { id: 'tashas_laughter', name: '狂笑：倒地、失能', duration: 99, prone: true, incapacitated: true, rooted: true, attackDisadvantage: true, repeatSave: 'wis', saveOnDamage: true },
         desc: '【1 環惑控 · 射程 30 呎 · 專注，最長 1 分鐘】目標進行感知豁免（DC 13）；失敗則倒地且失能。目標智力須至少為 4，並在每回合結束及受傷時重複豁免；受傷時該豁免具有優勢。'
       },
       {
@@ -373,7 +376,7 @@ export const HERO_TEMPLATES = [
       {
         id: 'rn_ensnaring', name: '誘捕打擊 (Ensnaring Strike)', icon: 'fa-seedling', spellLevel: 1, isBonusAction: true, isSpell: true, concentration: true,
         type: 'ensnaring_strike', range: 0, targetSelfOnly: true, saveStat: 'str', saveDc: 12, durationText: '專注，最長 1 分鐘',
-        applyStatus: { id: 'restrained', name: '藤蔓束縛', duration: 99, rooted: true, meleeAdvantage: true, escapeDc: 12 },
+        applyStatus: { id: 'restrained', name: '藤蔓束縛', duration: 99, restrained: true, rooted: true, incomingAdvantage: true, attackDisadvantage: true, dexSaveDisadvantage: true, escapeDc: 12 },
         desc: '【1 環咒法 · 附贈動作 · 專注，最長 1 分鐘】你下一次以武器攻擊命中時，目標進行力量豁免（DC 12）；失敗則受束縛，並在其每回合開始時受 1d6 穿刺傷害。目標可用動作進行力量檢定以掙脫。'
       },
     ],
@@ -411,7 +414,7 @@ export const HERO_TEMPLATES = [
         id: 'dr_wolf_bite', name: '恐狼撲咬 (Dire Wolf Bite)', icon: 'fa-teeth',
         type: 'wolf_bite', range: 1, atkMod: 5, diceCount: 2, diceSides: 6, dmgMod: 3, dmgType: '穿刺',
         saveStat: 'str', saveDc: 13, durationText: '倒地持續 1 輪',
-        applyStatus: { id: 'prone', name: '撲倒在地 (近戰優勢)', duration: 1, meleeAdvantage: true },
+        applyStatus: { id: 'prone', name: '撲倒在地', duration: 1, prone: true, attackDisadvantage: true },
         desc: '【攻擊動作 · 觸及 5 呎 · 需恐狼形態】近戰武器攻擊（+5 命中），命中造成 2d6+3 穿刺傷害。若目標為大型或更小生物，進行力量豁免（DC 13）；失敗則倒地。僅在恐狼的「群體戰術」條件成立時攻擊才有優勢。'
       },
       {
@@ -424,7 +427,7 @@ export const HERO_TEMPLATES = [
         id: 'dr_entangle', name: '糾纏術 (Entangle)', icon: 'fa-seedling', spellLevel: 1, concentration: true,
         type: 'aoe_save', range: 18, aoeShape: 'cube20', saveStat: 'str', saveDc: 13, halfOnSave: false,
         diceCount: 0, diceSides: 0, dmgMod: 0, persistentZone: 'entangle', zoneDuration: 10, durationText: '專注，最長 1 分鐘',
-        applyStatus: { id: 'restrained', name: '藤蔓束縛', duration: 99, rooted: true, incomingAdvantage: true, dexSaveDisadvantage: true, escapeDc: 13 },
+        applyStatus: { id: 'restrained', name: '藤蔓束縛', duration: 99, restrained: true, rooted: true, incomingAdvantage: true, attackDisadvantage: true, dexSaveDisadvantage: true, escapeDc: 13 },
         desc: '【1 環咒法 · 射程 90 呎 · 20 呎方形 · 專注，最長 1 分鐘】區域成為困難地形；施法時其中生物進行力量豁免（DC 13），失敗則受束縛。受束縛者可用動作進行力量檢定以掙脫；進入區域本身不會再次觸發豁免。'
       },
       {
@@ -464,7 +467,7 @@ export const HERO_TEMPLATES = [
         id: 'mk_flurry', name: '散打 · 疾風連擊 (Flurry of Blows)', icon: 'fa-hands-clapping', isBonusAction: true, requiresAttackAction: true, costType: 'superiority', diceCost: 1,
         type: 'monk_flurry', range: 1, atkMod: 5, diceCount: 1, diceSides: 4, dmgMod: 3, dmgType: '鈍擊',
         saveStat: 'dex', saveDc: 13, durationText: '即時',
-        applyStatus: { id: 'prone', name: '倒地', duration: 2, meleeAdvantage: true },
+        applyStatus: { id: 'prone', name: '倒地', duration: 2, prone: true, attackDisadvantage: true },
         desc: '【附贈動作 · 消耗 1 點氣 · 觸及 5 呎】作出兩次徒手打擊。每次命中後，可迫使目標進行敏捷豁免（DC 13）；失敗時選擇令其倒地、推離你最多 15 呎，或令其直到你下回合結束前不能使用反應。'
       },
       {

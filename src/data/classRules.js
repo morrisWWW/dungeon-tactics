@@ -93,25 +93,11 @@ const WIZARD_CANTRIPS = [
     desc: '【防護戲法 · 動作】直到你下回合結束前，對揮砍、穿刺與鈍擊傷害具有抗性。'
   },
   {
-    id: 'w_dancing_lights', name: '舞光術 (Dancing Lights)', icon: 'fa-wand-magic-sparkles',
-    isCantrip: true, isSpell: true, spellSchool: 'evocation',
-    type: 'buff', range: 24, targetSelfOnly: true, concentration: true, durationText: '專注，最長 1 分鐘',
-    applyStatus: { id: 'dancing_lights', name: '舞光術', duration: 10 },
-    desc: '【塑能戲法 · 射程 120 呎 · 專注】創造最多四個光源；棋戰中作為照明效果。'
-  },
-  {
     id: 'w_fire_bolt', name: '火焰箭 (Fire Bolt)', icon: 'fa-fire',
     isCantrip: true, isSpell: true, isRangedSpell: true, isSpellAttack: true,
     spellSchool: 'evocation', type: 'attack', range: 24, atkMod: 0,
     diceCount: 1, diceSides: 10, dmgType: '火焰', durationText: '即時',
     desc: '【塑能戲法 · 射程 120 呎】遠程法術攻擊，命中造成 1d10 火焰傷害。'
-  },
-  {
-    id: 'w_light', name: '光亮術 (Light)', icon: 'fa-lightbulb',
-    isCantrip: true, isSpell: true, spellSchool: 'evocation',
-    type: 'buff', range: 1, targetSelfOrAlly: true, durationText: '1 小時',
-    applyStatus: { id: 'light', name: '光亮術', duration: 99 },
-    desc: '【塑能戲法 · 觸碰】使一個物件發出明亮光線；棋戰中作為照明效果。'
   },
   {
     id: 'w_ray_of_frost', name: '寒霜射線 (Ray of Frost)', icon: 'fa-snowflake',
@@ -127,6 +113,35 @@ const WIZARD_CANTRIPS = [
     type: 'attack', range: 1, atkMod: 0, diceCount: 1, diceSides: 8, dmgType: '閃電',
     applyStatusOnHit: { id: 'shocking_grasp', name: '失去反應', duration: 1 },
     desc: '【塑能戲法 · 觸碰】近戰法術攻擊，命中造成 1d8 閃電傷害，目標直到其下回合開始前不能使用反應。'
+  },
+  {
+    id: 'w_acid_splash', name: '酸液飛濺 (Acid Splash)', icon: 'fa-flask',
+    isCantrip: true, isSpell: true, spellSchool: 'conjuration',
+    type: 'aoe_save', range: 12, aoeShape: 'radius5', saveStat: 'dex', saveDc: 13,
+    diceCount: 1, diceSides: 6, dmgType: '酸蝕',
+    desc: '【咒法戲法 · 射程 60 呎】目標及其 5 呎內另一生物進行敏捷豁免，失敗受 1d6 酸蝕傷害。'
+  },
+  {
+    id: 'w_chill_touch', name: '冷觸術 (Chill Touch)', icon: 'fa-hand-sparkles',
+    isCantrip: true, isSpell: true, isRangedSpell: true, isSpellAttack: true,
+    spellSchool: 'necromancy', type: 'attack', range: 24, atkMod: 0,
+    diceCount: 1, diceSides: 8, dmgType: '死靈',
+    applyStatusOnHit: { id: 'chill_touch', name: '無法恢復生命值', duration: 1, noHealing: true },
+    desc: '【死靈戲法 · 射程 120 呎】遠程法術攻擊，命中造成 1d8 死靈傷害；目標直到你下回合開始前不能恢復生命值。'
+  },
+  {
+    id: 'w_poison_spray', name: '毒氣噴濺 (Poison Spray)', icon: 'fa-skull',
+    isCantrip: true, isSpell: true, spellSchool: 'conjuration',
+    type: 'save_dmg', range: 2, saveStat: 'con', saveDc: 13,
+    diceCount: 1, diceSides: 12, dmgType: '毒素',
+    desc: '【咒法戲法 · 射程 10 呎】目標進行體質豁免，失敗受 1d12 毒素傷害。'
+  },
+  {
+    id: 'w_true_strike', name: '克敵先機 (True Strike)', icon: 'fa-eye',
+    isCantrip: true, isSpell: true, spellSchool: 'divination',
+    type: 'buff', range: 0, targetSelfOnly: true, concentration: true,
+    applyStatus: { id: 'true_strike', name: '克敵先機', duration: 2, nextAttackAdvantage: true },
+    desc: '【預言戲法 · 動作 · 專注】棋戰簡化效果：下一次攻擊檢定具有優勢。'
   }
 ];
 
@@ -153,31 +168,19 @@ const ADDITIONAL_WIZARD_SPELLS = [
     desc: '【1 環塑能 · 射程 30 呎 · 專注】遠程法術攻擊，命中造成 1d12 閃電傷害。'
   },
   {
-    id: 'w_arcane_lock', name: '秘法鎖 (Arcane Lock)', icon: 'fa-lock',
-    spellLevel: 2, minLevel: 7, isSpell: true, spellSchool: 'abjuration',
-    type: 'buff', range: 1, targetSelfOnly: true, durationText: '直到解除',
-    applyStatus: { id: 'arcane_lock', name: '秘法鎖', duration: 99 },
-    desc: '【2 環防護 · 觸碰】以魔法封鎖門窗；魔武士須達 Lv.7 才能選擇。'
-  },
-  {
-    id: 'w_continual_flame', name: '不滅明焰 (Continual Flame)', icon: 'fa-fire',
-    spellLevel: 2, minLevel: 7, isSpell: true, spellSchool: 'evocation',
-    type: 'buff', range: 1, targetSelfOnly: true, durationText: '直到解除',
-    applyStatus: { id: 'continual_flame', name: '不滅明焰', duration: 99 },
-    desc: '【2 環塑能 · 觸碰】創造不會熄滅的魔法火焰；魔武士須達 Lv.7 才能選擇。'
-  },
-  {
     id: 'w_darkness', name: '黑暗術 (Darkness)', icon: 'fa-moon',
-    spellLevel: 2, minLevel: 7, isSpell: true, spellSchool: 'evocation', concentration: true,
+    spellLevel: 2, minLevel: 7, isSpell: true, spellSchool: 'evocation',
     type: 'aoe_save', range: 12, aoeShape: 'radius15', saveStat: 'con', saveDc: 13,
-    diceCount: 0, durationText: '專注，最長 10 分鐘',
+    diceCount: 0, concentration: true, persistentZone: 'darkness', zoneDuration: 3,
+    applyStatus: { id: 'darkness', name: '黑暗遮蔽', duration: 3, blinded: true },
+    durationText: '專注，最長 10 分鐘',
     desc: '【2 環塑能 · 射程 60 呎 · 專注】創造魔法黑暗區域；魔武士須達 Lv.7 才能選擇。'
   },
   {
     id: 'w_gust_of_wind', name: '強風術 (Gust of Wind)', icon: 'fa-wind',
     spellLevel: 2, minLevel: 7, isSpell: true, spellSchool: 'evocation', concentration: true,
     type: 'aoe_save', range: 6, aoeShape: 'line60', saveStat: 'str', saveDc: 13,
-    diceCount: 0, durationText: '專注，最長 1 分鐘',
+    diceCount: 0, pushDistance: 2, durationText: '專注，最長 1 分鐘',
     desc: '【2 環塑能 · 自身發出 60 呎長線 · 專注】強風迫使生物進行力量豁免；魔武士須達 Lv.7 才能選擇。'
   },
   {
@@ -189,7 +192,7 @@ const ADDITIONAL_WIZARD_SPELLS = [
   {
     id: 'w_scorching_ray', name: '灼熱射線 (Scorching Ray)', icon: 'fa-sun',
     spellLevel: 2, minLevel: 7, isSpell: true, isSpellAttack: true, isRangedSpell: true, spellSchool: 'evocation',
-    type: 'attack', range: 24, atkMod: 0, rays: 3, diceCount: 2, diceSides: 6, dmgType: '火焰',
+    type: 'multi_attack', range: 24, atkMod: 0, rays: 3, diceCount: 2, diceSides: 6, dmgType: '火焰',
     desc: '【2 環塑能 · 射程 120 呎】發射三道射線；魔武士須達 Lv.7 才能選擇。'
   },
   {
@@ -207,7 +210,7 @@ const ADDITIONAL_WIZARD_SPELLS = [
     isSpell: true,
     spellSchool: 'enchantment',
     type: 'save_status',
-    range: 12,
+    range: 6,
     saveStat: 'wis',
     saveDc: 13,
     targetCreatureType: 'humanoid',
@@ -229,7 +232,7 @@ const ADDITIONAL_WIZARD_SPELLS = [
     spellSchool: 'enchantment',
     concentration: true,
     type: 'save_status',
-    range: 12,
+    range: 6,
     saveStat: 'wis',
     saveDc: 13,
     durationText: '專注，目標回合結束時重複豁免',
@@ -239,14 +242,289 @@ const ADDITIONAL_WIZARD_SPELLS = [
       duration: 99,
       incapacitated: true,
       rooted: true,
-      meleeAdvantage: true,
-      rangedAttackDisadvantage: true,
+      prone: true,
+      attackDisadvantage: true,
       repeatSave: 'wis',
       saveOnDamage: true
     },
     desc: '【1 環惑控 · 射程 60 呎 · 專注】目標進行感知豁免；失敗時倒地並陷入失能。目標在每回合結束及受傷時可重複豁免。'
   }
 ];
+
+const wizardSpell = spell => ({ isSpell: true, ...spell });
+
+const WIZARD_PHB_SPELLS = [
+  wizardSpell({
+    id: 'w_color_spray', name: '色彩噴射 (Color Spray)', icon: 'fa-rainbow', spellLevel: 1,
+    spellSchool: 'illusion', type: 'aoe_save', range: 3, aoeShape: 'cone15',
+    saveStat: 'con', saveDc: 13, diceCount: 0,
+    applyStatus: { id: 'color_spray', name: '目盲', duration: 1, blinded: true },
+    desc: '【1 環幻術 · 自身發出 15 呎錐形】範圍內敵人進行體質豁免；失敗者目盲至你下回合開始。'
+  }),
+  wizardSpell({
+    id: 'w_expeditious_retreat', name: '迅捷撤離 (Expeditious Retreat)', icon: 'fa-person-running',
+    spellLevel: 1, isBonusAction: true, spellSchool: 'transmutation',
+    type: 'buff', range: 0, targetSelfOnly: true, concentration: true,
+    applyStatus: { id: 'expeditious_retreat', name: '迅捷撤離', duration: 10, moveBonus: 2 },
+    desc: '【1 環變化 · 附贈動作 · 專注】棋戰中獲得額外移動，並可在後續回合以附贈動作疾走。'
+  }),
+  wizardSpell({
+    id: 'w_false_life', name: '假生命 (False Life)', icon: 'fa-heart-pulse', spellLevel: 1,
+    spellSchool: 'necromancy', type: 'buff', range: 0, targetSelfOnly: true,
+    applyStatus: { id: 'false_life', name: '假生命', duration: 10, tempHp: 6 },
+    desc: '【1 環死靈 · 自身】獲得 6 點暫時生命值（1d4+4 的平均值）。'
+  }),
+  wizardSpell({
+    id: 'w_fog_cloud', name: '雲霧術 (Fog Cloud)', icon: 'fa-cloud', spellLevel: 1,
+    spellSchool: 'conjuration', type: 'aoe_save', range: 24, aoeShape: 'radius20',
+    saveStat: 'con', saveDc: 13, diceCount: 0, concentration: true,
+    persistentZone: 'fog_cloud', zoneDuration: 10,
+    applyStatus: { id: 'fog_cloud', name: '雲霧遮蔽', duration: 2, blinded: true },
+    durationText: '專注，最長 1 小時',
+    desc: '【1 環咒法 · 射程 120 呎 · 20 呎半徑 · 專注】棋戰中以目盲狀態代表區域內的濃霧遮蔽。'
+  }),
+  wizardSpell({
+    id: 'w_grease', name: '油膩術 (Grease)', icon: 'fa-droplet', spellLevel: 1,
+    spellSchool: 'conjuration', type: 'aoe_save', range: 12, aoeShape: 'cube10',
+    saveStat: 'dex', saveDc: 13, diceCount: 0, persistentZone: 'entangle', zoneDuration: 2,
+    applyStatus: { id: 'grease_prone', name: '倒地', duration: 1, prone: true, attackDisadvantage: true },
+    desc: '【1 環咒法 · 射程 60 呎 · 10 呎正方形】敏捷豁免失敗者倒地；區域在戰鬥中視為困難地形。'
+  }),
+  wizardSpell({
+    id: 'w_longstrider', name: '長跑者 (Longstrider)', icon: 'fa-person-walking', spellLevel: 1,
+    spellSchool: 'transmutation', type: 'buff', range: 1, targetSelfOrAlly: true,
+    applyStatus: { id: 'longstrider', name: '長跑者', duration: 10, moveBonus: 2 },
+    desc: '【1 環變化 · 觸碰】目標速度增加 10 呎；棋戰中等同每回合增加 2 格移動。'
+  }),
+  wizardSpell({
+    id: 'w_ray_of_sickness', name: '疾病射線 (Ray of Sickness)', icon: 'fa-biohazard',
+    spellLevel: 1, spellSchool: 'necromancy', type: 'attack', range: 12, isRangedSpell: true,
+    isSpellAttack: true, diceCount: 2, diceSides: 8, dmgType: '毒素',
+    applyStatusOnHit: { id: 'poisoned', name: '中毒', duration: 1, attackDisadvantage: true },
+    desc: '【1 環死靈 · 射程 60 呎】遠程法術攻擊命中造成 2d8 毒素傷害，並使目標中毒至你下回合開始。'
+  }),
+  wizardSpell({
+    id: 'w_sleep', name: '睡眠術 (Sleep)', icon: 'fa-bed', spellLevel: 1,
+    spellSchool: 'enchantment', type: 'aoe_save', range: 18, aoeShape: 'radius20',
+    saveStat: 'wis', saveDc: 13, diceCount: 0,
+    applyStatus: { id: 'sleep', name: '沉睡', duration: 2, unconscious: true, incapacitated: true, prone: true, rooted: true, endsOnDamage: true },
+    desc: '【1 環惑控 · 射程 90 呎 · 20 呎半徑】棋戰簡化效果：範圍內敵人感知豁免失敗時沉睡 2 輪。'
+  }),
+  wizardSpell({
+    id: 'w_blindness_deafness', name: '目盲／耳聾術 (Blindness/Deafness)', icon: 'fa-eye-slash',
+    spellLevel: 2, spellSchool: 'necromancy', type: 'save_status', range: 6,
+    saveStat: 'con', saveDc: 13, durationText: '目標回合結束時重複豁免',
+    statusChoices: [
+      { id: 'blinded', name: '目盲', duration: 10, blinded: true, repeatSave: 'con' },
+      { id: 'deafened', name: '耳聾', duration: 10, deafened: true, repeatSave: 'con' }
+    ],
+    desc: '【2 環死靈 · 射程 30 呎】施法時選擇目盲或耳聾。目標進行體質豁免，失敗時受該狀態影響；每回合結束可重複豁免。'
+  }),
+  wizardSpell({
+    id: 'w_blur', name: '模糊術 (Blur)', icon: 'fa-user-secret', spellLevel: 2,
+    spellSchool: 'illusion', type: 'buff', range: 0, targetSelfOnly: true, concentration: true,
+    applyStatus: { id: 'blur', name: '模糊身影', duration: 10, incomingDisadvantage: true },
+    desc: '【2 環幻術 · 自身 · 專注】攻擊者對你進行攻擊檢定時具有劣勢。'
+  }),
+  wizardSpell({
+    id: 'w_cloud_of_daggers', name: '匕首之雲 (Cloud of Daggers)', icon: 'fa-dagger',
+    spellLevel: 2, spellSchool: 'conjuration', type: 'aoe_save', range: 12,
+    aoeShape: 'cube5', saveStat: 'dex', saveDc: 13, halfOnSave: false,
+    diceCount: 4, diceSides: 4, dmgType: '揮砍', persistentZone: 'cloud_daggers', zoneDuration: 2,
+    desc: '【2 環咒法 · 射程 60 呎 · 5 呎立方 · 專注】進入匕首雲的生物受到 4d4 揮砍傷害。'
+  }),
+  wizardSpell({
+    id: 'w_crown_of_madness', name: '瘋狂冠冕 (Crown of Madness)', icon: 'fa-crown',
+    spellLevel: 2, spellSchool: 'enchantment', type: 'save_status', range: 24,
+    saveStat: 'wis', saveDc: 13, concentration: true,
+    applyStatus: { id: 'crown_of_madness', name: '魅惑', duration: 2, charmed: true },
+    desc: '【2 環惑控 · 射程 120 呎 · 專注】人形生物感知豁免失敗時陷入魅惑與瘋狂，持續 2 輪。'
+  }),
+  wizardSpell({
+    id: 'w_enhance_ability', name: '強化屬性 (Enhance Ability)', icon: 'fa-wand-magic-sparkles',
+    spellLevel: 2, spellSchool: 'transmutation', type: 'buff', range: 1,
+    targetSelfOrAlly: true, concentration: true,
+    applyStatus: { id: 'enhance_ability', name: '強化屬性', duration: 10, blessDice: true },
+    desc: '【2 環變化 · 觸碰 · 專注】棋戰中以祝福骰表示目標在能力檢定上的優勢。'
+  }),
+  wizardSpell({
+    id: 'w_enlarge_reduce', name: '縮小術／擴大術 (Enlarge/Reduce)', icon: 'fa-up-down',
+    spellLevel: 2, spellSchool: 'transmutation', type: 'buff', range: 6,
+    targetSelfOrAlly: true, concentration: true,
+    applyStatus: { id: 'enlarge_reduce', name: '擴大術', duration: 10, weaponAtkBonus: 1, weaponDmgBonus: 1 },
+    desc: '【2 環變化 · 射程 30 呎 · 專注】棋戰中以攻擊加值表示擴大後的力量增益。'
+  }),
+  wizardSpell({
+    id: 'w_flaming_sphere', name: '熾炎法球 (Flaming Sphere)', icon: 'fa-fire-flame-curved',
+    spellLevel: 2, spellSchool: 'conjuration', type: 'aoe_save', range: 12,
+    aoeShape: 'radius5', saveStat: 'dex', saveDc: 13, halfOnSave: true,
+    diceCount: 2, diceSides: 6, dmgType: '火焰', persistentZone: 'flaming_sphere', zoneDuration: 3,
+    desc: '【2 環咒法 · 射程 60 呎 · 5 呎半徑 · 專注】敏捷豁免失敗受 2d6 火焰傷害，成功減半；法球持續 3 輪。'
+  }),
+  wizardSpell({
+    id: 'w_invisibility', name: '隱形術 (Invisibility)', icon: 'fa-eye-slash',
+    spellLevel: 2, spellSchool: 'illusion', type: 'buff', range: 1,
+    targetSelfOrAlly: true, concentration: true,
+    applyStatus: { id: 'invisibility', name: '隱形', duration: 10, incomingDisadvantage: true },
+    desc: '【2 環幻術 · 觸碰 · 專注】棋戰中以攻擊者對目標的攻擊優勢模擬隱形優勢，目標攻擊後效果結束。'
+  }),
+  wizardSpell({
+    id: 'w_levitate', name: '浮空術 (Levitate)', icon: 'fa-feather',
+    spellLevel: 2, spellSchool: 'transmutation', type: 'buff', range: 12,
+    targetSelfOrEnemy: true, concentration: true,
+    applyStatus: { id: 'levitate', name: '浮空（離地 10 呎）', duration: 99, elevation: 10 },
+    desc: '【2 環變化 · 射程 60 呎 · 專注】使自己或一名敵人離地 10 呎；浮空期間不能作出或承受 5 呎近戰攻擊，專注結束後落回地面。'
+  }),
+  wizardSpell({
+    id: 'w_magic_weapon', name: '魔化武器 (Magic Weapon)', icon: 'fa-wand-sparkles',
+    spellLevel: 2, spellSchool: 'transmutation', type: 'buff', range: 1,
+    targetSelfOrAlly: true, concentration: true,
+    applyStatus: { id: 'magic_weapon', name: '魔化武器', duration: 10, weaponAtkBonus: 1, weaponDmgBonus: 1 },
+    desc: '【2 環變化 · 觸碰 · 專注】目標武器獲得 +1 攻擊加值；棋戰簡化版不處理非魔法抗性。'
+  }),
+  wizardSpell({
+    id: 'w_misty_step', name: '迷蹤步 (Misty Step)', icon: 'fa-wind',
+    spellLevel: 2, isBonusAction: true, spellSchool: 'conjuration',
+    type: 'teleport', range: 6, targetSelfOnly: true,
+    desc: '【2 環咒法 · 附贈動作 · 自身】瞬間傳送至 30 呎內可見的空格。'
+  }),
+  wizardSpell({
+    id: 'w_phantasmal_force', name: '幻影力量 (Phantasmal Force)', icon: 'fa-ghost',
+    spellLevel: 2, spellSchool: 'illusion', type: 'save_status', range: 12,
+    saveStat: 'int', saveDc: 13, concentration: true,
+    applyStatus: { id: 'phantasmal_force', name: '幻影束縛', duration: 2, incapacitated: true, rooted: true },
+    desc: '【2 環幻術 · 射程 60 呎 · 專注】目標智力豁免失敗時被幻象牽制，棋戰中失能並定身 2 輪。'
+  }),
+  wizardSpell({
+    id: 'w_ray_of_enfeeblement', name: '衰弱射線 (Ray of Enfeeblement)', icon: 'fa-wand-sparkles',
+    spellLevel: 2, spellSchool: 'necromancy', type: 'attack', range: 12,
+    isRangedSpell: true, isSpellAttack: true, concentration: true, diceCount: 0, noDamage: true,
+    applyStatusOnHit: { id: 'ray_of_enfeeblement', name: '力量攻擊劣勢', duration: 2, attackDisadvantage: true },
+    desc: '【2 環死靈 · 射程 60 呎 · 專注】遠程法術攻擊命中後，目標攻擊檢定具有劣勢，持續 2 輪。'
+  }),
+  wizardSpell({
+    id: 'w_see_invisibility', name: '識破隱形 (See Invisibility)', icon: 'fa-eye',
+    spellLevel: 2, spellSchool: 'divination', type: 'buff', range: 0, targetSelfOnly: true,
+    applyStatus: { id: 'see_invisibility', name: '識破隱形', duration: 10 },
+    desc: '【2 環預言 · 自身】在戰棋中可識破隱形及以太位面的生物。'
+  }),
+  wizardSpell({
+    id: 'w_web', name: '蛛網術 (Web)', icon: 'fa-spider',
+    spellLevel: 2, spellSchool: 'conjuration', type: 'aoe_save', range: 12,
+    aoeShape: 'cube20', saveStat: 'dex', saveDc: 13, diceCount: 0,
+    concentration: true, persistentZone: 'entangle', zoneDuration: 3,
+    applyStatus: { id: 'webbed', name: '蛛網束縛', duration: 2, restrained: true, rooted: true, incomingAdvantage: true, attackDisadvantage: true, dexSaveDisadvantage: true, escapeDc: 13 },
+    desc: '【2 環咒法 · 射程 60 呎 · 20 呎立方體 · 專注】敏捷豁免失敗時受縛；蛛網區域視為困難地形。'
+  }),
+  wizardSpell({
+    id: 'w_animate_dead', name: '操縱死屍 (Animate Dead)', icon: 'fa-skull',
+    spellLevel: 3, minLevel: 5, spellSchool: 'necromancy', type: 'buff', range: 2,
+    targetSelfOrAlly: true,
+    applyStatus: { id: 'animated_dead', name: '骷髏守衛', duration: 3, acBonus: 1 },
+    desc: '【3 環死靈 · 射程 10 呎】戰棋簡化為召來骷髏守衛，為指定盟友提供 +1 AC，持續 3 輪。'
+  }),
+  wizardSpell({
+    id: 'w_blink', name: '閃現術 (Blink)', icon: 'fa-bolt',
+    spellLevel: 3, minLevel: 5, spellSchool: 'transmutation', type: 'buff',
+    range: 0, targetSelfOnly: true,
+    applyStatus: { id: 'blink', name: '閃現', duration: 3, incomingDisadvantage: true },
+    desc: '【3 環變化 · 自身】棋戰簡化為短暫閃爍位面，攻擊者對你攻擊具有劣勢，持續 3 輪。'
+  }),
+  wizardSpell({
+    id: 'w_counterspell', name: '反制法術 (Counterspell)', icon: 'fa-hand',
+    spellLevel: 3, minLevel: 5, spellSchool: 'abjuration',
+    type: 'dispel_magic', range: 12, targetEnemy: true,
+    desc: '【3 環防護 · 射程 60 呎】戰棋沒有敵方施法事件，改以主要動作移除一名敵人身上的一項法術狀態。'
+  }),
+  wizardSpell({
+    id: 'w_dispel_magic', name: '解除魔法 (Dispel Magic)', icon: 'fa-wand-magic-sparkles',
+    spellLevel: 3, minLevel: 5, spellSchool: 'abjuration',
+    type: 'dispel_magic', range: 24, targetAny: true,
+    desc: '【3 環防護 · 射程 120 呎】移除目標身上的一項魔法狀態。'
+  }),
+  wizardSpell({
+    id: 'w_fear', name: '恐懼術 (Fear)', icon: 'fa-face-grimace',
+    spellLevel: 3, minLevel: 5, spellSchool: 'illusion', type: 'aoe_save',
+    range: 6, aoeShape: 'cone30', saveStat: 'wis', saveDc: 13,
+    diceCount: 0, concentration: true,
+    applyStatus: { id: 'fear', name: '驚懼', duration: 2, frightened: true },
+    desc: '【3 環幻術 · 自身發出 30 呎錐形 · 專注】感知豁免失敗者陷入驚懼，持續 2 輪。'
+  }),
+  wizardSpell({
+    id: 'w_fireball', name: '火球術 (Fireball)', icon: 'fa-fire',
+    spellLevel: 3, minLevel: 5, spellSchool: 'evocation', type: 'aoe_save',
+    range: 30, aoeShape: 'radius20', saveStat: 'dex', saveDc: 13, halfOnSave: true,
+    diceCount: 8, diceSides: 6, dmgType: '火焰', durationText: '即時 · 20 呎半徑',
+    desc: '【3 環塑能 · 射程 150 呎 · 20 呎半徑】敏捷豁免失敗受 8d6 火焰傷害，成功減半。'
+  }),
+  wizardSpell({
+    id: 'w_haste', name: '加速術 (Haste)', icon: 'fa-forward',
+    spellLevel: 3, minLevel: 5, spellSchool: 'transmutation',
+    type: 'buff', range: 6, targetSelfOrAlly: true, concentration: true,
+    applyStatus: { id: 'haste', name: '加速', duration: 3, acBonus: 2, moveBonus: 6 },
+    desc: '【3 環變化 · 射程 30 呎 · 專注】目標 AC +2 並獲得額外移動；棋戰簡化版不額外提供攻擊動作。'
+  }),
+  wizardSpell({
+    id: 'w_hypnotic_pattern', name: '催眠圖紋 (Hypnotic Pattern)', icon: 'fa-eye',
+    spellLevel: 3, minLevel: 5, spellSchool: 'illusion', type: 'aoe_save',
+    range: 24, aoeShape: 'cube20', saveStat: 'wis', saveDc: 13,
+    diceCount: 0, concentration: true,
+    applyStatus: { id: 'hypnotic_pattern', name: '催眠：魅惑失能', duration: 2, incapacitated: true, charmed: true, rooted: true, endsOnDamage: true },
+    desc: '【3 環幻術 · 射程 120 呎 · 20 呎立方 · 專注】感知豁免失敗者受魅惑並失能 2 輪。'
+  }),
+  wizardSpell({
+    id: 'w_lightning_bolt', name: '閃電束 (Lightning Bolt)', icon: 'fa-bolt',
+    spellLevel: 3, minLevel: 5, spellSchool: 'evocation', type: 'aoe_save',
+    range: 20, aoeShape: 'line100', saveStat: 'dex', saveDc: 13,
+    halfOnSave: true, diceCount: 8, diceSides: 6, dmgType: '閃電',
+    desc: '【3 環塑能 · 自身發出 100 呎長線】敏捷豁免失敗受 8d6 閃電傷害，成功減半。'
+  }),
+  wizardSpell({
+    id: 'w_remove_curse', name: '移除詛咒 (Remove Curse)', icon: 'fa-hand-sparkles',
+    spellLevel: 3, minLevel: 5, spellSchool: 'abjuration',
+    type: 'dispel_magic', range: 1, targetSelfOrAlly: true,
+    desc: '【3 環防護 · 觸碰】移除盟友身上的一項詛咒或負面魔法狀態。'
+  }),
+  wizardSpell({
+    id: 'w_sleet_storm', name: '冰雹風暴 (Sleet Storm)', icon: 'fa-cloud-rain',
+    spellLevel: 3, minLevel: 5, spellSchool: 'conjuration', type: 'aoe_save',
+    range: 30, aoeShape: 'radius20', saveStat: 'dex', saveDc: 13, diceCount: 0,
+    concentration: true, persistentZone: 'entangle', zoneDuration: 3,
+    applyStatus: { id: 'prone', name: '倒地', duration: 1, prone: true, attackDisadvantage: true },
+    desc: '【3 環咒法 · 射程 150 呎 · 20 呎半徑 · 專注】區域視為困難地形；敏捷豁免失敗者滑倒。'
+  }),
+  wizardSpell({
+    id: 'w_slow', name: '緩慢術 (Slow)', icon: 'fa-hourglass-half',
+    spellLevel: 3, minLevel: 5, spellSchool: 'transmutation', type: 'aoe_save',
+    range: 24, aoeShape: 'cube40', saveStat: 'wis', saveDc: 13, diceCount: 0,
+    concentration: true,
+    applyStatus: { id: 'slow', name: '緩慢', duration: 3, movePenalty: 3, attackDisadvantage: true },
+    desc: '【3 環變化 · 射程 120 呎 · 40 呎立方 · 專注】感知豁免失敗者速度減半，攻擊檢定具有劣勢。'
+  }),
+  wizardSpell({
+    id: 'w_stinking_cloud', name: '臭雲術 (Stinking Cloud)', icon: 'fa-smog',
+    spellLevel: 3, minLevel: 5, spellSchool: 'conjuration', type: 'aoe_save',
+    range: 18, aoeShape: 'radius20', saveStat: 'con', saveDc: 13,
+    diceCount: 0, concentration: true,
+    applyStatus: { id: 'stinking_cloud', name: '噁心失能', duration: 2, incapacitated: true },
+    desc: '【3 環咒法 · 射程 90 呎 · 20 呎半徑 · 專注】體質豁免失敗者噁心失能 2 輪。'
+  }),
+  wizardSpell({
+    id: 'w_vampiric_touch', name: '吸血鬼之觸 (Vampiric Touch)', icon: 'fa-droplet',
+    spellLevel: 3, minLevel: 5, spellSchool: 'necromancy', type: 'attack',
+    range: 1, isSpellAttack: true, isSpell: true, concentration: true,
+    diceCount: 3, diceSides: 6, dmgType: '死靈', healOnHitFraction: 0.5,
+    desc: '【3 環死靈 · 觸碰 · 專注】近戰法術攻擊命中造成 3d6 死靈傷害，恢復所造成傷害的一半生命值。'
+  })
+];
+
+const WIZARD_LEVEL_3_SPELL_IDS = new Set([
+  'w_darkness', 'w_gust_of_wind', 'w_melf_acid_arrow', 'w_scorching_ray', 'w_shatter'
+]);
+
+export function getWizardThirdLevelSpellChoices() {
+  return WIZARD_PHB_SPELLS.filter(skill => skill.spellLevel === 3);
+}
 
 const FIGHTER_CORE_FEATURE_IDS = new Set(['f_surge', 'f_second_wind']);
 
@@ -315,7 +593,7 @@ const BATTLE_MASTER_MANEUVERS = [
   {
     id: 'f_maneuver_trip', name: '戰技：絆摔攻擊', icon: 'fa-person-falling',
     type: 'attack_save', saveStat: 'str',
-    applyStatus: { id: 'prone', name: '倒地', duration: 1, meleeAdvantage: true, rangedAttackDisadvantage: true },
+    applyStatus: { id: 'prone', name: '倒地', duration: 1, prone: true, attackDisadvantage: true },
     desc: '命中後額外造成一顆卓越骰傷害；目標力量豁免失敗則倒地。'
   },
   {
@@ -326,7 +604,7 @@ const BATTLE_MASTER_MANEUVERS = [
   {
     id: 'f_maneuver_menacing', name: '戰技：威嚇攻擊', icon: 'fa-face-angry',
     type: 'attack_save', saveStat: 'wis',
-    applyStatus: { id: 'frightened', name: '恐懼', duration: 1, attackDisadvantage: true },
+    applyStatus: { id: 'frightened', name: '恐懼', duration: 1, frightened: true },
     desc: '命中後額外造成一顆卓越骰傷害；目標感知豁免失敗則陷入恐懼。'
   },
   {
@@ -429,6 +707,29 @@ export function isCantripSkill(skill) {
   return Boolean(skill?.isCantrip);
 }
 
+export function sortSkillsBySpellLevel(skills) {
+  const sortedSkills = [...skills];
+  const spellIndexes = [];
+  const spells = [];
+
+  sortedSkills.forEach((skill, index) => {
+    if (isCantripSkill(skill) || isSpellSkill(skill)) {
+      spellIndexes.push(index);
+      spells.push(skill);
+    }
+  });
+
+  spells.sort((first, second) =>
+    (isCantripSkill(first) ? 0 : first.spellLevel) -
+    (isCantripSkill(second) ? 0 : second.spellLevel)
+  );
+  spellIndexes.forEach((index, spellIndex) => {
+    sortedSkills[index] = spells[spellIndex];
+  });
+
+  return sortedSkills;
+}
+
 export function getSpellcastingAbility(classId, subclassId = null) {
   const abilities = {
     wizard: 'int',
@@ -468,8 +769,11 @@ export function getClassSkillOptions(classId, subclassId, classSkills = [], addi
   }
   if (classId === 'wizard' || hasWizardSpellcasting) {
     const wizard = HERO_TEMPLATES.find(hero => hero.id === 'wizard');
+    options.push(...WIZARD_CANTRIPS.map(skill => ({
+      ...skill,
+      subclassSpellAccess: classId !== 'wizard'
+    })));
     if (hasWizardSpellcasting) {
-      options.push(...WIZARD_CANTRIPS.map(skill => ({ ...skill, subclassSpellAccess: true })));
       if (wizard?.basicAttack) {
         options.push({
           ...wizard.basicAttack,
@@ -486,10 +790,23 @@ export function getClassSkillOptions(classId, subclassId, classSkills = [], addi
       options.push(...(wizard?.skills || []).filter(skill => skill.spellLevel === 1)
         .map(skill => ({ ...skill, subclassSpellAccess: true })));
     }
-    options.push(...ADDITIONAL_WIZARD_SPELLS.map(skill => ({
-      ...skill,
-      subclassSpellAccess: classId !== 'wizard'
-    })));
+    options.push(...ADDITIONAL_WIZARD_SPELLS.map(skill => {
+      const { minLevel, ...wizardSpellData } = skill;
+      const wizardMinLevel = classId === 'wizard' && WIZARD_LEVEL_3_SPELL_IDS.has(skill.id)
+        ? undefined
+        : minLevel;
+      const subclassMinLevel = skill.spellLevel >= 3
+        ? 13
+        : Math.max(minLevel || 0, skill.spellLevel >= 2 ? 7 : 0) || undefined;
+      return {
+        ...wizardSpellData,
+        ...(classId === 'wizard'
+          ? wizardMinLevel ? { minLevel: wizardMinLevel } : {}
+          : subclassMinLevel ? { minLevel: subclassMinLevel } : {}),
+        subclassSpellAccess: classId !== 'wizard'
+      };
+    }));
+    if (classId === 'wizard') options.push(...WIZARD_PHB_SPELLS);
   }
   const uniqueOptions = [...new Map(options.map(skill => [
     skill.id,
@@ -549,9 +866,12 @@ export function getSubclassSpellSlots(classId, subclassId, level = 3) {
 export function getSubclassSpellValidation(classId, subclassId, spellSkills, spellLimit) {
   const cantrips = spellSkills.filter(isCantripSkill);
   const leveledSpells = spellSkills.filter(isSpellSkill);
+  const unavailableSpell = spellSkills.find(skill => skill.minLevel > 3);
+  if (unavailableSpell) return `《${unavailableSpell.name}》須達 Lv.${unavailableSpell.minLevel} 才能選擇。`;
+  if (classId === 'wizard' && cantrips.length > 3) {
+    return '法師 Lv.3 最多選擇三個戲法。';
+  }
   if (classId === 'fighter' && subclassId === 'eldritch_knight') {
-    const unavailableSpell = spellSkills.find(skill => skill.minLevel > 3);
-    if (unavailableSpell) return `《${unavailableSpell.name}》須達 Lv.${unavailableSpell.minLevel} 才能選擇。`;
     if (cantrips.length > 2) return '魔武士 Lv.3 最多選擇兩個戲法。';
     if (leveledSpells.length > spellLimit) {
       return `魔武士最多選擇 ${spellLimit} 個環階法術。`;

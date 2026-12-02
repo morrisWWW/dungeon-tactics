@@ -1,7 +1,8 @@
 /** 敵軍回合行動。 */
 import { advanceTurnIndex, applyHealToUnit, checkBattleOutcome, promptPlayerOpportunityAttack, resolveSingleAttack, triggerZoneEffectsOnUnit } from './combat.js';
+import { isIncapacitated, isProhibitedHarmfulTarget } from './conditions.js';
 import { rollDiceSet, sleep } from './dice.js';
-import { chebyshevDist, computeReachableTiles, getPathOpportunityAttackers, hasLineOfSight } from './geometry.js';
+import { canMakeFiveFootMeleeAttack, chebyshevDist, computeReachableTiles, getPathOpportunityAttackers, hasLineOfSight } from './geometry.js';
 import { battleState } from './state.js';
 import { playSfx } from '../ui/audio.js';
 import { renderAllBattleUI } from '../ui/hudView.js';
@@ -12,11 +13,12 @@ export async function runGoblinAI(goblin) {
     return;
   }
 
-  if (goblin.statuses.some(status => status.stunned)) {
+  if (isIncapacitated(goblin) &&
+    (goblin.statuses.some(status => status.stunned) || goblin.statuses.some(status => status.rooted))) {
     advanceTurnIndex();
     return;
   }
-  const incapacitated = goblin.statuses.some(status => status.incapacitated);
+  const incapacitated = isIncapacitated(goblin);
 
   battleState.isAnimating = true;
   try {
@@ -46,24 +48,29 @@ export async function runGoblinAI(goblin) {
       if (!checkBattleOutcome()) advanceTurnIndex();
       return;
     }
-    const targets = livingTargets.filter(target =>
-      !goblin.statuses.some(status => status.charmed && status.sourceUid === target.uid)
-    );
+    const targets = livingTargets.filter(target => !isProhibitedHarmfulTarget(goblin, target));
     if (targets.length === 0) {
       advanceTurnIndex();
       return;
     }
 
     const atkSpec = goblin.attack || { name: '猛擊', range: 1, atkMod: 4, diceCount: 1, diceSides: 6, dmgMod: 2, dmgType: '物理' };
+    const attackableTargets = targets.filter(target =>
+      canMakeFiveFootMeleeAttack(goblin, target, atkSpec)
+    );
+    if (attackableTargets.length === 0) {
+      advanceTurnIndex();
+      return;
+    }
 
-    targets.sort((a, b) => {
+    attackableTargets.sort((a, b) => {
       const da = chebyshevDist(goblin.x, goblin.y, a.x, a.y);
       const db = chebyshevDist(goblin.x, goblin.y, b.x, b.y);
       if (da !== db) return da - db;
       return a.hp - b.hp;
     });
 
-    let chosenTarget = targets[0];
+    let chosenTarget = attackableTargets[0];
     let inRange = chebyshevDist(goblin.x, goblin.y, chosenTarget.x, chosenTarget.y) <= atkSpec.range &&
       (atkSpec.range <= 1 || hasLineOfSight(goblin.x, goblin.y, chosenTarget.x, chosenTarget.y));
 
@@ -73,7 +80,7 @@ export async function runGoblinAI(goblin) {
       let bestScore = Infinity;
 
       for (const opt of reachable) {
-        for (const t of targets) {
+        for (const t of attackableTargets) {
           const dist = chebyshevDist(opt.x, opt.y, t.x, t.y);
           const canShoot = dist <= atkSpec.range && (atkSpec.range <= 1 || hasLineOfSight(opt.x, opt.y, t.x, t.y));
           const score = (canShoot ? 0 : 100) + dist * 10 + opt.dist * 0.2;

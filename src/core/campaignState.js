@@ -20,6 +20,7 @@ import {
   getWeaponsForClass
 } from '../data/characterOptions.js';
 import { getHeroTemplate } from './customHeroes.js';
+import { getEffectiveMaxHp } from './conditions.js';
 
 const MAX_SHORT_RESTS = 3;
 
@@ -104,7 +105,7 @@ function recoverPartyResources(member) {
 function restoreParty(percent) {
   campaignState.party.forEach(member => {
     if (member.hp > 0) {
-      member.hp = Math.min(member.maxHp, member.hp + Math.floor(member.maxHp * percent));
+      member.hp = Math.min(getEffectiveMaxHp(member), member.hp + Math.floor(member.maxHp * percent));
     }
     recoverPartyResources(member);
   });
@@ -208,6 +209,7 @@ export function startNewCampaign(
       tokenBg: hero.tokenBg,
       maxHp: hero.maxHp,
       hp: hero.maxHp,
+      exhaustion: 0,
       ac,
       hasShield: Boolean(shield),
       move: hero.move,
@@ -291,7 +293,8 @@ export function syncPartyFromBattle(battleUnits, goldReward = 0) {
     const unit = battleUnits.find(candidate => candidate.faction === 'player' && candidate.id === member.id);
     if (!unit) return;
 
-    member.hp = Math.max(1, Math.min(member.maxHp, unit.hp));
+    member.hp = Math.max(1, Math.min(getEffectiveMaxHp(unit), unit.hp));
+    member.exhaustion = unit.exhaustion || 0;
     if (unit.spellSlots) member.spellSlots = copySpellSlots(unit.spellSlots);
     if (unit.resourcePool && member.maxResourcePool !== null) {
       member.resourcePool = {
@@ -318,7 +321,8 @@ export function beginNextAct() {
   campaignState.currentNodeId = null;
   campaignState.completedNodeIds = [];
   campaignState.party.forEach(member => {
-    member.hp = member.maxHp;
+    member.exhaustion = Math.max(0, (member.exhaustion || 0) - 1);
+    member.hp = getEffectiveMaxHp(member);
     member.spellSlots = copySpellSlots(member.maxSpellSlots);
     recoverPartyResources(member);
   });

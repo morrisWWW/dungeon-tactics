@@ -1,9 +1,25 @@
 /** 距離、視線、掩體、移動範圍與法術作用幾何。 */
 import { battleState, getOccupyingUnitAt, getUnitAt, isPillar } from './state.js';
+import { hasCondition, isIncapacitated, isMovementDisabled } from './conditions.js';
 import { BOARD_SIZE } from '../data/constants.js';
 
 export function chebyshevDist(x1, y1, x2, y2) {
   return Math.max(Math.abs(x1 - x2), Math.abs(y1 - y2));
+}
+
+export function canMakeFiveFootMeleeAttack(attacker, target, attack) {
+  const isRanged = Boolean(attack?.isRangedWeapon || attack?.isRangedSpell || attack?.ranged);
+  const isMeleeAttack = Boolean(
+    attack?.isWeaponAttack ||
+    attack?.isSpellAttack ||
+    attack?.type === 'attack' ||
+    (!attack?.type && !attack?.isSpell)
+  );
+  if (!isMeleeAttack || isRanged || attack?.reachWeapon || (attack?.range || 1) > 1) return true;
+
+  return ![attacker, target].some(unit =>
+    unit?.statuses?.some(status => status.id === 'levitate')
+  );
 }
 
 export function formatMove(val) {
@@ -11,11 +27,17 @@ export function formatMove(val) {
 }
 
 export function computeReachableTiles(unit, maxMove) {
-  if (unit.statuses?.some(status => status.rooted)) return [];
+  if (isMovementDisabled(unit) || maxMove <= 0) return [];
   const bestCost = new Map();
   const parentMap = new Map();
   const queue = [{ x: unit.x, y: unit.y, cost: 0 }];
   bestCost.set(`${unit.x},${unit.y}`, 0);
+  const frightenedSources = hasCondition(unit, 'frightened')
+    ? (unit.statuses || [])
+      .filter(status => status.frightened || ['frightened', 'fear'].includes(status.id))
+      .map(status => battleState.units.find(candidate => candidate.uid === status.sourceUid))
+      .filter(Boolean)
+    : [];
 
   while (queue.length > 0) {
     queue.sort((a, b) => a.cost - b.cost);
@@ -36,6 +58,7 @@ export function computeReachableTiles(unit, maxMove) {
 
         const isDiag = dx !== 0 && dy !== 0;
         let stepCost = isDiag ? 1.5 : 1;
+        if (hasCondition(unit, 'prone')) stepCost *= 2;
         if (occupant && occupant.faction === unit.faction) {
           stepCost *= 2;
         }
@@ -44,6 +67,12 @@ export function computeReachableTiles(unit, maxMove) {
         )) {
           stepCost *= 2;
         }
+
+        const movesCloserToVisibleFearSource = frightenedSources.some(source =>
+          hasLineOfSight(curr.x, curr.y, source.x, source.y) &&
+          chebyshevDist(nx, ny, source.x, source.y) < chebyshevDist(curr.x, curr.y, source.x, source.y)
+        );
+        if (movesCloserToVisibleFearSource) continue;
 
         const nextCost = Math.round((curr.cost + stepCost) * 10) / 10;
         if (nextCost > maxMove + 1e-6) continue;
@@ -88,10 +117,11 @@ export function getPathOpportunityAttackers(mover, path) {
     battleState.units.forEach(other => {
       if (other.uid === mover.uid || other.faction === mover.faction || other.hp <= 0 || other.isDead) return;
       if (!other.hasReaction || seenUids.has(other.uid)) return;
-      if (other.statuses.some(s => s.stunned)) return;
+      if (isIncapacitated(other)) return;
 
       const attack = other.basicAttack || other.attack;
       if (attack?.isRangedWeapon || ((attack?.range || 1) > 1 && !attack?.reachWeapon)) return;
+      if (!canMakeFiveFootMeleeAttack(other, mover, attack)) return;
       const atkRange = attack?.range || 1;
 
       const wasWithinReach = chebyshevDist(from.x, from.y, other.x, other.y) <= atkRange;
@@ -161,11 +191,18 @@ export function evaluateLineAndCover(x0, y0, x1, y1) {
 
 export function getAoeShapeLabel(shape) {
   if (shape === 'cone15') return '15 呎錐形 (1➔2➔3 格扇面)';
+  if (shape === 'cone30') return '30 呎錐形 (戰棋近似)';
   if (shape === 'cube15_self') return '15 呎立方體 (3×3 鄰接)';
   if (shape === 'line30') return '30 呎直線 (6×1 格)';
+  if (shape === 'line60') return '60 呎直線 (12×1 格)';
+  if (shape === 'line100') return '100 呎直線 (20×1 格)';
   if (shape === 'radius10') return '10 呎半徑 (2-4-4-2 切角)';
-  if (shape === 'radius20') return '20 呎半徑 (4×4 格戰棋近似)';
+  if (shape === 'radius15') return '15 呎半徑 (6×6 格戰棋近似)';
+  if (shape === 'radius20') return '20 呎半徑 (8×8 格戰棋近似)';
+  if (shape === 'cube40') return '40 呎立方體 (8×8 格戰棋近似)';
   if (shape === 'cube20') return '20 呎方形 (4×4 格)';
+  if (shape === 'cube10') return '10 呎方形 (2×2 格)';
+  if (shape === 'cube5') return '5 呎方形 (1 格)';
   return '5 呎半徑 (2×2 格)';
 }
 
@@ -183,28 +220,31 @@ export function getAffectedTilesForAoe(caster, ability, tx, ty) {
   };
   const shape = ability.aoeShape;
 
-  // 1. 15 呎錐形（Burning Hands）：從施法者前方 1 格起點向外擴散 3 格深，寬度依序為 1 -> 2 -> 3 格
-  if (shape === 'cone15') {
+  // 15 呎錐形以 3 格深度，30 呎錐形以 6 格深度近似。
+  if (shape === 'cone15' || shape === 'cone30') {
     const dx = Math.sign(tx - caster.x);
     const dy = Math.sign(ty - caster.y);
     if (dx === 0 && dy === 0) return [];
-    if (dx === 0 || dy === 0) {
-      for (let step = 1; step <= 3; step++) {
-        const cx = caster.x + dx * step;
-        const cy = caster.y + dy * step;
-        const offsets = step === 1 ? [0] : step === 2 ? [0, 1] : [-1, 0, 1];
-        offsets.forEach(off => {
-          addTile(dx === 0 ? cx + off : cx, dy === 0 ? cy + off : cy);
-        });
+    const depth = shape === 'cone15' ? 3 : 6;
+    for (let step = 1; step <= depth; step++) {
+      const centerX = caster.x + dx * step;
+      const centerY = caster.y + dy * step;
+      const width = step;
+      const firstOffset = -Math.floor((width - 1) / 2);
+      for (let index = 0; index < width; index++) {
+        const offset = firstOffset + index;
+        const px = dx === 0
+          ? centerX + offset
+          : dy === 0
+            ? centerX
+            : centerX + offset * dx;
+        const py = dx === 0
+          ? centerY
+          : dy === 0
+            ? centerY + offset
+            : centerY - offset * dy;
+        if (chebyshevDist(caster.x, caster.y, px, py) <= depth) addTile(px, py);
       }
-    } else {
-      addTile(caster.x + dx, caster.y + dy);
-      addTile(caster.x + dx * 2, caster.y + dy);
-      addTile(caster.x + dx, caster.y + dy * 2);
-      addTile(caster.x + dx * 2, caster.y + dy * 2);
-      addTile(caster.x + dx * 3, caster.y + dy * 2);
-      addTile(caster.x + dx * 2, caster.y + dy * 3);
-      addTile(caster.x + dx * 3, caster.y + dy * 3);
     }
     return tiles;
   }
@@ -237,6 +277,38 @@ export function getAffectedTilesForAoe(caster, ability, tx, ty) {
     return tiles;
   }
 
+  if (shape === 'cube5') {
+    addTile(tx, ty);
+    return tiles;
+  }
+
+  if (shape === 'cube10') {
+    const startX = Math.min(tx, BOARD_SIZE - 2);
+    const startY = Math.min(ty, BOARD_SIZE - 2);
+    for (let px = startX; px < startX + 2; px++) {
+      for (let py = startY; py < startY + 2; py++) addTile(px, py);
+    }
+    return tiles;
+  }
+
+  if (shape === 'radius15') {
+    const startX = Math.max(0, Math.min(tx - 3, BOARD_SIZE - 6));
+    const startY = Math.max(0, Math.min(ty - 3, BOARD_SIZE - 6));
+    for (let px = startX; px < startX + 6; px++) {
+      for (let py = startY; py < startY + 6; py++) addTile(px, py);
+    }
+    return tiles;
+  }
+
+  if (shape === 'cube40') {
+    const startX = Math.max(0, Math.min(tx - 4, BOARD_SIZE - 8));
+    const startY = Math.max(0, Math.min(ty - 4, BOARD_SIZE - 8));
+    for (let px = startX; px < startX + 8; px++) {
+      for (let py = startY; py < startY + 8; py++) addTile(px, py);
+    }
+    return tiles;
+  }
+
   // 3. 20 呎方形 Cube（Entangle）：4×4 格區域
   if (shape === 'cube20') {
     const startX = Math.min(tx, BOARD_SIZE - 4);
@@ -250,20 +322,20 @@ export function getAffectedTilesForAoe(caster, ability, tx, ty) {
   }
 
   if (shape === 'radius20') {
-    const startX = Math.max(0, Math.min(tx - 2, BOARD_SIZE - 4));
-    const startY = Math.max(0, Math.min(ty - 2, BOARD_SIZE - 4));
-    for (let px = startX; px < startX + 4; px++) {
-      for (let py = startY; py < startY + 4; py++) addTile(px, py);
+    const startX = Math.max(0, Math.min(tx - 4, BOARD_SIZE - 8));
+    const startY = Math.max(0, Math.min(ty - 4, BOARD_SIZE - 8));
+    for (let px = startX; px < startX + 8; px++) {
+      for (let py = startY; py < startY + 8; py++) addTile(px, py);
     }
     return tiles;
   }
 
-  // 4. 30 呎直線（Aganazzar's Scorcher）：6 格長 × 1 格寬（遇石柱阻擋）
-  if (shape === 'line30') {
+  if (shape === 'line30' || shape === 'line60' || shape === 'line100') {
     const dx = Math.sign(tx - caster.x);
     const dy = Math.sign(ty - caster.y);
     if (dx === 0 && dy === 0) return [];
-    for (let step = 1; step <= 6; step++) {
+    const length = shape === 'line30' ? 6 : shape === 'line60' ? 12 : 20;
+    for (let step = 1; step <= length; step++) {
       const px = caster.x + dx * step;
       const py = caster.y + dy * step;
       if (px < 0 || px >= BOARD_SIZE || py < 0 || py >= BOARD_SIZE) break;

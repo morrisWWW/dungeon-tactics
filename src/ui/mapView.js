@@ -1,5 +1,7 @@
 import { startBattle } from '../core/combat.js';
 import { advancePartyLevel, getLevelUpSummary } from '../core/levelUp.js';
+import { getEffectiveMaxHp, getEffectiveSpeed, getUnitConditions } from '../core/conditions.js';
+import { getWizardThirdLevelSpellChoices } from '../data/classRules.js';
 import {
   addItemToBag,
   beginNextAct,
@@ -103,7 +105,8 @@ function renderPartyCards() {
   const container = document.getElementById('campaign-party');
   container.className = `grid grid-cols-1 sm:grid-cols-2 ${campaignState.partySize === 6 ? 'xl:grid-cols-3' : 'xl:grid-cols-4'} gap-3`;
   container.innerHTML = campaignState.party.map(member => {
-    const hpPercent = Math.max(0, Math.min(100, Math.round(member.hp / member.maxHp * 100)));
+    const effectiveMaxHp = getEffectiveMaxHp(member);
+    const hpPercent = Math.max(0, Math.min(100, Math.round(member.hp / effectiveMaxHp * 100)));
     const hpColor = hpPercent <= 25 ? 'bg-rose-400' : hpPercent <= 55 ? 'bg-amber-400' : 'bg-emerald-400';
     const slots = member.spellSlots
       ? Object.entries(member.spellSlots)
@@ -116,6 +119,7 @@ function renderPartyCards() {
     const equipment = Object.values(member.equipment || {}).filter(Boolean);
     const equipmentNames = equipment.map(item => escapeHtml(item.name)).join(' · ');
     const equipmentBonuses = getEquipmentBonuses(member.equipment);
+    const conditions = getUnitConditions(member);
     return `
       <article class="rounded-xl border border-slate-700 bg-slate-950/80 p-3">
         <div class="flex items-center gap-2">
@@ -126,7 +130,7 @@ function renderPartyCards() {
             <div class="truncate text-xs font-bold text-white">${member.name}</div>
             <div class="truncate text-[10px] text-slate-400">${member.className}</div>
           </div>
-          <span class="text-[11px] font-bold text-slate-200">${member.hp}/${member.maxHp}</span>
+          <span class="text-[11px] font-bold text-slate-200">${member.hp}/${effectiveMaxHp}</span>
         </div>
         <div class="h-1.5 rounded-full bg-slate-800 overflow-hidden mt-2">
           <div class="${hpColor} h-full transition-all" style="width:${hpPercent}%"></div>
@@ -134,8 +138,9 @@ function renderPartyCards() {
         <div class="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-[10px] text-slate-400">
           ${slots ? `<span><i class="fa-solid fa-wand-sparkles text-indigo-300 mr-1"></i>${slots}</span>` : ''}
           ${resource ? `<span><i class="fa-solid fa-gem text-amber-300 mr-1"></i>${resource}</span>` : ''}
+          ${conditions.map(condition => `<span class="${condition.color}"><i class="fa-solid ${condition.icon} mr-1"></i>${condition.name}${condition.level ? ` ${condition.level} 級` : ''}</span>`).join('')}
           ${equipment.length ? `<span class="w-full text-amber-200">${equipmentNames}</span>` : ''}
-          ${equipment.length ? `<span>AC ${member.ac + equipmentBonuses.acBonus} · 移動 ${member.move + equipmentBonuses.moveBonus}</span>` : ''}
+          ${equipment.length ? `<span>AC ${member.ac + equipmentBonuses.acBonus} · 移動 ${getEffectiveSpeed({ ...member, move: member.move + equipmentBonuses.moveBonus })}</span>` : ''}
         </div>
       </article>
     `;
@@ -341,7 +346,7 @@ function renderCampaignInventory() {
       return `
         <button type="button" data-use-potion="${itemId}" data-use-potion-hero="${escapeHtml(member.id)}"
           class="rounded-lg border border-emerald-500/30 bg-emerald-950/30 px-2 py-1.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-900/50 disabled:opacity-40"
-          ${stock <= 0 || member.hp >= member.maxHp ? 'disabled' : ''}>
+          ${stock <= 0 || member.hp >= getEffectiveMaxHp(member) ? 'disabled' : ''}>
           使用${escapeHtml(item.name)} ×${stock}
         </button>
       `;
@@ -431,12 +436,13 @@ function useCampaignPotionOnMap(heroId, itemId) {
     showToast('背包中沒有這種治療藥水。');
     return;
   }
-  if (member.hp >= member.maxHp) {
+  const effectiveMaxHp = getEffectiveMaxHp(member);
+  if (member.hp >= effectiveMaxHp) {
     showToast(`${member.name} 的生命值已全滿。`);
     return;
   }
   const restored = rollDiceSet(item.diceCount, item.diceSides).total + item.healBonus;
-  const actualRestored = Math.min(restored, member.maxHp - member.hp);
+  const actualRestored = Math.min(restored, effectiveMaxHp - member.hp);
   member.hp += actualRestored;
   campaignState.consumables[itemId] -= 1;
   playSfx('heal');
@@ -545,14 +551,41 @@ export function claimCampaignReward() {
     showToast('請先確認公會傳承寶庫選擇。');
     return;
   }
+  const nextLevel = node?.type === 'boss' && campaignState.act < 3
+    ? campaignState.level + 1
+    : null;
+  const wizardSpellChoices = {};
+  if (nextLevel === 5) {
+    const spellOptions = getWizardThirdLevelSpellChoices();
+    for (const [index, member] of campaignState.party.entries()) {
+      if ((member.classId || member.id) !== 'wizard' || (member.level || 3) >= 5) continue;
+      const optionText = spellOptions.map((spell, optionIndex) =>
+        `${optionIndex + 1}. ${spell.name}`
+      ).join('\n');
+      while (true) {
+        const answer = window.prompt(
+          `法師【${member.name}】升至 Lv.5，請選擇兩個不同的三環法術，輸入編號並以逗號分隔：\n${optionText}`,
+          '1, 2'
+        );
+        if (answer === null) return;
+        const selectedIndices = answer.split(/[,\s，、]+/).filter(Boolean).map(Number);
+        if (selectedIndices.length === 2 &&
+          selectedIndices.every(value => Number.isInteger(value) && value >= 1 && value <= spellOptions.length) &&
+          new Set(selectedIndices).size === 2) {
+          wizardSpellChoices[index] = selectedIndices.map(value => spellOptions[value - 1].id);
+          break;
+        }
+        showToast('請輸入兩個不同的有效法術編號，例如：1, 2。');
+      }
+    }
+  }
   syncPartyFromBattle(battleState.units, reward.gold);
   if (node) markNodeComplete(node);
   campaignState.pendingReward = null;
   if (node?.type === 'boss') {
     if (campaignState.act < 3) {
-      const nextLevel = campaignState.level + 1;
-      const levelSummary = getLevelUpSummary(campaignState.party, nextLevel);
-      advancePartyLevel(campaignState.party, nextLevel);
+      const levelSummary = getLevelUpSummary(campaignState.party, nextLevel, wizardSpellChoices);
+      advancePartyLevel(campaignState.party, nextLevel, wizardSpellChoices);
       campaignState.level = nextLevel;
       beginNextAct();
       showToast(`第 ${campaignState.act - 1} 幕完成！全隊升至 Lv.${nextLevel}，完成長休並進入第 ${campaignState.act} 幕。${levelSummary.join('；')}`);

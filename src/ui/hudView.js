@@ -11,9 +11,11 @@ import {
   useCampaignConsumable
 } from '../core/combat.js';
 import { campaignState } from '../core/campaignState.js';
+import { getEffectiveMaxHp, getEffectiveSpeed, getUnitConditions, isMovementDisabled } from '../core/conditions.js';
 import { evaluateLineAndCover, formatMove } from '../core/geometry.js';
 import { battleState, getCurrentUnit, isPillar } from '../core/state.js';
 import { CONSUMABLES } from '../data/items.js';
+import { sortSkillsBySpellLevel } from '../data/classRules.js';
 import { renderBoard } from './boardView.js';
 import { bindLongPress, openSkillDetailModal } from './modals.js';
 import { renderDifficultyButtons, renderPrepCards } from './prepView.js';
@@ -92,7 +94,7 @@ export function renderInitiativeBar() {
     pill.innerHTML = `
       <i class="fa-solid ${u.icon} ${u.faction === 'player' ? 'text-sky-300' : 'text-rose-400'}"></i>
       <span>${u.name.split(' · ')[0]}</span>
-      <span class="text-[10px] opacity-75">(${u.hp}/${u.maxHp})</span>
+      <span class="text-[10px] opacity-75">(${u.hp}/${getEffectiveMaxHp(u)})</span>
     `;
     bar.appendChild(pill);
   });
@@ -157,7 +159,7 @@ export function updateInspector(x, y) {
           <i class="fa-solid ${target.icon} mr-1"></i>${target.name}
         </span>
         <span class="text-slate-300">
-          HP <b>${target.hp}/${target.maxHp}</b>${target.tempHp ? ` (+${target.tempHp} 暫時 HP)` : ''} · AC <b>${getEffectiveAC(target)}</b>${coverText}${deathText}
+          HP <b>${target.hp}/${getEffectiveMaxHp(target)}</b>${target.tempHp ? ` (+${target.tempHp} 暫時 HP)` : ''} · AC <b>${getEffectiveAC(target)}</b>${coverText}${deathText}
         </span>
       </div>
       <div class="flex flex-wrap items-center gap-1">${statusBadges}</div>
@@ -190,9 +192,9 @@ export function renderActiveUnitPanel() {
 
   nameEl.textContent = unit.name;
   statusEl.textContent = isPlayer ? (unit.className || '冒險者') : (unit.role || '地牢敵軍');
-  statsEl.textContent = `HP: ${unit.hp}/${unit.maxHp} · AC: ${getEffectiveAC(unit)} · 先攻: ${unit.initiative}`;
+  statsEl.textContent = `HP: ${unit.hp}/${getEffectiveMaxHp(unit)} · AC: ${getEffectiveAC(unit)} · 先攻: ${unit.initiative}`;
 
-  document.getElementById('econ-move').textContent = `移動: ${formatMove(unit.remainingMove)}/${unit.move}`;
+  document.getElementById('econ-move').textContent = `移動: ${formatMove(unit.remainingMove)}/${formatMove(getEffectiveSpeed(unit))}`;
   document.getElementById('econ-action').textContent = `主要動作: ${unit.hasAction ? '可用' : '已用'}`;
   document.getElementById('econ-action').className = `px-2 py-1 rounded-lg border font-bold ${
     unit.hasAction ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300' : 'bg-slate-900 border-slate-800 text-slate-500'
@@ -224,6 +226,10 @@ export function renderActiveUnitPanel() {
   if (unit.tempHp > 0) {
     resChips.push(`<span class="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/40 text-cyan-200 font-bold">暫時 HP: ${unit.tempHp}</span>`);
   }
+  getUnitConditions(unit).forEach(condition => {
+    const level = condition.level ? ` ${condition.level} 級` : '';
+    resChips.push(`<span class="px-2 py-0.5 rounded bg-slate-950/80 border ${condition.color} font-bold"><i class="fa-solid ${condition.icon} mr-1"></i>${condition.name}${level}</span>`);
+  });
   if (unit.concentratingOn) {
     resChips.push(`<span class="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 font-bold">⚡專注中：${unit.concentratingOn.name}</span>`);
   }
@@ -338,7 +344,7 @@ export function renderActiveUnitPanel() {
     btnGrid.appendChild(powerAttackBtn);
   }
 
-  (unit.skills || []).forEach(sk => {
+  sortSkillsBySpellLevel(unit.skills || []).forEach(sk => {
     if (sk.type === 'passive' || sk.isReaction) return;
     const modeKey = `skill:${sk.id}`;
     const isAct = battleState.selectedActionMode === modeKey;
@@ -414,8 +420,9 @@ export function renderActiveUnitPanel() {
   if (escapeStatus) {
     stdActions.push({ key: 'std_escape', name: '掙脫束縛', icon: 'fa-link-slash', durationText: '力量檢定', desc: `【主要動作】進行力量檢定（DC ${escapeStatus.escapeDc}）以掙脫束縛。` });
   }
-  if (unit.statuses.some(status => status.id === 'prone' || status.prone)) {
-    stdActions.push({ key: 'std_stand', name: '站起身', icon: 'fa-person-rays', durationText: `消耗 ${Math.ceil(unit.move / 2)} 格移動`, desc: `【移動的一部分】消耗一半速度（${Math.ceil(unit.move / 2)} 格）站起身。` });
+  if (unit.hp > 0 && !isMovementDisabled(unit) && getUnitConditions(unit).some(condition => condition.id === 'prone')) {
+    const standCost = Math.ceil(getEffectiveSpeed(unit) / 2);
+    stdActions.push({ key: 'std_stand', name: '站起身', icon: 'fa-person-rays', durationText: `消耗 ${standCost} 格移動`, desc: `【移動的一部分】消耗一半速度（${standCost} 格）站起身。` });
   }
   stdActions.forEach(sa => {
     const saBtn = document.createElement('button');

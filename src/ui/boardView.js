@@ -1,7 +1,8 @@
 /** 16×16 棋盤渲染、範圍預覽與格子點擊。 */
 import { beginActionUndoCapture, checkBattleOutcome, endCurrentUnitTurn, executePlayerAbilityOnTile, finishActionUndoCapture, finishPlayerStep, resolveSingleAttack, selectActionMode, triggerZoneEffectsOnUnit } from '../core/combat.js';
 import { sleep } from '../core/dice.js';
-import { chebyshevDist, getAffectedTilesForAoe, getPathOpportunityAttackers, hasLineOfSight } from '../core/geometry.js';
+import { getEffectiveMaxHp, getUnitConditions } from '../core/conditions.js';
+import { canMakeFiveFootMeleeAttack, chebyshevDist, getAffectedTilesForAoe, getPathOpportunityAttackers, hasLineOfSight } from '../core/geometry.js';
 import { battleState, getCurrentUnit, getUnitAt, isPillar } from '../core/state.js';
 import { BOARD_SIZE } from '../data/constants.js';
 import { CONSUMABLES } from '../data/items.js';
@@ -14,6 +15,14 @@ const ATTACK_SKILL_TYPES = new Set([
   'spiritual_weapon', 'wolf_bite', 'monk_flurry', 'twinned_attack',
   'divine_smite', 'shadow_strike', 'hex_curse'
 ]);
+const ZONE_VISUALS = {
+  moonbeam: ['zone-moonbeam', 'fa-moon', 'text-sky-200'],
+  entangle: ['zone-entangle', 'fa-seedling', 'text-emerald-300'],
+  darkness: ['zone-darkness', 'fa-moon', 'text-violet-200'],
+  fog_cloud: ['zone-fog-cloud', 'fa-cloud', 'text-slate-200'],
+  cloud_daggers: ['zone-cloud-daggers', 'fa-dagger', 'text-rose-200'],
+  flaming_sphere: ['zone-flaming-sphere', 'fa-fire', 'text-orange-200']
+};
 
 function getAttackRangeTiles(unit) {
   const mode = battleState.selectedActionMode;
@@ -28,17 +37,21 @@ function getAttackRangeTiles(unit) {
   } else {
     return new Set();
   }
-  if (!attack) return new Set();
+  if (!attack || attack.aoeShape ||
+    ['aoe_save', 'aoe_buff', 'aoe_attack'].includes(attack.type)) return new Set();
 
   const range = attack.range ?? 1;
   const ignoresLineOfSight = range <= 1 || attack.ignoreCover ||
     attack.type === 'aoe_attack' ||
-    ['cone15', 'cube15_self', 'line30'].includes(attack.aoeShape);
+    ['cone15', 'cone30', 'cube15_self', 'line30', 'line60', 'line100'].includes(attack.aoeShape);
   const tiles = new Set();
   for (let x = 0; x < BOARD_SIZE; x++) {
     for (let y = 0; y < BOARD_SIZE; y++) {
       if (x === unit.x && y === unit.y) continue;
       if (chebyshevDist(unit.x, unit.y, x, y) > range) continue;
+      const target = getUnitAt(x, y);
+      if (target && !canMakeFiveFootMeleeAttack(unit, target, attack)) continue;
+      if (!target && !canMakeFiveFootMeleeAttack(unit, null, attack)) continue;
       if (!ignoresLineOfSight && !hasLineOfSight(unit.x, unit.y, x, y)) continue;
       tiles.add(`${x},${y}`);
     }
@@ -192,17 +205,18 @@ export function renderBoard() {
         isAlt ? 'bg-slate-900/80' : 'bg-slate-950/80'
       }`;
 
-      const zoneOnTile = battleState.activeZones.find(z => z.tiles.some(pt => pt.x === x && pt.y === y));
-      let zoneOverlayHtml = '';
-      if (zoneOnTile) {
-        if (zoneOnTile.type === 'moonbeam') {
-          tile.classList.add('zone-moonbeam');
-          zoneOverlayHtml = `<i class="fa-solid fa-moon text-[8px] text-sky-200/80 absolute bottom-0.5 left-0.5 pointer-events-none"></i>`;
-        } else if (zoneOnTile.type === 'entangle') {
-          tile.classList.add('zone-entangle');
-          zoneOverlayHtml = `<i class="fa-solid fa-seedling text-[8px] text-emerald-300/80 absolute bottom-0.5 left-0.5 pointer-events-none"></i>`;
-        }
-      }
+      const zonesOnTile = battleState.activeZones.filter(zone =>
+        zone.tiles.some(pt => pt.x === x && pt.y === y)
+      );
+      const zoneOverlayHtml = zonesOnTile.map(zone => {
+        const visual = ZONE_VISUALS[zone.type];
+        if (!visual) return '';
+        tile.classList.add(visual[0]);
+        return `<i class="fa-solid ${visual[1]} ${visual[2]} text-[8px] pointer-events-none"></i>`;
+      }).join('');
+      const zoneIconsHtml = zoneOverlayHtml
+        ? `<span class="absolute bottom-0.5 left-0.5 z-20 flex gap-0.5 pointer-events-none">${zoneOverlayHtml}</span>`
+        : '';
 
       if (battleState.reachableTiles.some(t => t.x === x && t.y === y)) {
         tile.classList.add('tile-move');
@@ -226,19 +240,35 @@ export function renderBoard() {
         if (unit) {
           const isTurn = currUnit && currUnit.uid === unit.uid;
           const isDowned = unit.faction === 'player' && unit.hp <= 0;
-          const hpPct = Math.max(0, Math.min(100, Math.round((unit.hp / unit.maxHp) * 100)));
+          const conditions = getUnitConditions(unit);
+          const hpPct = Math.max(0, Math.min(100, Math.round((unit.hp / getEffectiveMaxHp(unit)) * 100)));
           const tokenBg = unit.faction === 'player'
             ? (unit.tokenBg || 'from-sky-600 to-blue-900 border-sky-300')
             : (unit.isBoss ? 'from-rose-700 to-red-950 border-amber-300' : 'from-rose-600 to-rose-900 border-rose-300');
-          const statusAura = isTurn ? 'ring-2 ring-amber-300 scale-105' : getUnitStatusAuraClass(unit);
+          const isLevitating = unit.statuses.some(status => status.id === 'levitate');
+          const statusAura = isTurn ? 'ring-2 ring-amber-300 scale-105' : isLevitating
+            ? 'ring-2 ring-sky-300 shadow-[0_0_10px_rgba(125,211,252,0.8)]'
+            : getUnitStatusAuraClass(unit);
+          const isInvisible = unit.statuses.some(status => status.id === 'invisibility');
           const statusCount = unit.statuses.length;
           const statusBadgeHtml = statusCount > 0
             ? `<span class="absolute -top-1 -right-1 px-1 rounded-full bg-slate-950 border border-amber-300 text-[8px] font-black text-amber-200 leading-tight">${statusCount}</span>`
             : '';
+          const conditionIcons = conditions.slice(0, 3).map(condition =>
+            `<span class="w-3 h-3 rounded-full bg-slate-950/95 border ${condition.color} flex items-center justify-center" title="${condition.name}${condition.level ? ` ${condition.level} 級` : ''}"><i class="fa-solid ${condition.icon} text-[6px]"></i></span>`
+          ).join('');
+          const extraConditions = conditions.length > 3
+            ? `<span class="w-3 h-3 rounded-full bg-slate-950 border border-slate-500 text-[6px] text-white flex items-center justify-center">+${conditions.length - 3}</span>`
+            : '';
+          tile.title = conditions.length
+            ? `${unit.name}：${conditions.map(condition => `${condition.name}${condition.level ? ` ${condition.level} 級` : ''}`).join('、')}`
+            : unit.name;
 
-          tile.innerHTML = `${zoneOverlayHtml}
-            <div class="w-[82%] h-[82%] rounded-lg bg-gradient-to-br ${tokenBg} border ${statusAura} ${isDowned ? 'opacity-65 rotate-12' : ''} flex flex-col items-center justify-center text-white shadow relative pointer-events-none">
+          tile.innerHTML = `${zoneIconsHtml}
+            <div class="w-[82%] h-[82%] rounded-lg bg-gradient-to-br ${tokenBg} border ${statusAura} ${isDowned ? 'opacity-65 rotate-12' : isInvisible ? 'opacity-35' : ''} ${isLevitating ? '-translate-y-2' : ''} flex flex-col items-center justify-center text-white shadow relative pointer-events-none">
+              ${conditions.length ? `<span class="absolute -top-1 -left-1 flex gap-px">${conditionIcons}${extraConditions}</span>` : ''}
               ${statusBadgeHtml}
+              ${isLevitating ? '<span class="absolute -top-2 left-1/2 -translate-x-1/2 rounded bg-sky-950 px-1 text-[7px] font-bold text-sky-200">↑10呎</span>' : ''}
               <i class="fa-solid ${unit.icon} text-[11px] sm:text-sm"></i>
               <div class="w-[85%] h-1 bg-black/70 rounded-full overflow-hidden mt-0.5">
                 <div class="h-full ${unit.faction === 'player' ? 'bg-emerald-400' : 'bg-rose-400'}" style="width:${hpPct}%"></div>
@@ -246,7 +276,7 @@ export function renderBoard() {
             </div>
           `;
         } else {
-          tile.innerHTML = zoneOverlayHtml;
+          tile.innerHTML = zoneIconsHtml;
         }
       }
 

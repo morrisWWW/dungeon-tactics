@@ -1,9 +1,10 @@
 /** 動作經濟、攻擊、豁免、傷害與玩家技能結算。 */
 import { runGoblinAI } from './ai.js';
 import { campaignState } from './campaignState.js';
+import { getEffectiveMaxHp, getEffectiveSpeed, hasCondition, isIncapacitated, isMovementDisabled, isProhibitedHarmfulTarget } from './conditions.js';
 import { getDiceRollCount, rollDiceSet, rollDie } from './dice.js';
 import { getLevelCombatBonuses, getLevelUpSkills, getLevelUpSummary } from './levelUp.js';
-import { chebyshevDist, computeReachableTiles, evaluateLineAndCover, formatMove, getAffectedTilesForAoe, getAoeShapeLabel, hasLineOfSight } from './geometry.js';
+import { canMakeFiveFootMeleeAttack, chebyshevDist, computeReachableTiles, evaluateLineAndCover, formatMove, getAffectedTilesForAoe, getAoeShapeLabel, hasLineOfSight } from './geometry.js';
 import { battleState, getCurrentUnit, getOccupyingUnitAt, getUnitAt, isPillar, prepState } from './state.js';
 import { BOARD_SIZE, DIFFICULTY_PRESETS, PILLAR_PRESETS } from '../data/constants.js';
 import {
@@ -32,10 +33,41 @@ function getClassId(unit) {
   return unit.classId || unit.id;
 }
 
+function applyProneCondition(unit) {
+  if (!unit || (unit.faction === 'player' && unit.hp <= 0) ||
+    (unit.statuses || []).some(status => ['prone', 'grease_prone'].includes(status.id))) return;
+  unit.statuses.push({
+    id: 'prone',
+    name: '倒地',
+    duration: 99,
+    prone: true,
+    attackDisadvantage: true
+  });
+}
+
+function hasVisibleFrightener(unit) {
+  if (!hasCondition(unit, 'frightened')) return false;
+  return (unit.statuses || []).some(status => {
+    if (!status.frightened && !['frightened', 'fear'].includes(status.id)) return false;
+    const source = battleState.units.find(candidate => candidate.uid === status.sourceUid);
+    return source && !source.isDead && source.hp > 0 &&
+      hasLineOfSight(unit.x, unit.y, source.x, source.y);
+  });
+}
+
+function rollAbilityCheckD20(unit, label) {
+  const first = rollD20ForUnit(unit, label);
+  const hasDisadvantage = (unit.exhaustion || 0) >= 1 ||
+    hasCondition(unit, 'poisoned') ||
+    hasVisibleFrightener(unit) ||
+    (unit.statuses || []).some(status => status.abilityCheckDisadvantage);
+  return hasDisadvantage ? Math.min(first, rollD20ForUnit(unit, label)) : first;
+}
+
 function getAvailableManeuverReaction(unit, skillId) {
   const skill = unit?.skills?.find(candidate => candidate.id === skillId);
   const cost = skill?.diceCost || 1;
-  return skill && unit.hasReaction && unit.resourcePool?.current >= cost ? skill : null;
+  return skill && unit.hasReaction && !isIncapacitated(unit) && unit.resourcePool?.current >= cost ? skill : null;
 }
 
 function spendManeuverReaction(unit, skill) {
@@ -83,7 +115,7 @@ function getManeuveringAllies(unit) {
   return battleState.units.filter(ally =>
     ally.faction === unit.faction && ally.uid !== unit.uid &&
     !ally.isDead && ally.hp > 0 && ally.hasReaction &&
-    !ally.statuses.some(status => status.incapacitated) &&
+    !isIncapacitated(ally) &&
     computeReachableTiles(ally, Math.floor(ally.move / 2)).length > 0
   );
 }
@@ -92,6 +124,7 @@ function getSweepingAttackTargets(unit, primaryX, primaryY, reach) {
   return battleState.units
     .filter(target =>
       target.faction !== unit.faction && target.hp > 0 && !target.isDead &&
+      !isProhibitedHarmfulTarget(unit, target) &&
       chebyshevDist(primaryX, primaryY, target.x, target.y) <= 1 &&
       chebyshevDist(unit.x, unit.y, target.x, target.y) <= reach
     )
@@ -390,9 +423,18 @@ export function advanceTurnIndex() {
     rageStatus.rageJustStarted = false;
   } else if (rageStatus &&
     !endingUnit.rageAttackedThisTurn && !endingUnit.rageTookDamageThisTurn) {
-    if (rageStatus.frenzied) endingUnit.exhaustion = Math.min(6, (endingUnit.exhaustion || 0) + 1);
+    if (rageStatus.frenzied) {
+      endingUnit.exhaustion = Math.min(6, (endingUnit.exhaustion || 0) + 1);
+      endingUnit.hp = Math.min(endingUnit.hp, getEffectiveMaxHp(endingUnit));
+      if (endingUnit.exhaustion >= 6) {
+        endingUnit.hp = 0;
+        endingUnit.isDead = true;
+        addCombatLog(`<span class="text-rose-500 font-black">⚰️【${endingUnit.name}】</span>力竭達到第 6 級，死亡！`, 'border-rose-600 bg-rose-950/50');
+      }
+    }
     endingUnit.statuses = endingUnit.statuses.filter(status => status.id !== 'raging');
   }
+  if (checkBattleOutcome()) return;
   battleState.turnIndex++;
   if (battleState.turnIndex >= battleState.units.length) {
     battleState.turnIndex = 0;
@@ -531,12 +573,16 @@ export function checkBattleOutcome() {
 function resolveRepeatSaves(unit) {
   if (unit.hp <= 0 || unit.isDead) return;
   unit.statuses.filter(status => status.repeatSave).forEach(status => {
-    const die = rollD20ForUnit(unit, '重複豁免');
+    const firstDie = rollD20ForUnit(unit, '重複豁免');
+    const die = (unit.exhaustion || 0) >= 3
+      ? Math.min(firstDie, rollD20ForUnit(unit, '重複豁免'))
+      : firstDie;
     const statMod = unit.stats?.[status.repeatSave] || 0;
     const blessVal = unit.statuses.some(current => current.blessDice) ? rollDie(4) : 0;
     const total = die + statMod + blessVal;
     if (total >= status.saveDc) {
       unit.statuses = unit.statuses.filter(current => current !== status);
+      if (status.prone) applyProneCondition(unit);
       const caster = battleState.units.find(candidate => candidate.uid === status.sourceUid);
       if (caster) endConcentration(caster);
       addCombatLog(
@@ -557,6 +603,47 @@ export function triggerZoneEffectsOnUnit(unit, triggerLabel = '處於領域中')
   if (!unit || unit.isDead || unit.hp <= 0 || !battleState.activeZones.length) return;
   const zonesHere = battleState.activeZones.filter(z => z.tiles.some(pt => pt.x === unit.x && pt.y === unit.y));
   for (const z of zonesHere) {
+    if (z.type === 'darkness' || z.type === 'fog_cloud') {
+      const alreadyBlinded = unit.statuses.some(status =>
+        status.id === z.type && status.sourceUid === z.casterUid
+      );
+      if (!alreadyBlinded) {
+        unit.statuses.push({
+          id: z.type,
+          name: z.name,
+          duration: 1,
+          blinded: true,
+          sourceUid: z.casterUid
+        });
+      }
+      continue;
+    }
+    if (['cloud_daggers', 'flaming_sphere'].includes(z.type)) {
+      if (z.triggeredThisRound?.[unit.uid] === battleState.round) continue;
+      z.triggeredThisRound ||= {};
+      z.triggeredThisRound[unit.uid] = battleState.round;
+      const caster = battleState.units.find(candidate => candidate.uid === z.casterUid) ||
+        { uid: z.casterUid, name: z.casterName, faction: unit.faction === 'player' ? 'enemy' : 'player' };
+      if (z.type === 'cloud_daggers') {
+        const damage = rollDiceSet(z.diceCount || 4, z.diceSides || 4).total;
+        applyDamageToUnit(caster, unit, damage, z.dmgType || '揮砍', false, `《${z.name}》`);
+        addCombatLog(
+          `<span class="text-purple-300 font-bold">🗡️【${unit.name}】</span>${triggerLabel}受到《${z.name}》造成 ${damage} 點傷害。`,
+          'border-purple-400 bg-slate-900/75'
+        );
+      } else {
+        applySavingEffectOnTarget(caster, unit, {
+          name: z.name,
+          saveStat: z.saveStat || 'dex',
+          saveDc: z.saveDc || 13,
+          diceCount: z.diceCount || 2,
+          diceSides: z.diceSides || 6,
+          dmgType: z.dmgType || '火焰',
+          halfOnSave: true
+        });
+      }
+      continue;
+    }
     if (z.type === 'moonbeam') {
       if (z.triggeredThisRound?.[unit.uid] === battleState.round) continue;
       z.triggeredThisRound ||= {};
@@ -604,13 +691,23 @@ export function startUnitTurn() {
   unit.hasTakenTurnThisCombat = true;
   battleState.multiSelectState = null;
 
-  unit.statuses.forEach(s => { if (typeof s.duration === 'number') s.duration -= 1; });
+  const expiringProne = unit.statuses.some(status =>
+    status.prone && !['prone', 'grease_prone'].includes(status.id) &&
+    typeof status.duration === 'number' && status.duration <= 1
+  );
+  unit.statuses.forEach(status => {
+    if (typeof status.duration === 'number' && !['prone', 'grease_prone'].includes(status.id)) {
+      status.duration -= 1;
+    }
+  });
   unit.statuses = unit.statuses.filter(s => typeof s.duration !== 'number' || s.duration > 0);
-  if (unit.statuses.some(status => status.incapacitated)) {
+  if (expiringProne) applyProneCondition(unit);
+  unit.remainingMove = getEffectiveSpeed(unit);
+  if (isIncapacitated(unit)) {
     unit.hasAction = false;
     unit.hasBonusAction = false;
   }
-  if (unit.statuses.some(status => status.incapacitated || status.noReactions)) {
+  if (isIncapacitated(unit) || unit.statuses.some(status => status.noReactions)) {
     unit.hasReaction = false;
   }
 
@@ -655,11 +752,15 @@ export function startUnitTurn() {
       return;
     }
 
-    const dsDie = rollD20ForUnit(unit, '死亡豁免');
+    const firstDeathDie = rollD20ForUnit(unit, '死亡豁免');
+    const dsDie = (unit.exhaustion || 0) >= 3
+      ? Math.min(firstDeathDie, rollD20ForUnit(unit, '死亡豁免'))
+      : firstDeathDie;
     const total = dsDie;
 
     if (dsDie === 20) {
       unit.hp = 1;
+      applyProneCondition(unit);
       unit.deathSaves = { success: 0, failure: 0 };
       unit.isStabilized = false;
       playSfx('heal');
@@ -701,7 +802,10 @@ export function startUnitTurn() {
     return;
   }
 
-  if (unit.statuses.some(s => s.stunned)) {
+  if (hasCondition(unit, 'paralyzed') ||
+    hasCondition(unit, 'stunned') ||
+    hasCondition(unit, 'petrified') ||
+    hasCondition(unit, 'unconscious')) {
     addCombatLog(`<span class="text-purple-300 font-bold">💫【${unit.name}】</span>受控制狀態影響，本回合無法行動。`, 'border-purple-500 bg-slate-900/75');
     renderAllBattleUI();
     setTimeout(() => {
@@ -883,6 +987,7 @@ export function startBattle() {
       y: spawn.y,
       hp: campaignMember?.hp ?? tpl.maxHp,
       maxHp: campaignMember?.maxHp ?? tpl.maxHp,
+      exhaustion: campaignMember?.exhaustion ?? tpl.exhaustion ?? 0,
       ac: campaignMember?.ac ?? calculateArmorClass(
         classId, levelStats, armorId, shield?.id || '', subclassId,
         fighterStyle === 'defense'
@@ -915,7 +1020,10 @@ export function startBattle() {
         : getSubclassResourcePool(classId, subclassId) ||
           (tpl.resourcePool ? { ...tpl.resourcePool } : null),
       skills,
-      initiative: rollD20ForUnit(tpl, '先攻') + (levelStats.dex || 0) + (tpl.initiativeBonus || 0)
+      initiative: rollAbilityCheckD20({
+        ...tpl,
+        exhaustion: campaignMember?.exhaustion ?? tpl.exhaustion ?? 0
+      }, '先攻') + (levelStats.dex || 0) + (tpl.initiativeBonus || 0)
     });
   });
 
@@ -950,6 +1058,13 @@ export function startBattle() {
     });
   });
 
+  units.forEach(unit => {
+    unit.hp = Math.min(unit.hp, getEffectiveMaxHp(unit));
+    if ((unit.exhaustion || 0) >= 6) {
+      unit.hp = 0;
+      unit.isDead = true;
+    }
+  });
   units.sort((a, b) => b.initiative - a.initiative);
 
   battleState.active = true;
@@ -977,7 +1092,7 @@ export function startBattle() {
     'border-amber-400 bg-amber-950/25'
   );
 
-  startUnitTurn();
+  if (!checkBattleOutcome()) startUnitTurn();
 }
 
 /* =====================================================================
@@ -986,6 +1101,7 @@ export function startBattle() {
 export function canUseSkill(unit, skill) {
   if (!unit || !skill) return false;
   if (skill.type === 'passive') return false;
+  if (isIncapacitated(unit)) return false;
   if (skill.isReaction && !unit.hasReaction) return false;
   if (skill.type === 'action_surge' && unit.hasAction) return false;
   if (skill.requiresAttackAction && !unit.attackActionUsedThisTurn) return false;
@@ -1042,7 +1158,7 @@ export function canUseCampaignConsumable(unit, itemId) {
   if (!unit || !item || !battleState.active || unit.faction !== 'player') return false;
   if (!campaignState.isCampaignMode || !campaignState.party.length ||
     (campaignState.consumables[itemId] || 0) <= 0) return false;
-  if (item.action === 'bonus') return unit.hasBonusAction && unit.hp < unit.maxHp;
+  if (item.action === 'bonus') return unit.hasBonusAction && unit.hp < getEffectiveMaxHp(unit);
   return unit.hasAction && !unit.bonusActionSpellCastThisTurn && !unit.leveledSpellCastThisTurn;
 }
 
@@ -1084,17 +1200,21 @@ export function useCampaignConsumable(itemId) {
 export function computeValidTargetTiles(unit, mode) {
   if (!unit) return [];
   const tiles = [];
+  const canHarmTarget = target => !isProhibitedHarmfulTarget(unit, target);
 
   if (mode === 'move') return [];
 
   if (mode === 'basic' || mode === 'extra_attack' || mode === 'offhand_attack') {
     const atk = mode === 'offhand_attack' ? unit.offhandAttack : unit.basicAttack;
     if (!atk) return [];
+    if (mode === 'basic' && !unit.hasAction) return [];
     if (mode === 'offhand_attack' && (!unit.offhandAttackPending || !unit.hasBonusAction)) return [];
     for (let x = 0; x < BOARD_SIZE; x++) {
       for (let y = 0; y < BOARD_SIZE; y++) {
         const target = getUnitAt(x, y);
         if (!target || target.faction === unit.faction) continue;
+        if (!canHarmTarget(target)) continue;
+        if (!canMakeFiveFootMeleeAttack(unit, target, atk)) continue;
         if (chebyshevDist(unit.x, unit.y, x, y) <= atk.range) {
           if (atk.range <= 1 || atk.ignoreCover || hasLineOfSight(unit.x, unit.y, x, y)) {
             tiles.push({ x, y });
@@ -1111,6 +1231,7 @@ export function computeValidTargetTiles(unit, mode) {
     for (let x = 0; x < BOARD_SIZE; x++) {
       for (let y = 0; y < BOARD_SIZE; y++) {
         if (chebyshevDist(unit.x, unit.y, x, y) <= item.range && hasLineOfSight(unit.x, unit.y, x, y)) {
+          if (getUnitAt(x, y) && !canHarmTarget(getUnitAt(x, y))) continue;
           tiles.push({ x, y });
         }
       }
@@ -1129,6 +1250,7 @@ export function computeValidTargetTiles(unit, mode) {
         candidate.uid === unit.lastAttackHitTargetUid && candidate.hp > 0 && !candidate.isDead
       );
       return target && chebyshevDist(unit.x, unit.y, target.x, target.y) <= skill.range
+        && canHarmTarget(target)
         ? [{ x: target.x, y: target.y }]
         : [];
     }
@@ -1160,6 +1282,21 @@ export function computeValidTargetTiles(unit, mode) {
         .map(ally => ({ x: ally.x, y: ally.y }));
     }
 
+    if (skill.type === 'dispel_magic') {
+      return battleState.units
+        .filter(target => {
+          if (target.isDead || target.hp <= 0) return false;
+          if (skill.targetEnemy && !canHarmTarget(target)) return false;
+          if (skill.targetEnemy && target.faction === unit.faction) return false;
+          if (skill.targetSelfOrAlly && target.faction !== unit.faction) return false;
+          if (!skill.targetAny && !skill.targetEnemy && !skill.targetSelfOrAlly &&
+            target.faction !== unit.faction) return false;
+          return chebyshevDist(unit.x, unit.y, target.x, target.y) <= skill.range &&
+            (target.uid === unit.uid || hasLineOfSight(unit.x, unit.y, target.x, target.y));
+        })
+        .map(target => ({ x: target.x, y: target.y }));
+    }
+
     if (skill.maneuverAllyMove && battleState.multiSelectState?.skillId === skillId) {
       if (battleState.multiSelectState.phase === 'ally') {
         return getManeuveringAllies(unit).map(ally => ({ x: ally.x, y: ally.y }));
@@ -1184,7 +1321,7 @@ export function computeValidTargetTiles(unit, mode) {
         for (let y = 0; y < BOARD_SIZE; y++) {
           if (chebyshevDist(unit.x, unit.y, x, y) > skill.range) continue;
           const hero = battleState.units.find(u => u.faction === 'player' && !u.isDead && u.x === x && u.y === y);
-          if (hero && hero.hp < hero.maxHp) {
+          if (hero && hero.hp < getEffectiveMaxHp(hero)) {
             tiles.push({ x, y });
           }
         }
@@ -1217,13 +1354,14 @@ export function computeValidTargetTiles(unit, mode) {
         const ally = battleState.units.find(candidate => candidate.uid === selectedAllyUid);
         const allyAttack = ally?.basicAttack;
         if (!ally || ally.faction !== unit.faction || !ally.hasReaction ||
-          ally.statuses.some(status => status.incapacitated) ||
+          isIncapacitated(ally) ||
           !allyAttack || allyAttack.type !== 'attack' || allyAttack.isSpell ||
           allyAttack.isRangedSpell || allyAttack.isRangedWeapon || (allyAttack.range || 1) > 1) {
           return [];
         }
         return battleState.units
-          .filter(target => target.faction !== unit.faction && !target.isDead && target.hp > 0)
+          .filter(target => target.faction !== unit.faction && !target.isDead && target.hp > 0 && canHarmTarget(target))
+          .filter(target => canMakeFiveFootMeleeAttack(ally, target, allyAttack))
           .filter(target => chebyshevDist(ally.x, ally.y, target.x, target.y) <= (allyAttack.range || 1))
           .map(target => ({ x: target.x, y: target.y }));
       }
@@ -1232,12 +1370,13 @@ export function computeValidTargetTiles(unit, mode) {
         .filter(ally =>
           ally.faction === unit.faction && ally.uid !== unit.uid &&
           !ally.isDead && ally.hp > 0 && ally.hasReaction &&
-          !ally.statuses.some(status => status.incapacitated) &&
+          !isIncapacitated(ally) &&
           ally.basicAttack?.type === 'attack' && !ally.basicAttack.isSpell &&
           !ally.basicAttack.isRangedSpell && !ally.basicAttack.isRangedWeapon &&
           (ally.basicAttack.range || 1) <= 1 &&
           battleState.units.some(target =>
-            target.faction !== unit.faction && !target.isDead && target.hp > 0 &&
+            target.faction !== unit.faction && !target.isDead && target.hp > 0 && canHarmTarget(target) &&
+            canMakeFiveFootMeleeAttack(ally, target, ally.basicAttack) &&
             chebyshevDist(ally.x, ally.y, target.x, target.y) <= (ally.basicAttack.range || 1)
           ) &&
           chebyshevDist(unit.x, unit.y, ally.x, ally.y) <= skill.range &&
@@ -1250,7 +1389,8 @@ export function computeValidTargetTiles(unit, mode) {
       for (let x = 0; x < BOARD_SIZE; x++) {
         for (let y = 0; y < BOARD_SIZE; y++) {
           const target = getUnitAt(x, y);
-          if (target && target.faction !== unit.faction && chebyshevDist(unit.x, unit.y, x, y) <= skill.range) {
+          if (target && target.faction !== unit.faction && canHarmTarget(target) &&
+            chebyshevDist(unit.x, unit.y, x, y) <= skill.range) {
             tiles.push({ x, y });
           }
         }
@@ -1261,13 +1401,17 @@ export function computeValidTargetTiles(unit, mode) {
     if (skill.type === 'buff') {
       for (let x = 0; x < BOARD_SIZE; x++) {
         for (let y = 0; y < BOARD_SIZE; y++) {
-          const ally = getUnitAt(x, y);
-          if (!ally || ally.faction !== unit.faction) continue;
-          if (skill.targetOtherOnly && ally.uid === unit.uid) continue;
-          if (skill.targetSelfOnly && ally.uid !== unit.uid) continue;
-          if (skill.targetSelfOrAlly && ally.uid !== unit.uid && chebyshevDist(unit.x, unit.y, x, y) > skill.range) continue;
-          if (!skill.targetSelfOnly && !skill.targetSelfOrAlly && chebyshevDist(unit.x, unit.y, x, y) > skill.range) continue;
-          if (ally.uid !== unit.uid && skill.requiresLineOfSight !== false && !hasLineOfSight(unit.x, unit.y, x, y)) continue;
+          const target = getUnitAt(x, y);
+          if (!target) continue;
+          if (skill.targetSelfOrEnemy) {
+            if (target.uid !== unit.uid && target.faction === unit.faction) continue;
+          } else if (target.faction !== unit.faction) continue;
+          if (skill.targetOtherOnly && target.uid === unit.uid) continue;
+          if (skill.targetSelfOnly && target.uid !== unit.uid) continue;
+          if (!skill.targetSelfOnly && target.uid !== unit.uid &&
+            chebyshevDist(unit.x, unit.y, x, y) > skill.range) continue;
+          if (target.uid !== unit.uid && skill.requiresLineOfSight !== false &&
+            !hasLineOfSight(unit.x, unit.y, x, y)) continue;
           tiles.push({ x, y });
         }
       }
@@ -1277,9 +1421,13 @@ export function computeValidTargetTiles(unit, mode) {
     if (skill.type === 'aoe_save' || skill.type === 'aoe_buff') {
       for (let x = 0; x < BOARD_SIZE; x++) {
         for (let y = 0; y < BOARD_SIZE; y++) {
-          if (x === unit.x && y === unit.y && (skill.aoeShape === 'cone15' || skill.aoeShape === 'cube15_self' || skill.aoeShape === 'line30')) continue;
+          if (getUnitAt(x, y) && !canHarmTarget(getUnitAt(x, y))) continue;
+          if (x === unit.x && y === unit.y &&
+            ['cone15', 'cone30', 'cube15_self', 'line30', 'line60', 'line100'].includes(skill.aoeShape)) continue;
           if (chebyshevDist(unit.x, unit.y, x, y) <= skill.range) {
-            if (skill.range <= 1 || skill.ignoreCover || skill.aoeShape === 'cone15' || skill.aoeShape === 'cube15_self' || skill.aoeShape === 'line30' || hasLineOfSight(unit.x, unit.y, x, y)) {
+            if (skill.range <= 1 || skill.ignoreCover ||
+              ['cone15', 'cone30', 'cube15_self', 'line30', 'line60', 'line100'].includes(skill.aoeShape) ||
+              hasLineOfSight(unit.x, unit.y, x, y)) {
               tiles.push({ x, y });
             }
           }
@@ -1291,6 +1439,7 @@ export function computeValidTargetTiles(unit, mode) {
     if (skill.type === 'aoe_attack') {
       for (let x = 0; x < BOARD_SIZE; x++) {
         for (let y = 0; y < BOARD_SIZE; y++) {
+          if (getUnitAt(x, y) && !canHarmTarget(getUnitAt(x, y))) continue;
           if (chebyshevDist(unit.x, unit.y, x, y) <= (skill.range || 1)) {
             tiles.push({ x, y });
           }
@@ -1303,6 +1452,8 @@ export function computeValidTargetTiles(unit, mode) {
       for (let y = 0; y < BOARD_SIZE; y++) {
         const target = getUnitAt(x, y);
         if (!target || target.faction === unit.faction) continue;
+        if (!canHarmTarget(target)) continue;
+        if (!canMakeFiveFootMeleeAttack(unit, target, skill)) continue;
         if (skill.targetCreatureType === 'humanoid' &&
           target.faction !== 'player' && target.creatureType !== 'humanoid') continue;
         if (chebyshevDist(unit.x, unit.y, x, y) <= skill.range) {
@@ -1353,10 +1504,11 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
     }
     const undoDiceCount = beginActionUndoCapture();
     unit.hasAction = false;
-    unit.remainingMove += unit.move;
+    const dashBonus = getEffectiveSpeed(unit);
+    unit.remainingMove += dashBonus;
     playSfx('click');
-    spawnFloatingText(unit.x, unit.y, `疾走 +${unit.move}格`, 'text-sky-300');
-    addCombatLog(`<span class="text-sky-300 font-bold">💨【${unit.name}】</span>消耗主要動作執行<b>疾走 (Dash)</b>，移動力翻倍（額外獲得 <b>+${unit.move}</b> 格）！`, 'border-sky-400 bg-slate-900/75');
+    spawnFloatingText(unit.x, unit.y, `疾走 +${dashBonus}格`, 'text-sky-300');
+    addCombatLog(`<span class="text-sky-300 font-bold">💨【${unit.name}】</span>消耗主要動作執行<b>疾走 (Dash)</b>，額外獲得 <b>+${dashBonus}</b> 格移動力。`, 'border-sky-400 bg-slate-900/75');
     selectActionMode('move');
     finishActionUndoCapture(undoDiceCount);
     return;
@@ -1380,10 +1532,10 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
 
   if (mode === 'std_escape') {
     const restrained = unit.statuses.find(status => status.rooted && status.escapeDc);
-    if (!unit.hasAction || !restrained) return;
+    if (!unit.hasAction || isIncapacitated(unit) || !restrained) return;
     const undoDiceCount = beginActionUndoCapture();
     unit.hasAction = false;
-    const die = rollD20ForUnit(unit, '力量檢定');
+    const die = rollAbilityCheckD20(unit, '力量檢定');
     const total = die + (unit.stats?.str || 0);
     if (total >= restrained.escapeDc) {
       unit.statuses = unit.statuses.filter(status => status !== restrained);
@@ -1398,16 +1550,15 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
 
   if (mode === 'std_stand') {
     const prone = unit.statuses.find(status => status.id === 'prone' || status.prone);
-    const movementCost = Math.ceil(unit.move / 2);
-    if (!prone || unit.remainingMove < movementCost) return;
+    const movementCost = Math.ceil(unit.remainingMove / 2);
+    if (!prone || isMovementDisabled(unit) || movementCost <= 0 || unit.remainingMove < movementCost) return;
     const undoDiceCount = beginActionUndoCapture();
     unit.remainingMove -= movementCost;
-    if (prone.id === 'prone') {
+    if (['prone', 'grease_prone'].includes(prone.id)) {
       unit.statuses = unit.statuses.filter(status => status !== prone);
     } else {
       prone.prone = false;
-      prone.meleeAdvantage = false;
-      prone.rangedAttackDisadvantage = false;
+      prone.attackDisadvantage = false;
     }
     addCombatLog(`<span class="text-sky-300 font-bold">🧍【${unit.name}】</span>花費 ${movementCost} 格移動力站起身。`, 'border-sky-400 bg-slate-900/75');
     selectActionMode('move');
@@ -1503,10 +1654,11 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
       if (!['1', '2'].includes(option)) return;
       const undoDiceCount = beginActionUndoCapture();
       consumeSkillResources(unit, skill);
-      if (option === '1') unit.remainingMove += unit.move;
+      const stepBonus = getEffectiveSpeed(unit);
+      if (option === '1') unit.remainingMove += stepBonus;
       else unit.isDisengaged = true;
       playSfx('click');
-      spawnFloatingText(unit.x, unit.y, option === '1' ? `踏風步 +${unit.move}格` : '踏風步：撤離', 'text-orange-300');
+      spawnFloatingText(unit.x, unit.y, option === '1' ? `踏風步 +${stepBonus}格` : '踏風步：撤離', 'text-orange-300');
       addCombatLog(`<span class="text-orange-300 font-bold">🌪️【${unit.name}】</span>發動《${skill.name}》，選擇${option === '1' ? '疾走' : '撤離'}。`, 'border-orange-400 bg-slate-900/75');
       selectActionMode('move', true);
       finishActionUndoCapture(undoDiceCount);
@@ -1547,8 +1699,8 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
           creatureType: unit.creatureType
         };
         unit.creatureType = 'beast';
-        unit.hp = 37;
         unit.maxHp = 37;
+        unit.hp = Math.min(37, getEffectiveMaxHp(unit));
         unit.ac = 14;
         unit.move = 10;
         unit.stats = { str: 3, dex: 2, con: 2, int: -4, wis: 1, cha: -2 };
@@ -1586,6 +1738,18 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
         }
         if (skill.applyStatus.tempHp) {
           unit.tempHp = Math.max(unit.tempHp || 0, skill.applyStatus.tempHp);
+        }
+        if (skill.applyStatus.moveBonus) {
+          unit.remainingMove = Math.min(
+            unit.move + skill.applyStatus.moveBonus,
+            (unit.remainingMove || 0) + skill.applyStatus.moveBonus
+          );
+        }
+        if (skill.applyStatus.moveBonus) {
+          unit.remainingMove = Math.min(
+            unit.move + skill.applyStatus.moveBonus,
+            (unit.remainingMove || 0) + skill.applyStatus.moveBonus
+          );
         }
         playSfx('heal');
         spawnFloatingText(unit.x, unit.y, skill.applyStatus.name, 'text-amber-300');
@@ -1705,6 +1869,16 @@ export function undoPlayerMove() {
 
 export function consumeSkillResources(unit, skill, { deferSuperiority = false } = {}) {
   if (!unit || !skill) return;
+  const isSpell = skill.isSpell || skill.isCantrip || skill.spellLevel > 0 || skill.slotLevel > 0;
+  const makesAnAttackRoll = [
+    'attack', 'attack_save', 'multi_attack', 'twinned_attack'
+  ].includes(skill.type);
+  if (isSpell && !makesAnAttackRoll && endInvisibility(unit)) {
+    addCombatLog(
+      `<span class="text-violet-300 font-bold">👁️【${unit.name}】</span>施放法術時現身，《隱形術》對自身的效果結束。`,
+      'border-violet-400 bg-violet-950/25'
+    );
+  }
   if (skill.isReaction) {
     unit.hasReaction = false;
   } else if (!skill.isFreeAction) {
@@ -1732,14 +1906,25 @@ export function consumeSkillResources(unit, skill, { deferSuperiority = false } 
   }
   if (skill.isSpell && skill.isBonusAction) unit.bonusActionSpellCastThisTurn = true;
   if (skill.concentration) {
-    battleState.units.forEach(u => {
-      u.statuses = u.statuses.filter(s => s.sourceUid !== unit.uid || !s.concentration);
-    });
-    battleState.activeZones = battleState.activeZones.filter(z => z.casterUid !== unit.uid);
+    endConcentration(unit);
     unit.concentratingOn = { name: skill.name };
   }
   battleState.moveAnchorPos = { x: unit.x, y: unit.y };
   battleState.moveAnchorMove = unit.remainingMove;
+}
+
+function endInvisibility(unit) {
+  const invisibleStatuses = unit.statuses.filter(status => status.id === 'invisibility');
+  if (!invisibleStatuses.length) return false;
+
+  unit.statuses = unit.statuses.filter(status => status.id !== 'invisibility');
+  if (invisibleStatuses.some(status =>
+    status.sourceUid === unit.uid && status.concentration &&
+    unit.concentratingOn?.name === status.name
+  )) {
+    unit.concentratingOn = null;
+  }
+  return true;
 }
 
 export function finishPlayerStep(unit) {
@@ -1758,7 +1943,7 @@ export function finishPlayerStep(unit) {
   const usableBonusSkills = (unit.skills || []).filter(sk => sk.isBonusAction && canUseSkill(unit, sk));
   const usableFreeSkills = (unit.skills || []).filter(sk => sk.isFreeAction && canUseSkill(unit, sk));
   const usableMainSkills = unit.hasAction ? (unit.skills || []).filter(sk => !sk.isBonusAction && !sk.isFreeAction && canUseSkill(unit, sk)) : [];
-  const canStillMove = unit.remainingMove >= 1 && !unit.statuses.some(s => s.rooted);
+  const canStillMove = unit.remainingMove >= 1 && !isMovementDisabled(unit);
   const isInstantSelfSkill = (sk) => sk.targetSelfOnly || ['action_surge', 'self_heal', 'disengage', 'dash', 'monk_step', 'dodge'].includes(sk.type);
 
   const targetedCandidates = [];
@@ -1870,15 +2055,15 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
   if (target.statuses.some(s => s.id === 'raging')) target.rageTookDamageThisTurn = true;
 
   const physTypes = ['揮砍', '穿刺', '鈍擊', '物理'];
-  if (dmgType === '火焰' && target.fireResist) {
-    finalDmg = Math.floor(finalDmg / 2);
-  }
-  if (physTypes.includes(dmgType) && target.statuses.some(s => s.physResist)) {
-    finalDmg = Math.floor(finalDmg / 2);
-  }
-  if (target.subclassId === 'totem_warrior' &&
+  const isPetrified = hasCondition(target, 'petrified');
+  if (isPetrified && dmgType === '毒素') finalDmg = 0;
+  const hasResistance = isPetrified ||
+    (dmgType === '火焰' && target.fireResist) ||
+    (physTypes.includes(dmgType) && target.statuses.some(status => status.physResist)) ||
+    (target.subclassId === 'totem_warrior' &&
     target.statuses.some(status => status.id === 'raging') &&
-    dmgType !== '心靈' && !physTypes.includes(dmgType)) {
+    dmgType !== '心靈' && !physTypes.includes(dmgType));
+  if (hasResistance) {
     finalDmg = Math.floor(finalDmg / 2);
   }
 
@@ -1900,6 +2085,13 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
   const hpDamage = finalDmg - absorbedByTempHp;
   const hpBeforeDamage = target.hp;
   target.hp = Math.max(0, target.hp - hpDamage);
+  const wokeFromSleep = finalDmg > 0 && target.statuses.some(status => status.id === 'sleep');
+  if (finalDmg > 0) {
+    target.statuses = target.statuses.filter(status =>
+      !status.endsOnDamage && !['sleep', 'hypnotic_pattern'].includes(status.id)
+    );
+  }
+  if (wokeFromSleep) applyProneCondition(target);
   if (target.hp <= 0 && target.wildShapeOriginal) {
     const excessDamage = Math.max(0, hpDamage - hpBeforeDamage);
     const original = target.wildShapeOriginal;
@@ -1915,20 +2107,26 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
   if (target.hp > 0 && target.concentratingOn) {
     const conDc = Math.max(10, Math.floor(finalDmg / 2));
     const conDie = rollD20ForUnit(target, '專注豁免');
-    const conSecondDie = target.warCaster ? rollD20ForUnit(target, '戰地施法者專注豁免') : conDie;
+    const exhaustionDisadvantage = (target.exhaustion || 0) >= 3;
+    const conSecondDie = target.warCaster && !exhaustionDisadvantage
+      ? rollD20ForUnit(target, '戰地施法者專注豁免')
+      : exhaustionDisadvantage && !target.warCaster
+        ? rollD20ForUnit(target, '專注豁免')
+        : conDie;
     const conMod = target.stats?.con || 0;
     const conBless = target.statuses.some(s => s.blessDice) ? rollDie(4) : 0;
     const conInspireIdx = target.statuses.findIndex(s => s.inspireDice);
     const conInspire = conInspireIdx >= 0 ? rollDie(6) : 0;
     if (conInspireIdx >= 0) target.statuses.splice(conInspireIdx, 1);
-    const conTotal = Math.max(conDie, conSecondDie) + conMod + conBless + conInspire;
+    const chosenConDie = target.warCaster && !exhaustionDisadvantage
+      ? Math.max(conDie, conSecondDie)
+      : exhaustionDisadvantage && !target.warCaster
+        ? Math.min(conDie, conSecondDie)
+        : conDie;
+    const conTotal = chosenConDie + conMod + conBless + conInspire;
     if (conTotal < conDc) {
       const lostSpell = target.concentratingOn.name;
-      target.concentratingOn = null;
-      battleState.units.forEach(u => {
-        u.statuses = u.statuses.filter(s => s.sourceUid !== target.uid || !s.concentration);
-      });
-      battleState.activeZones = battleState.activeZones.filter(z => z.casterUid !== target.uid);
+      endConcentration(target);
       addCombatLog(`<span class="text-amber-400 font-bold">💔【${target.name}】</span>體質專注檢定失敗（${conTotal} vs DC ${conDc}），中斷了《${lostSpell}》！`, 'border-amber-500 bg-slate-900/80');
     } else {
       addCombatLog(`<span class="text-sky-300">🛡️【${target.name}】</span>通過體質專注檢定（${conTotal} vs DC ${conDc}），維持《${target.concentratingOn.name}》。`, 'border-slate-700 bg-slate-900/60');
@@ -1939,8 +2137,9 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
     const damageSaveStatus = target.statuses.find(status => status.saveOnDamage);
     if (damageSaveStatus) {
       const firstDie = rollD20ForUnit(target, '受傷後豁免');
-      const secondDie = rollD20ForUnit(target, '受傷後豁免');
-      const die = Math.max(firstDie, secondDie);
+      const hasDisadvantage = (target.exhaustion || 0) >= 3;
+      const secondDie = hasDisadvantage ? firstDie : rollD20ForUnit(target, '受傷後豁免');
+      const die = hasDisadvantage ? firstDie : Math.max(firstDie, secondDie);
       const statMod = target.stats?.[damageSaveStatus.repeatSave] || 0;
       const blessVal = target.statuses.some(status => status.blessDice) ? rollDie(4) : 0;
       const inspireIdx = target.statuses.findIndex(status => status.inspireDice);
@@ -1949,6 +2148,7 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
       const total = die + statMod + blessVal + inspireVal;
       if (total >= damageSaveStatus.saveDc) {
         target.statuses = target.statuses.filter(status => status !== damageSaveStatus);
+        if (damageSaveStatus.prone) applyProneCondition(target);
         const caster = battleState.units.find(unit => unit.uid === damageSaveStatus.sourceUid);
         if (caster) endConcentration(caster);
         addCombatLog(`<span class="text-emerald-300 font-bold">✨【${target.name}】</span>受傷後以優勢進行感知豁免（${total} vs DC ${damageSaveStatus.saveDc}），成功終止《${damageSaveStatus.name}》。`, 'border-emerald-400 bg-slate-900/75');
@@ -1957,11 +2157,7 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
   }
 
   if (target.hp <= 0) {
-    target.concentratingOn = null;
-    battleState.units.forEach(unit => {
-      unit.statuses = unit.statuses.filter(status => status.sourceUid !== target.uid || !status.concentration);
-    });
-    battleState.activeZones = battleState.activeZones.filter(z => z.casterUid !== target.uid);
+    endConcentration(target);
     if (target.faction === 'player') {
       target.deathSaves = { success: 0, failure: 0 };
       target.isStabilized = false;
@@ -1995,17 +2191,25 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
 
 export function applyHealToUnit(healer, target, amount, skillName = '治療') {
   if (!target || target.isDead) return 0;
+  if (target.statuses.some(status => status.noHealing)) {
+    addCombatLog(
+      `<span class="text-rose-300 font-bold">🚫【${target.name}】</span>受《${skillName}》的禁療效果影響，無法恢復生命值。`,
+      'border-rose-400 bg-slate-900/75'
+    );
+    return 0;
+  }
   const healVal = Math.max(1, Math.floor(amount));
   const wasDowned = target.faction === 'player' && target.hp <= 0;
-  target.hp = Math.min(target.maxHp, target.hp + healVal);
+  target.hp = Math.min(getEffectiveMaxHp(target), target.hp + healVal);
   if (wasDowned) {
+    applyProneCondition(target);
     target.deathSaves = { success: 0, failure: 0 };
     target.isStabilized = false;
   }
   playSfx('heal');
   spawnFloatingText(target.x, target.y, `+${healVal} HP`, 'text-emerald-300');
   addCombatLog(
-    `<span class="text-emerald-300 font-bold">💚【${healer.name}】</span>施放《${skillName}》，為【${target.name}】恢復 <b>${healVal}</b> 點生命值${wasDowned ? '並使其重返戰鬥' : ''}（${target.hp}/${target.maxHp}）！`,
+    `<span class="text-emerald-300 font-bold">💚【${healer.name}】</span>施放《${skillName}》，為【${target.name}】恢復 <b>${healVal}</b> 點生命值${wasDowned ? '並使其重返戰鬥' : ''}（${target.hp}/${getEffectiveMaxHp(target)}）！`,
     'border-emerald-400 bg-emerald-950/25'
   );
   return healVal;
@@ -2023,7 +2227,7 @@ function applyOpenHandTechnique(caster, target, skill) {
   const effect = choice === '1'
     ? {
         saveStat: 'dex',
-        applyStatus: { id: 'prone', name: '倒地', duration: 1, meleeAdvantage: true, rangedAttackDisadvantage: true }
+        applyStatus: { id: 'prone', name: '倒地', duration: 1, prone: true, attackDisadvantage: true }
       }
     : { saveStat: 'str', pushDistance: 3 };
   applySavingEffectOnTarget(caster, target, {
@@ -2036,6 +2240,18 @@ function applyOpenHandTechnique(caster, target, skill) {
 
 export function resolveSingleAttack(attacker, target, spec, forceAdv = false, isSneakEligible = false) {
   if (!attacker || !target || target.isDead || target.hp <= 0) return { hit: false, crit: false, dmg: 0 };
+  if (isIncapacitated(attacker)) return { hit: false, crit: false, dmg: 0 };
+  if (isProhibitedHarmfulTarget(attacker, target)) {
+    addCombatLog(`<span class="text-pink-300 font-bold">💗【${attacker.name}】</span>受魅惑影響，不能以攻擊傷害魅惑者【${target.name}】。`, 'border-pink-400 bg-slate-900/75');
+    return { hit: false, crit: false, dmg: 0 };
+  }
+  if (!canMakeFiveFootMeleeAttack(attacker, target, spec)) {
+    addCombatLog(
+      `<span class="text-sky-300 font-bold">↟【${attacker.name}】</span>對【${target.name}】的 5 呎近戰攻擊因浮空而無效。`,
+      'border-sky-400 bg-slate-900/75'
+    );
+    return { hit: false, crit: false, dmg: 0 };
+  }
   if (attacker.faction === 'player') {
     attacker.attackSequence = (attacker.attackSequence || 0) + 1;
     attacker.lastAttackSequence = attacker.attackSequence;
@@ -2054,6 +2270,7 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
   const isRangedWeaponAttack = isWeaponAttack &&
     Boolean(spec.isRangedWeapon || (!spec.reachWeapon && (spec.range || 1) > 1));
   const isMelee = isWeaponAttack && !isRangedWeaponAttack && dist <= (spec.range || 1);
+  const isWithinFiveFeet = dist <= 1;
   const canSmiteThisAttack = isWeaponAttack && isMelee;
   const ignoresCover = spec.ignoreCover || (attacker.ignoreCoverFeat && isRangedWeaponAttack);
   const cov = (isMelee || ignoresCover) ? { coverBonus: 0, coverName: '無掩體' } : evaluateLineAndCover(attacker.x, attacker.y, target.x, target.y);
@@ -2062,11 +2279,13 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
 
   let hasAdv = Boolean(forceAdv || spec.maneuverAdvantage);
   let hasDisadv = false;
+  const attackerWasInvisible = attacker.statuses.some(status => status.id === 'invisibility');
 
   const protector = attacker.faction === 'enemy' && target.faction === 'player'
     ? battleState.units.find(unit =>
       unit.uid !== target.uid && unit.faction === 'player' && !unit.isDead && unit.hp > 0 &&
       unit.fighterStyle === 'protection' && unit.hasShield && unit.hasReaction &&
+      !isIncapacitated(unit) &&
       chebyshevDist(unit.x, unit.y, target.x, target.y) <= 1
     )
     : null;
@@ -2079,11 +2298,31 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
     );
   }
 
-  if (attacker.statuses.some(s => s.attackDisadvantage)) hasDisadv = true;
+  if (attacker.statuses.some(s => s.attackDisadvantage) ||
+    hasCondition(attacker, 'blinded') ||
+    hasCondition(attacker, 'poisoned') ||
+    hasCondition(attacker, 'restrained') ||
+    hasCondition(attacker, 'prone') ||
+    ((attacker.exhaustion || 0) >= 3) ||
+    hasVisibleFrightener(attacker)) hasDisadv = true;
+  if (isRangedWeaponAttack && battleState.units.some(unit =>
+    unit.faction !== attacker.faction && !unit.isDead && unit.hp > 0 &&
+    chebyshevDist(attacker.x, attacker.y, unit.x, unit.y) <= 1
+  )) hasDisadv = true;
+  if (attackerWasInvisible) hasAdv = true;
   if (target.statuses.some(s => s.incomingDisadvantage)) hasDisadv = true;
   if (target.statuses.some(s => s.incomingAdvantage)) hasAdv = true;
-  if (isMelee && target.statuses.some(s => s.meleeAdvantage)) hasAdv = true;
-  if (!isMelee && target.statuses.some(s => s.rangedAttackDisadvantage)) hasDisadv = true;
+  if (hasCondition(target, 'blinded') ||
+    hasCondition(target, 'restrained') ||
+    hasCondition(target, 'paralyzed') ||
+    hasCondition(target, 'petrified') ||
+    hasCondition(target, 'stunned') ||
+    hasCondition(target, 'unconscious') ||
+    hasCondition(target, 'invisible')) hasAdv = true;
+  if (hasCondition(target, 'prone')) {
+    if (isWithinFiveFeet) hasAdv = true;
+    else hasDisadv = true;
+  }
   if (isMelee && attacker.statuses.some(s => s.recklessAdvantage)) hasAdv = true;
   if (attacker.statuses.some(status => status.id === 'wild_wolf') &&
     battleState.units.some(ally =>
@@ -2101,6 +2340,18 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
     hasAdv = true;
     target.statuses.splice(guidedIdx, 1);
   }
+  const selfAdvantageIdx = attacker.statuses.findIndex(s => s.nextAttackAdvantage);
+  if (selfAdvantageIdx >= 0) {
+    hasAdv = true;
+    attacker.statuses.splice(selfAdvantageIdx, 1);
+  }
+  if (attackerWasInvisible) {
+    endInvisibility(attacker);
+    addCombatLog(
+      `<span class="text-violet-300 font-bold">👁️【${attacker.name}】</span>攻擊時現身，《隱形術》對自身的效果結束。`,
+      'border-violet-400 bg-violet-950/25'
+    );
+  }
 
   const d1 = rollD20ForUnit(attacker, '攻擊檢定');
   const d2 = rollD20ForUnit(attacker, '攻擊檢定');
@@ -2116,7 +2367,8 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
   }
 
   const atkBonusStatus = attacker.statuses.reduce((acc, s) =>
-    acc + (s.atkBonus || 0) + (s.atkBonusFromCha ? (attacker.stats?.cha || 0) : 0), 0);
+    acc + (s.atkBonus || 0) + (isWeaponAttack ? s.weaponAtkBonus || 0 : 0) +
+    (s.atkBonusFromCha ? (attacker.stats?.cha || 0) : 0), 0);
   const equipmentAttackBonus = isWeaponAttack
     ? attacker.equipmentBonuses?.atkBonus || 0
     : isSpellAttack
@@ -2135,7 +2387,9 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
   const totalAtk = chosenDie + (spec.atkMod || 0) + atkBonusStatus + equipmentAttackBonus + featAttackPenalty + blessVal + inspireVal + maneuverAttackBonus;
 
   const critThreshold = attacker.critMin || 20;
-  const isCrit = chosenDie >= critThreshold || (isMelee && target.statuses.some(s => s.meleeAutoCrit));
+  const isCrit = chosenDie >= critThreshold ||
+    (isWithinFiveFeet && (target.statuses.some(status => status.meleeAutoCrit) ||
+      hasCondition(target, 'paralyzed') || hasCondition(target, 'unconscious')));
   let isHit = chosenDie !== 1 && (isCrit || totalAtk >= effectiveAC);
   if (isHit && attacker.faction === 'enemy' && target.faction === 'player' &&
     triggerShieldReaction(target, '受到攻擊命中')) {
@@ -2202,14 +2456,18 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
   }
 
   const mult = isCrit ? 2 : 1;
-  const baseRoll = rollDamageDice(
-    (spec.diceCount || 1) * mult,
-    spec.diceSides || 6,
-    Boolean(spec.greatWeaponFighting && isMelee)
-  );
+  const baseRoll = spec.noDamage
+    ? { total: 0, rolls: [] }
+    : rollDamageDice(
+        (spec.diceCount || 1) * mult,
+        spec.diceSides || 6,
+        Boolean(spec.greatWeaponFighting && isMelee)
+      );
   let extraDmg = 0;
   let hexDamage = 0;
-  const dmgParts = [`${(spec.diceCount || 1) * mult}d${spec.diceSides || 6}(${baseRoll.rolls.join('+')})`];
+  const dmgParts = spec.noDamage
+    ? []
+    : [`${(spec.diceCount || 1) * mult}d${spec.diceSides || 6}(${baseRoll.rolls.join('+')})`];
 
   if (spec.extraDice) {
     const exR = rollDiceSet(spec.extraDice.count * mult, spec.extraDice.sides);
@@ -2240,7 +2498,7 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
     }
   }
 
-  if (attacker.colossusSlayer && !attacker.colossusUsedThisTurn && target.hp < target.maxHp) {
+  if (attacker.colossusSlayer && !attacker.colossusUsedThisTurn && target.hp < getEffectiveMaxHp(target)) {
     attacker.colossusUsedThisTurn = true;
     const colR = rollDiceSet(1 * mult, 8);
     extraDmg += colR.total;
@@ -2260,16 +2518,20 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
   }
 
   const rageBonus = isMelee ? attacker.statuses.reduce((acc, s) => acc + (s.rageDmgBonus || 0), 0) : 0;
+  const statusDamageBonus = attacker.statuses.reduce((sum, status) =>
+    sum + (status.dmgBonus || 0) + (isWeaponAttack ? status.weaponDmgBonus || 0 : 0), 0);
   const equipmentDamageBonus = isWeaponAttack ? attacker.equipmentBonuses?.dmgBonus || 0 : 0;
   const featDamageBonus = (isRangedWeaponAttack && attacker.ignoreCoverFeat ? 2 : 0) +
     (greatWeaponMasterActive ? 10 : 0);
   if (spec.dmgMod) dmgParts.push(spec.dmgMod > 0 ? `+${spec.dmgMod}` : `${spec.dmgMod}`);
   if (rageBonus) dmgParts.push(`+狂暴${rageBonus}`);
+  if (statusDamageBonus) dmgParts.push(`+魔法增傷${statusDamageBonus}`);
   if (equipmentDamageBonus) dmgParts.push(`+裝備${equipmentDamageBonus}`);
   if (isRangedWeaponAttack && attacker.ignoreCoverFeat) dmgParts.push('+神射手2');
   if (greatWeaponMasterActive) dmgParts.push('+巨武器大師10');
 
-  let rawTotal = baseRoll.total + extraDmg + (spec.dmgMod || 0) + rageBonus + equipmentDamageBonus + featDamageBonus;
+  let rawTotal = baseRoll.total + extraDmg + (spec.dmgMod || 0) + rageBonus +
+    statusDamageBonus + equipmentDamageBonus + featDamageBonus;
   const parry = isMelee && target.faction === 'player'
     ? getAvailableManeuverReaction(target, 'f_maneuver_parry')
     : null;
@@ -2299,6 +2561,9 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
   });
   if (hexDamage > 0 && target.hp > 0 && !target.isDead) {
     applied += applyDamageToUnit(attacker, target, hexDamage, '死靈', false, '《妖火詛咒》');
+  }
+  if (spec.healOnHitFraction && applied > 0 && attacker.hp > 0 && !attacker.isDead) {
+    applyHealToUnit(attacker, attacker, Math.floor(applied * spec.healOnHitFraction), spec.name);
   }
   if (attacker.faction === 'player') {
     attacker.lastAttackHitTargetUid = target.uid;
@@ -2344,7 +2609,7 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
           saveStat: preparedSmite.saveStat,
           saveDc: preparedSmite.saveDc,
           diceCount: 0,
-          applyStatus: { id: 'prone', name: '倒地', duration: 1, meleeAdvantage: true, rangedAttackDisadvantage: true, pushDistance: 2 }
+          applyStatus: { id: 'prone', name: '倒地', duration: 1, prone: true, attackDisadvantage: true, pushDistance: 2 }
         });
         endConcentration(attacker);
       }
@@ -2404,14 +2669,22 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
 }
 
 export function applySavingEffectOnTarget(caster, target, skill, coverBonus = 0, sharedDamage = null) {
+  if (!skill.aoeShape && isProhibitedHarmfulTarget(caster, target)) {
+    return { saved: true, total: 0, dc: skill.saveDc || 13, damage: 0 };
+  }
   const statKey = skill.saveStat || 'dex';
   const dc = skill.saveDc || 13;
   const hasSaveAdvantage = (statKey === 'str' && target.statuses.some(s => s.id === 'raging')) ||
     (statKey === 'dex' && (
       target.statuses.some(s => s.dexSaveAdvantage) ||
-      (target.dangerSense && !target.statuses.some(s => ['blinded', 'deafened', 'incapacitated'].includes(s.id)))
+      (target.dangerSense && !hasCondition(target, 'blinded') &&
+        !hasCondition(target, 'deafened') && !isIncapacitated(target))
     ));
-  const hasSaveDisadvantage = target.statuses.some(s => s.dexSaveDisadvantage && statKey === 'dex') ||
+  const hasSaveDisadvantage = ((statKey === 'dex' && (
+      target.statuses.some(s => s.dexSaveDisadvantage) ||
+      hasCondition(target, 'restrained')
+    )) ||
+    (target.exhaustion || 0) >= 3) ||
     Boolean(skill.saveDisadvantage);
   const firstDie = rollD20ForUnit(target, `${statKey.toUpperCase()} 豁免`);
   const secondDie = hasSaveAdvantage !== hasSaveDisadvantage
@@ -2430,7 +2703,11 @@ export function applySavingEffectOnTarget(caster, target, skill, coverBonus = 0,
   const effectiveCover = statKey === 'dex' ? coverBonus : 0;
   const total = die + statMod + effectiveCover + blessVal + inspireVal;
   const autoFail = (statKey === 'str' || statKey === 'dex') &&
-    target.statuses.some(status => status.id === 'paralyzed' || status[`${statKey}SaveAutoFail`]);
+    (hasCondition(target, 'paralyzed') ||
+      hasCondition(target, 'petrified') ||
+      hasCondition(target, 'stunned') ||
+      hasCondition(target, 'unconscious') ||
+      target.statuses.some(status => status[`${statKey}SaveAutoFail`]));
   const saved = !autoFail && total >= dc;
   const isPlayerTarget = target.faction === 'player';
   const isPlayerCaster = caster.faction === 'player';
@@ -2457,6 +2734,7 @@ export function applySavingEffectOnTarget(caster, target, skill, coverBonus = 0,
       concentration: Boolean(skill.concentration),
       sourceUid: caster.uid
     });
+    if (isIncapacitated(target)) endConcentration(target);
     spawnFloatingText(target.x, target.y, statusToApply.name, 'text-purple-300');
   } else if (saved && dmg === 0) {
     spawnFloatingText(target.x, target.y, '豁免成功', 'text-sky-300');
@@ -2514,7 +2792,11 @@ export function skillOrName(spec) {
 function endConcentration(unit) {
   unit.concentratingOn = null;
   battleState.units.forEach(other => {
+    const losesProne = other.statuses.some(status =>
+      status.sourceUid === unit.uid && status.concentration && status.prone
+    );
     other.statuses = other.statuses.filter(status => status.sourceUid !== unit.uid || !status.concentration);
+    if (losesProne) applyProneCondition(other);
   });
   battleState.activeZones = battleState.activeZones.filter(zone => zone.casterUid !== unit.uid);
 }
@@ -2567,7 +2849,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
 
   if (mode === 'basic') {
     const target = getUnitAt(tx, ty);
-    if (!target || target.faction === unit.faction) return;
+    if (!unit.hasAction || !target || target.faction === unit.faction) return;
     unit.hasAction = false;
     unit.attackActionUsedThisTurn = !unit.basicAttack.isRangedSpell;
     unit.offhandAttackPending = Boolean(unit.offhandAttack && unit.hasBonusAction);
@@ -2581,7 +2863,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
         saveStat: 'str',
         saveDc: 13,
         diceCount: 0,
-        applyStatus: { id: 'prone', name: '倒地', duration: 1, meleeAdvantage: true, rangedAttackDisadvantage: true }
+        applyStatus: { id: 'prone', name: '倒地', duration: 1, prone: true, attackDisadvantage: true }
       });
     }
     finishPlayerStep(unit);
@@ -2631,7 +2913,8 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
       if (!canUseSkill(unit, skill) ||
         !battleState.validTargetTiles.some(tile => tile.x === tx && tile.y === ty)) return;
       const ally = getUnitAt(tx, ty);
-      if (!ally || ally.faction !== unit.faction || ally.uid === unit.uid || !ally.hasReaction) return;
+      if (!ally || ally.faction !== unit.faction || ally.uid === unit.uid ||
+        !ally.hasReaction || isIncapacitated(ally)) return;
       battleState.multiSelectState = { skillId: skill.id, allyUid: ally.uid };
       battleState.validTargetTiles = computeValidTargetTiles(unit, mode);
       document.getElementById('board-hint').innerHTML =
@@ -2930,23 +3213,56 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
   }
 
   if (skill.type === 'buff') {
-    const ally = getUnitAt(tx, ty);
-    if (!ally || ally.faction !== unit.faction) return;
-    if (skill.applyStatus?.mageArmor && ally.wearsArmor) {
+    const target = getUnitAt(tx, ty);
+    const validTarget = skill.targetSelfOrEnemy
+      ? target && (target.uid === unit.uid || target.faction !== unit.faction)
+      : target && target.faction === unit.faction;
+    if (!validTarget) return;
+    if (skill.applyStatus?.mageArmor && target.wearsArmor) {
       showToast('法師護甲只能施放於未穿著護甲的自願生物。');
       return;
     }
     consumeSkillResources(unit, skill);
     if (skill.applyStatus) {
-      ally.statuses = ally.statuses.filter(s => s.id !== skill.applyStatus.id);
-      ally.statuses.push({ ...skill.applyStatus, concentration: Boolean(skill.concentration), sourceUid: unit.uid });
+      target.statuses = target.statuses.filter(s => s.id !== skill.applyStatus.id);
+      target.statuses.push({ ...skill.applyStatus, concentration: Boolean(skill.concentration), sourceUid: unit.uid });
       if (skill.applyStatus.tempHp) {
-        ally.tempHp = Math.max(ally.tempHp || 0, skill.applyStatus.tempHp);
+        target.tempHp = Math.max(target.tempHp || 0, skill.applyStatus.tempHp);
+      }
+      if (skill.applyStatus.moveBonus) {
+        target.remainingMove = Math.min(
+          target.move + skill.applyStatus.moveBonus,
+          (target.remainingMove || 0) + skill.applyStatus.moveBonus
+        );
       }
       playSfx('heal');
-      spawnFloatingText(ally.x, ally.y, skill.applyStatus.name, 'text-amber-300');
-      addCombatLog(`<span class="text-amber-300 font-bold">✨【${unit.name}】</span>對【${ally.name}】施放《${skill.name}》（${skill.applyStatus.name}，${formatStatusDuration(skill.applyStatus)}）！`, 'border-amber-400 bg-slate-900/75');
+      spawnFloatingText(target.x, target.y, skill.applyStatus.name, 'text-amber-300');
+      addCombatLog(`<span class="text-amber-300 font-bold">✨【${unit.name}】</span>對【${target.name}】施放《${skill.name}》（${skill.applyStatus.name}，${formatStatusDuration(skill.applyStatus)}）！`, 'border-amber-400 bg-slate-900/75');
     }
+    finishPlayerStep(unit);
+    return;
+  }
+
+  if (skill.type === 'dispel_magic') {
+    const target = getUnitAt(tx, ty);
+    if (!target || (!skill.targetAny && !skill.targetEnemy && target.faction !== unit.faction) ||
+      (skill.targetEnemy && target.faction === unit.faction) ||
+      (skill.targetSelfOrAlly && target.faction !== unit.faction)) return;
+    const statusIndex = target.statuses.findIndex(status =>
+      status.concentration || status.sourceUid || status.magical
+    );
+    if (statusIndex < 0) {
+      showToast(`【${target.name}】沒有可解除的魔法效果。`);
+      return;
+    }
+    const [removedStatus] = target.statuses.splice(statusIndex, 1);
+    const statusCaster = battleState.units.find(candidate => candidate.uid === removedStatus.sourceUid);
+    if (statusCaster?.concentratingOn?.name === removedStatus.name) endConcentration(statusCaster);
+    consumeSkillResources(unit, skill);
+    addCombatLog(
+      `<span class="text-sky-300 font-bold">✨【${unit.name}】</span>施放《${skill.name}》，解除【${target.name}】身上的《${removedStatus.name}》。`,
+      'border-sky-400 bg-slate-900/75'
+    );
     finishPlayerStep(unit);
     return;
   }
@@ -2994,18 +3310,25 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
       ? rollDiceSet(skill.diceCount, skill.diceSides || 6)
       : null;
 
+    let activeZone = null;
     if (skill.persistentZone) {
-      battleState.activeZones.push({
+      activeZone = {
         id: `zone_${Date.now()}_${Math.random()}`,
         type: skill.persistentZone,
         name: skill.name,
         casterUid: unit.uid,
         casterName: unit.name,
         saveDc: skill.saveDc || 13,
+        saveStat: skill.saveStat,
         duration: skill.zoneDuration || 3,
+        diceCount: skill.diceCount,
+        diceSides: skill.diceSides,
+        dmgType: skill.dmgType,
+        applyStatus: skill.applyStatus,
         tiles: area.filter(pt => !isPillar(pt.x, pt.y)),
         triggeredThisRound: {}
-      });
+      };
+      battleState.activeZones.push(activeZone);
     }
 
     addCombatLog(
@@ -3014,11 +3337,26 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
     );
     area.forEach(pt => {
       const victim = getUnitAt(pt.x, pt.y);
-      if (victim && victim.uid !== unit.uid && skill.persistentZone !== 'moonbeam') {
-        const cov = (skill.ignoreCover || skill.aoeShape === 'cone15' || skill.aoeShape === 'cube15_self' || skill.aoeShape === 'line30')
-          ? { coverBonus: 0 }
-          : evaluateLineAndCover(unit.x, unit.y, victim.x, victim.y);
-        applySavingEffectOnTarget(unit, victim, skill, cov.coverBonus || 0, sharedDamage);
+      if (victim && victim.uid !== unit.uid && skill.persistentZone !== 'moonbeam' &&
+        !['cloud_daggers', 'flaming_sphere'].includes(skill.persistentZone)) {
+        if (['darkness', 'fog_cloud'].includes(skill.persistentZone)) {
+          if (skill.applyStatus && !victim.statuses.some(status =>
+            status.id === skill.applyStatus.id && status.sourceUid === unit.uid
+          )) {
+            victim.statuses.push({
+              ...skill.applyStatus,
+              duration: 1,
+              concentration: true,
+              sourceUid: unit.uid
+            });
+          }
+        } else {
+          const cov = (skill.ignoreCover ||
+            ['cone15', 'cone30', 'cube15_self', 'line30', 'line60', 'line100'].includes(skill.aoeShape))
+            ? { coverBonus: 0 }
+            : evaluateLineAndCover(unit.x, unit.y, victim.x, victim.y);
+          applySavingEffectOnTarget(unit, victim, skill, cov.coverBonus || 0, sharedDamage);
+        }
       }
     });
     finishPlayerStep(unit);
@@ -3183,9 +3521,18 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
   }
 
   if (skill.type === 'save_dmg' || skill.type === 'save_status') {
+    let resolvedSkill = skill;
+    if (skill.statusChoices?.length) {
+      const options = skill.statusChoices
+        .map((status, index) => `${index + 1}. ${status.name}`)
+        .join('\n');
+      const choice = Number(window.prompt(`選擇《${skill.name}》效果：\n${options}`, '1'));
+      if (!Number.isInteger(choice) || choice < 1 || choice > skill.statusChoices.length) return;
+      resolvedSkill = { ...skill, applyStatus: skill.statusChoices[choice - 1] };
+    }
     consumeSkillResources(unit, skill);
     const cov = skill.ignoreCover ? { coverBonus: 0 } : evaluateLineAndCover(unit.x, unit.y, target.x, target.y);
-    applySavingEffectOnTarget(unit, target, skill, cov.coverBonus || 0);
+    applySavingEffectOnTarget(unit, target, resolvedSkill, cov.coverBonus || 0);
     finishPlayerStep(unit);
     return;
   }

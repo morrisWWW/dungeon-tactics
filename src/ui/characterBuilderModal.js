@@ -13,7 +13,8 @@ import {
   getSpellSelectionLimit,
   getSubclass,
   getSubclassOptions,
-  isSpellSkill
+  isSpellSkill,
+  sortSkillsBySpellLevel
 } from '../data/classRules.js';
 import {
   ABILITIES,
@@ -146,6 +147,7 @@ function renderClassSkills(reset = false) {
     getLevelUpSkills(hero.id)
   )
     .filter(skill => !skill.isRacial && !skill.isCoreFeature);
+  const sortedClassSkills = sortSkillsBySpellLevel(classSkills);
   const selected = reset ? [...hero.defaultSkills] : getSelectedSkills();
   const defaultStyleId = getDefaultFightingStyleId(hero.id);
   if (defaultStyleId && !selected.some(skillId =>
@@ -162,7 +164,7 @@ function renderClassSkills(reset = false) {
       selected.splice(selected.indexOf(skillId), 1);
     });
   }
-  form.querySelector('#builder-skill-options').innerHTML = classSkills.map(skill => {
+  form.querySelector('#builder-skill-options').innerHTML = sortedClassSkills.map(skill => {
     const checked = selected.includes(skill.id);
     const locked = skill.minLevel > 3;
     const optionType = locked
@@ -327,9 +329,11 @@ function updatePreview() {
   form.querySelector('#builder-skill-count').textContent =
     derived.classHero.id === 'fighter' && derived.subclassId === 'eldritch_knight'
       ? `能力 ${getSelectedSkills().length - selectedSpells.length} 項 · 戲法 ${selectedCantripCount}/2 · 法術 ${selectedLeveledSpellCount}/${spellLimit}`
+      : derived.classHero.id === 'wizard'
+        ? `能力 ${getSelectedSkills().length - selectedSpells.length} 項 · 戲法 ${selectedCantripCount}/3 · 法術 ${selectedLeveledSpellCount}/${spellLimit}`
       : spellLimit > 0
-    ? `能力 ${getSelectedSkills().length - selectedSpells.length} 項 · 法術 ${selectedLeveledSpellCount}/${spellLimit}`
-    : `已選能力／法術 ${getSelectedSkills().length} 項`;
+        ? `能力 ${getSelectedSkills().length - selectedSpells.length} 項 · 法術 ${selectedLeveledSpellCount}/${spellLimit}`
+        : `已選能力／法術 ${getSelectedSkills().length} 項`;
   form.querySelector('#builder-create').disabled = Boolean(form.querySelector('#builder-validation').textContent);
 }
 
@@ -696,6 +700,12 @@ function handleSkillChange(event) {
     classId, subclassId, getSelectedClass().skills, getLevelUpSkills(classId)
   );
   const selectedSkill = skillOptions.find(skill => skill.id === event.target.value);
+  if (event.target.checked && selectedSkill?.minLevel > 3) {
+    event.target.checked = false;
+    showToast(`《${selectedSkill.name}》須達 Lv.${selectedSkill.minLevel} 才能選擇。`);
+    updatePreview();
+    return;
+  }
   if (event.target.checked && isCantripSkill(selectedSkill) &&
     classId === 'fighter' && subclassId === 'eldritch_knight') {
     const selectedCantrips = getSelectedSkills().filter(skillId =>
@@ -704,6 +714,17 @@ function handleSkillChange(event) {
     if (selectedCantrips.length > 2) {
       event.target.checked = false;
       showToast('魔武士最多選擇兩個戲法。');
+      updatePreview();
+      return;
+    }
+  }
+  if (event.target.checked && isCantripSkill(selectedSkill) && classId === 'wizard') {
+    const selectedCantrips = getSelectedSkills().filter(skillId =>
+      isCantripSkill(skillOptions.find(skill => skill.id === skillId))
+    );
+    if (selectedCantrips.length > 3) {
+      event.target.checked = false;
+      showToast('法師最多選擇三個戲法。');
       updatePreview();
       return;
     }

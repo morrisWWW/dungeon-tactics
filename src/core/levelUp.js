@@ -1,5 +1,8 @@
 /** 三幕戰役的 Lv.3 至 Lv.5 角色成長。 */
-import { getSubclassSpellSlots } from '../data/classRules.js';
+import {
+  getSubclassSpellSlots,
+  getWizardThirdLevelSpellChoices
+} from '../data/classRules.js';
 
 const PRIMARY_STATS = {
   fighter: 'str',
@@ -50,15 +53,6 @@ function getClassId(member) {
 }
 
 const LEVEL_UP_SKILLS = {
-  wizard: [
-    {
-      id: 'w_fireball', name: '火球術 (Fireball)', icon: 'fa-fire', minLevel: 5,
-      spellLevel: 3, isSpell: true, type: 'aoe_save', range: 24, aoeShape: 'radius20',
-      saveStat: 'dex', saveDc: 13, halfOnSave: true, diceCount: 8, diceSides: 6, dmgType: '火焰',
-      durationText: '即時 · 20 呎半徑',
-      desc: '【3 環塑能 · 射程 120 呎 · 20 呎半徑】目標區域爆發火焰，範圍內生物進行敏捷豁免（DC 依智力與熟練加值計算），失敗受 8d6 火焰傷害，成功減半。'
-    }
-  ],
   sorcerer: [
     {
       id: 'sr_fireball', name: '火球術 (Fireball)', icon: 'fa-fire', minLevel: 5,
@@ -92,7 +86,7 @@ const LEVEL_UP_SKILLS = {
       minLevel: 5, spellLevel: 3, isSpell: true, concentration: true,
       type: 'aoe_save', range: 24, aoeShape: 'cube20', saveStat: 'wis', saveDc: 13,
       diceCount: 0, diceSides: 0, dmgType: '心靈',
-      applyStatus: { id: 'hypnotic_pattern', name: '催眠圖紋：震懾', duration: 2, incapacitated: true, charmed: true },
+      applyStatus: { id: 'hypnotic_pattern', name: '催眠圖紋：魅惑失能', duration: 2, incapacitated: true, charmed: true, rooted: true, endsOnDamage: true },
       durationText: '專注，最長 1 分鐘 · 20 呎立方',
       desc: '【3 環幻術 · 射程 120 呎 · 20 呎立方 · 專注】範圍內生物進行感知豁免（DC 依魅力與熟練加值計算），失敗者受魅惑並失能 2 輪。'
     }
@@ -157,7 +151,7 @@ function applyResourceProgression(member, level) {
   };
 }
 
-function advanceMember(member, level) {
+function advanceMember(member, level, wizardSpellChoices = []) {
   const classId = getClassId(member);
   const primaryStat = PRIMARY_STATS[classId];
   if (level === 4 && primaryStat && typeof member.stats?.[primaryStat] === 'number') {
@@ -187,37 +181,56 @@ function advanceMember(member, level) {
     getLevelUpSkills(classId).forEach(skill => {
       if (!member.selectedSkills.includes(skill.id)) member.selectedSkills.push(skill.id);
     });
+    wizardSpellChoices.forEach(spellId => {
+      if (!member.selectedSkills.includes(spellId)) member.selectedSkills.push(spellId);
+    });
   }
   member.hp = member.maxHp;
 }
 
-export function getLevelUpSummary(party, newLevel) {
+export function getLevelUpSummary(party, newLevel, wizardSpellChoices = {}) {
   if (![4, 5].includes(newLevel)) throw new RangeError('只支援升至 Lv.4 或 Lv.5。');
   const summaries = new Set();
   if (newLevel === 4) {
     summaries.add('主屬性 +1、生命值提升、法術位成長');
   } else {
     summaries.add('熟練加值提升至 +3、生命值提升');
-    party.forEach(member => {
+    party.forEach((member, index) => {
       const classId = getClassId(member);
       if (EXTRA_ATTACK_IDS.has(classId)) summaries.add('戰士、野蠻人、聖武士、遊俠與武僧獲得額外攻擊');
       if (classId === 'rogue') summaries.add('盜賊偷襲提升至 3d6');
+      if (classId === 'wizard') summaries.add('法師從三環法術中選擇兩項');
       getLevelUpSkills(classId).forEach(skill => summaries.add(`解鎖《${skill.name}》`));
+      (wizardSpellChoices[index] || []).forEach(spellId => {
+        const spell = getWizardThirdLevelSpellChoices().find(skill => skill.id === spellId);
+        if (spell) summaries.add(`法師習得《${spell.name}》`);
+      });
       if (classId === 'warlock') summaries.add('邪術師契約法術位提升至 3 環');
     });
   }
   return [...summaries];
 }
 
-export function advancePartyLevel(party, newLevel) {
+export function advancePartyLevel(party, newLevel, wizardSpellChoices = {}) {
   if (!Array.isArray(party) || !party.length) throw new TypeError('升級隊伍必須是非空陣列。');
   if (![4, 5].includes(newLevel)) throw new RangeError('只支援升至 Lv.4 或 Lv.5。');
-  party.forEach(member => {
+  const wizardSpellOptions = new Set(getWizardThirdLevelSpellChoices().map(skill => skill.id));
+  party.forEach((member, index) => {
+    const currentLevel = member.level || 3;
+    if (getClassId(member) === 'wizard' && currentLevel < 5 && newLevel >= 5) {
+      const choices = wizardSpellChoices[index];
+      if (!Array.isArray(choices) || choices.length !== 2 ||
+        new Set(choices).size !== 2 || choices.some(spellId => !wizardSpellOptions.has(spellId))) {
+        throw new RangeError(`法師【${member.name}】升至 Lv.5 必須選擇兩個不同的三環法術。`);
+      }
+    }
+  });
+  party.forEach((member, index) => {
     const currentLevel = member.level || 3;
     if (newLevel <= currentLevel) return;
     for (let level = currentLevel + 1; level <= newLevel; level++) {
-      advanceMember(member, level);
+      advanceMember(member, level, level === 5 ? wizardSpellChoices[index] || [] : []);
     }
   });
-  return getLevelUpSummary(party, newLevel);
+  return getLevelUpSummary(party, newLevel, wizardSpellChoices);
 }
