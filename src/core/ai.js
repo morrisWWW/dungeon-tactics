@@ -111,7 +111,7 @@ export async function runGoblinAI(goblin) {
             const defSpec = defender.basicAttack || defender.meleeAttack || {
               name: '近戰借機', range: 1, atkMod: 5, diceCount: 1, diceSides: 8, dmgMod: 3, dmgType: '揮砍'
             };
-            resolveSingleAttack(defender, goblin, { ...defSpec, name: `${defSpec.name} (借機)` }, false, false);
+            await resolveSingleAttack(defender, goblin, { ...defSpec, name: `${defSpec.name} (借機)` }, false, false);
             renderAllBattleUI();
             await sleep(350);
             if (checkBattleOutcome()) return;
@@ -137,7 +137,7 @@ export async function runGoblinAI(goblin) {
     if (battleState.active && goblin.hp > 0 && !goblin.isDead && !incapacitated && chosenTarget && chosenTarget.hp > 0 && !chosenTarget.isDead) {
       const distNow = chebyshevDist(goblin.x, goblin.y, chosenTarget.x, chosenTarget.y);
       if (distNow <= atkSpec.range && (atkSpec.range <= 1 || hasLineOfSight(goblin.x, goblin.y, chosenTarget.x, chosenTarget.y))) {
-        resolveSingleAttack(goblin, chosenTarget, atkSpec, false, false);
+        await resolveSingleAttack(goblin, chosenTarget, atkSpec, false, false);
         renderAllBattleUI();
         await sleep(420);
       }

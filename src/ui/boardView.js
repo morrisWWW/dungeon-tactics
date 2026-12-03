@@ -3,7 +3,7 @@ import { beginActionUndoCapture, checkBattleOutcome, endCurrentUnitTurn, execute
 import { sleep } from '../core/dice.js';
 import { getEffectiveMaxHp, getUnitConditions } from '../core/conditions.js';
 import { canMakeFiveFootMeleeAttack, chebyshevDist, getAffectedTilesForAoe, getPathOpportunityAttackers, hasLineOfSight } from '../core/geometry.js';
-import { battleState, getCurrentUnit, getUnitAt, isPillar } from '../core/state.js';
+import { battleState, getCurrentUnit, getPillarAt, getUnitAt, isPillar } from '../core/state.js';
 import { BOARD_SIZE } from '../data/constants.js';
 import { CONSUMABLES } from '../data/items.js';
 import { playSfx } from './audio.js';
@@ -23,6 +23,22 @@ const ZONE_VISUALS = {
   cloud_daggers: ['zone-cloud-daggers', 'fa-dagger', 'text-rose-200'],
   flaming_sphere: ['zone-flaming-sphere', 'fa-fire', 'text-orange-200']
 };
+
+function getSelectedAoeSkill(unit) {
+  if (!unit) return null;
+  const mode = battleState.selectedActionMode;
+  if (mode?.startsWith('skill:')) {
+    const sk = unit.skills.find(skill => `skill:${skill.id}` === mode);
+    if (sk && (sk.aoeShape || ['aoe_save', 'aoe_buff', 'aoe_attack'].includes(sk.type))) {
+      return sk;
+    }
+    return null;
+  }
+  if (mode === 'consumable:scroll_fireball') {
+    return CONSUMABLES.scroll_fireball;
+  }
+  return null;
+}
 
 function getAttackRangeTiles(unit) {
   const mode = battleState.selectedActionMode;
@@ -88,6 +104,18 @@ export async function handleTileClick(x, y) {
       movingUnit.y = moveOption.y;
       if (!isManeuverAllyMove) {
         movingUnit.remainingMove = Math.max(0, Math.round((movingUnit.remainingMove - moveOption.dist) * 10) / 10);
+        battleState.units.forEach(candidate => {
+          const gaze = candidate.statuses?.find(status =>
+            status.id === 'hypnotic_gaze' && status.sourceUid === movingUnit.uid
+          );
+          if (gaze && chebyshevDist(movingUnit.x, movingUnit.y, candidate.x, candidate.y) > 1) {
+            candidate.statuses = candidate.statuses.filter(status => status !== gaze);
+            addCombatLog(
+              `<span class="text-purple-300">👁️【${movingUnit.name}】</span>移動離開 5 呎範圍，【${candidate.name}】身上的《催眠凝視》結束。`,
+              'border-slate-700 bg-slate-900/60'
+            );
+          }
+        });
       }
       playSfx('click');
       renderAllBattleUI();
@@ -104,7 +132,7 @@ export async function handleTileClick(x, y) {
           `<span class="text-rose-400 font-bold">⚡ 觸發借機攻擊！</span>【${movingUnit.name}】離開【${defender.name}】的近戰觸及範圍，【${defender.name}】消耗反應揮刀攔截！`,
           'border-rose-500 bg-rose-950/35'
         );
-        resolveSingleAttack(defender, movingUnit, { ...oaSpec, name: `${oaSpec.name} (借機)` }, false, false);
+        await resolveSingleAttack(defender, movingUnit, { ...oaSpec, name: `${oaSpec.name} (借機)` }, false, false);
         renderAllBattleUI();
         await sleep(320);
         if (checkBattleOutcome()) return;
@@ -155,7 +183,7 @@ export async function handleTileClick(x, y) {
   const undoDiceCount = isContinuingMultiBuffSelection ? null : beginActionUndoCapture();
   battleState.isAnimating = true;
   try {
-    executePlayerAbilityOnTile(unit, x, y);
+    await executePlayerAbilityOnTile(unit, x, y);
   } finally {
     battleState.isAnimating = false;
     if (undoDiceCount !== null) finishActionUndoCapture(undoDiceCount);
@@ -192,7 +220,10 @@ export function renderBoard() {
   board.innerHTML = '';
 
   const currUnit = getCurrentUnit();
-  const attackRangeTiles = currUnit?.faction === 'player'
+  const selectedAoeSkill = currUnit?.faction === 'player'
+    ? getSelectedAoeSkill(currUnit)
+    : null;
+  const attackRangeTiles = currUnit?.faction === 'player' && !selectedAoeSkill
     ? getAttackRangeTiles(currUnit)
     : new Set();
 
@@ -225,16 +256,26 @@ export function renderBoard() {
         tile.classList.add('tile-attack-range');
       }
       if (battleState.validTargetTiles.some(t => t.x === x && t.y === y)) {
-        const occupant = getUnitAt(x, y);
-        if (occupant && occupant.faction === 'player') {
-          tile.classList.add('tile-heal');
+        if (selectedAoeSkill) {
+          tile.classList.add('tile-aoe-aimable');
         } else {
-          tile.classList.add('tile-attack');
+          const occupant = getUnitAt(x, y);
+          const isFriendlyPlacement = battleState.selectedActionMode === 'skill:w_minor_conjuration';
+          if (isFriendlyPlacement || (occupant && occupant.faction === 'player')) {
+            tile.classList.add('tile-heal');
+          } else {
+            tile.classList.add('tile-attack');
+          }
         }
       }
 
-      if (isPillar(x, y)) {
-        tile.innerHTML = `<div class="w-[72%] h-[72%] rounded-md bg-gradient-to-br from-slate-600 to-slate-800 border border-amber-500/35 flex items-center justify-center text-slate-300 shadow-inner" title="戰術石柱（提供掩體）"><i class="fa-solid fa-monument text-[10px] sm:text-xs"></i></div>`;
+      const pillar = getPillarAt(x, y);
+      if (pillar) {
+        if (pillar.isConjuredObstacle) {
+          tile.innerHTML = `<div class="w-[72%] h-[72%] rounded-md bg-gradient-to-br from-sky-700/90 to-indigo-900/95 border border-sky-300/75 flex items-center justify-center text-sky-200 shadow-[0_0_8px_rgba(56,189,248,0.45)]" title="微型召喚障礙物（${pillar.conjuredByName || '法師'} · 提供半掩體 +2 AC）"><i class="fa-solid fa-cube text-[10px] sm:text-xs"></i></div>`;
+        } else {
+          tile.innerHTML = `<div class="w-[72%] h-[72%] rounded-md bg-gradient-to-br from-slate-600 to-slate-800 border border-amber-500/35 flex items-center justify-center text-slate-300 shadow-inner" title="戰術石柱（提供掩體）"><i class="fa-solid fa-monument text-[10px] sm:text-xs"></i></div>`;
+        }
       } else {
         const unit = battleState.units.find(u => !u.isDead && u.x === x && u.y === y);
         if (unit) {
@@ -305,16 +346,8 @@ export function updateAoeHoverPreview() {
 
   const currUnit = getCurrentUnit();
   if (!battleState.active || !battleState.hoverTile || !currUnit || currUnit.faction !== 'player') return;
-  const mode = battleState.selectedActionMode;
-  let sk;
-  if (mode?.startsWith('skill:')) {
-    sk = currUnit.skills.find(skill => `skill:${skill.id}` === mode);
-    if (!sk || (sk.type !== 'aoe_save' && sk.type !== 'aoe_buff' && sk.type !== 'aoe_attack')) return;
-  } else if (mode === 'consumable:scroll_fireball') {
-    sk = CONSUMABLES.scroll_fireball;
-  } else {
-    return;
-  }
+  const sk = getSelectedAoeSkill(currUnit);
+  if (!sk) return;
 
   const validHover = battleState.validTargetTiles.some(t => t.x === battleState.hoverTile.x && t.y === battleState.hoverTile.y);
   if (!validHover) return;

@@ -600,6 +600,7 @@ export function renderPrepCards() {
           <span>移動 <b>${tpl.move}格</b></span><span class="text-amber-300">${escapeHtml(tpl.roleTag)}</span>
         </div>
         ${tpl.skills.some(skill => skill.isRacial) ? `<div class="rounded-lg border border-amber-400/25 bg-amber-950/20 px-2 py-1.5 text-[10px] text-amber-200">種族能力：${tpl.skills.filter(skill => skill.isRacial).map(skill => escapeHtml(skill.name)).join('、')}</div>` : ''}
+        ${allSkillOptions.some(skill => skill.isCoreFeature && !skill.isRacial && skill.subclassId) ? `<div class="rounded-lg border border-purple-400/25 bg-purple-950/20 px-2 py-1.5 text-[10px] text-purple-200">學派專有技能：${allSkillOptions.filter(skill => skill.isCoreFeature && !skill.isRacial && skill.subclassId).map(skill => escapeHtml(skill.name)).join('、')}</div>` : ''}
         ${equipmentHtml}
         <details data-skill-list class="rounded-xl border border-slate-800 bg-slate-950/40">
           <summary class="cursor-pointer px-2.5 py-2 text-[11px] font-bold text-slate-300">能力／法術配搭 <span class="text-amber-300">(${pickedSkills.length} 項${classId === 'fighter' && selectedSubclassId === 'eldritch_knight' ? ` · 戲法 ${selectedCantripCount}/2 · 法術 ${selectedLeveledSpellCount}/${spellLimit}` : classId === 'wizard' ? ` · 戲法 ${selectedCantripCount}/3 · 法術 ${selectedLeveledSpellCount}/${spellLimit}` : spellLimit ? ` · 法術 ${selectedSpellCount}/${spellLimit}` : ''})</span></summary>

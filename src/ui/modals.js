@@ -164,3 +164,90 @@ export function renderFinalVaultChoices(items, maxItems, onSubmit) {
     onSubmit(checkboxes.filter(input => input.checked).map(input => input.dataset.vaultUid));
   });
 }
+
+const REACTION_ACCENTS = {
+  amber: {
+    border: 'border-amber-400/80',
+    badge: 'bg-amber-500/20 border-amber-400 text-amber-300',
+    btn: 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+  },
+  sky: {
+    border: 'border-sky-400/80',
+    badge: 'bg-sky-500/20 border-sky-400 text-sky-300',
+    btn: 'bg-sky-400 hover:bg-sky-300 text-slate-950'
+  }
+};
+
+/** 顯示戰鬥反應確認視窗並回傳玩家選擇。 */
+export function promptReactionModal({
+  icon = 'fa-bolt',
+  accent = 'amber',
+  title = '觸發反應動作！',
+  bodyHtml = '',
+  confirmLabel = '確認發動',
+  cancelLabel = '放棄反應'
+}) {
+  return new Promise(resolve => {
+    const old = document.getElementById('dynamic-reaction-overlay');
+    if (old) old.remove();
+
+    const style = REACTION_ACCENTS[accent] || REACTION_ACCENTS.amber;
+    const overlay = document.createElement('div');
+    overlay.id = 'dynamic-reaction-overlay';
+    overlay.className = 'fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4';
+    overlay.innerHTML = `
+      <div class="fantasy-panel max-w-sm w-full rounded-2xl p-5 border-2 ${style.border} text-center">
+        <div class="w-12 h-12 mx-auto rounded-xl border ${style.badge} flex items-center justify-center text-xl mb-2.5">
+          <i class="fa-solid ${escapeHtml(icon)}"></i>
+        </div>
+        <h3 class="text-base font-black text-white mb-1">${escapeHtml(title)}</h3>
+        <p class="text-xs text-slate-300 leading-relaxed mb-4">${bodyHtml}</p>
+        <div class="flex gap-2.5 justify-center">
+          <button type="button" id="reaction-btn-yes" class="px-4 py-2 rounded-xl ${style.btn} font-black text-xs transition">
+            ${escapeHtml(confirmLabel)}
+          </button>
+          <button type="button" id="reaction-btn-no" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 font-bold text-xs transition">
+            ${escapeHtml(cancelLabel)}
+          </button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+
+    const cleanup = (ans) => {
+      overlay.remove();
+      resolve(ans);
+    };
+    overlay.querySelector('#reaction-btn-yes').onclick = () => cleanup(true);
+    overlay.querySelector('#reaction-btn-no').onclick = () => cleanup(false);
+  });
+}
+
+/** 詢問玩家是否以反應施放《護盾術》偏轉來襲攻擊。 */
+export function promptShieldReaction({ target, attacker, spec, totalAtk, effectiveAC, newAC, slotLevel, isCrit }) {
+  const outcomeHint = isCrit
+    ? '<span class="text-rose-300 font-bold">（注意：對方擲出自然重擊，提升 AC 仍無法避免命中）</span>'
+    : totalAtk < newAC
+      ? '<span class="text-emerald-300 font-bold">（施放後 AC 達 ' + newAC + '，可立即偏轉本次攻擊！）</span>'
+      : '<span class="text-amber-300 font-bold">（對方命中 ' + totalAtk + ' 仍高於新 AC ' + newAC + '）</span>';
+  return promptReactionModal({
+    icon: 'fa-shield-halved',
+    accent: 'sky',
+    title: '是否施放《護盾術 (Shield)》？',
+    bodyHtml: `<b class="text-rose-300">${escapeHtml(attacker.name)}</b> 的《${escapeHtml(spec.name || '攻擊')}》命中總和為 <b>${totalAtk}</b>（vs <b class="text-sky-300">${escapeHtml(target.name)}</b> 當前 AC <b>${effectiveAC}</b>）。是否消耗「反應」與 <b>${slotLevel} 環法術位</b>，令 AC +5 至下回合開始？<br>${outcomeHint}`,
+    confirmLabel: `施放護盾術 (消耗 ${slotLevel} 環)`,
+    cancelLabel: '保留反應'
+  });
+}
+
+/** 詢問戰鬥大師是否消耗 1 顆優勢骰發動《精準攻擊》。 */
+export function promptPrecisionAttackReaction({ attacker, target, spec, totalAtk, effectiveAC, missGap, diceRemaining, dieSides }) {
+  return promptReactionModal({
+    icon: 'fa-crosshairs',
+    accent: 'amber',
+    title: '是否發動《精準攻擊 (Precision Attack)》？',
+    bodyHtml: `<b class="text-sky-300">${escapeHtml(attacker.name)}</b> 的《${escapeHtml(spec.name || '攻擊')}》擲出 <b>${totalAtk}</b>（vs <b class="text-rose-300">${escapeHtml(target.name)}</b> AC <b>${effectiveAC}</b>），僅差 <b>${missGap}</b> 點未命中！<br>是否消耗 1 顆戰術優勢骰（剩餘 ${diceRemaining} 顆）擲 <b>1d${dieSides}</b> 加值命中總和？`,
+    confirmLabel: `消耗優勢骰 (+1d${dieSides})`,
+    cancelLabel: '維持未命中'
+  });
+}

@@ -27,10 +27,87 @@ import { CONSUMABLES, createItemInstance, getEquipmentBonuses, rollLootPool } fr
 import { getHeroTemplate } from './customHeroes.js';
 import { playSfx } from '../ui/audio.js';
 import { addCombatLog, formatStatusDuration, renderAllBattleUI, showToast, spawnFloatingText, updateD20Display } from '../ui/hudView.js';
-import { renderLootChoices } from '../ui/modals.js';
+import { promptPrecisionAttackReaction, promptReactionModal, promptShieldReaction, renderLootChoices } from '../ui/modals.js';
 
 function getClassId(unit) {
   return unit.classId || unit.id;
+}
+
+function getExhaustionLevel(unit) {
+  return unit?.exhaustion ?? unit?.exhaustionLevel ?? 0;
+}
+
+function isLightMeleeWeaponAttack(atk) {
+  return Boolean(atk && atk.isWeaponAttack && atk.lightWeapon && !atk.isRangedWeapon && !atk.isRangedSpell);
+}
+
+function canUseOffhandAttack(unit) {
+  return Boolean(
+    unit &&
+    unit.mainHandLightAttackUsedThisTurn &&
+    unit.offhandAttackPending &&
+    unit.hasBonusAction &&
+    isLightMeleeWeaponAttack(unit.offhandAttack)
+  );
+}
+
+function triggerArcaneWardOnCast(caster, spell, castLevel = null) {
+  if (!caster || caster.classId !== 'wizard' || caster.subclassId !== 'abjuration') return;
+  if (spell?.isCantrip) return;
+  const spellLevel = castLevel ?? spell?.slotLevel ?? spell?.spellLevel ?? 0;
+  if (spell?.spellSchool !== 'abjuration' || !Number.isInteger(spellLevel) || spellLevel < 1) return;
+  const wardMax = Math.max(1, 2 * (caster.level || 3) + (caster.stats?.int || 0));
+  if (!caster.arcaneWard?.created) {
+    caster.arcaneWard = { current: wardMax, max: wardMax, created: true };
+    caster.tempHp = Math.max(caster.tempHp || 0, wardMax);
+    spawnFloatingText(caster.x, caster.y, `+${wardMax} 臨時 HP`, 'text-sky-300');
+    addCombatLog(
+      `<span class="text-sky-300 font-bold">🛡️【${caster.name}】</span>觸發「奧術守護」，獲得 <b>${wardMax}</b> 點臨時生命（2×等級＋智力；持續至長休，每次長休僅可建立一次）。`,
+      'border-sky-400 bg-slate-900/75'
+    );
+  } else {
+    caster.arcaneWard.max = wardMax;
+    const prevWard = Math.max(0, Math.min(wardMax, caster.arcaneWard.current ?? 0));
+    const regain = 2 * spellLevel;
+    const nextWard = Math.min(wardMax, prevWard + regain);
+    const actualRegain = nextWard - prevWard;
+    caster.arcaneWard.current = nextWard;
+    caster.tempHp = Math.max(caster.tempHp || 0, nextWard);
+    if (actualRegain > 0) {
+      spawnFloatingText(caster.x, caster.y, `+${actualRegain} 奧術守護`, 'text-sky-300');
+    }
+    addCombatLog(
+      `<span class="text-sky-300 font-bold">🛡️【${caster.name}】</span>施放 ${spellLevel} 環防護法術，奧術守護恢復 <b>${actualRegain}</b> 點臨時生命（護盾 ${nextWard}/${wardMax}）。`,
+      'border-sky-400 bg-slate-900/75'
+    );
+  }
+}
+
+function endRage(unit, reason = '狂暴結束') {
+  if (!unit || !unit.statuses?.some(status => status.id === 'raging')) return false;
+  unit.statuses = unit.statuses.filter(status => status.id !== 'raging');
+  if (unit.frenzyExhaustionPending) {
+    unit.frenzyExhaustionPending = false;
+    const nextExhaustion = Math.min(6, getExhaustionLevel(unit) + 1);
+    unit.exhaustion = nextExhaustion;
+    unit.exhaustionLevel = nextExhaustion;
+    unit.hp = Math.min(unit.hp, getEffectiveMaxHp(unit));
+    addCombatLog(
+      `<span class="text-amber-300 font-bold">🔥【${unit.name}】</span>狂暴結束（${reason}），因《狂亂追擊》附加 1 層力竭狀態（目前第 ${nextExhaustion} 級，屬性檢定承受劣勢，直至長休消除）。`,
+      'border-amber-500 bg-amber-950/35'
+    );
+    if (nextExhaustion >= 6) {
+      unit.hp = 0;
+      unit.isDead = true;
+      addCombatLog(`<span class="text-rose-500 font-black">⚰️【${unit.name}】</span>力竭達到第 6 級，死亡！`, 'border-rose-600 bg-rose-950/50');
+    }
+  } else {
+    addCombatLog(
+      `<span class="text-amber-300 font-bold">🔥【${unit.name}】</span>狂暴結束（${reason}）。`,
+      'border-amber-400 bg-slate-900/75'
+    );
+  }
+  return true;
 }
 
 function applyProneCondition(unit) {
@@ -57,7 +134,7 @@ function hasVisibleFrightener(unit) {
 
 function rollAbilityCheckD20(unit, label) {
   const first = rollD20ForUnit(unit, label);
-  const hasDisadvantage = (unit.exhaustion || 0) >= 1 ||
+  const hasDisadvantage = getExhaustionLevel(unit) >= 1 ||
     hasCondition(unit, 'poisoned') ||
     hasVisibleFrightener(unit) ||
     (unit.statuses || []).some(status => status.abilityCheckDisadvantage);
@@ -93,21 +170,37 @@ function getAvailableShieldSpellSlot(unit, skill) {
     : Math.min(...availableLevels);
 }
 
-function triggerShieldReaction(unit, trigger) {
-  const skill = unit?.skills?.find(candidate => candidate.id === 'w_shield');
-  if (!skill || !canUseSkill(unit, skill)) return false;
+function getShieldReactionAvailability(unit) {
+  if (!unit || unit.faction !== 'player' || !unit.hasReaction || isIncapacitated(unit)) return null;
+  if (unit.statuses?.some(status => status.id === 'shield' || status.id === 'shield_spell')) return null;
+  const skill = unit.skills?.find(candidate => candidate.id === 'w_shield');
+  if (!skill) return null;
+  if (unit.bonusActionSpellCastThisTurn && getCurrentUnit()?.uid === unit.uid) return null;
   const slotLevel = getAvailableShieldSpellSlot(unit, skill);
-  if (!slotLevel || !window.confirm(`《護盾術》：${trigger}，消耗反應與 ${slotLevel} 環法術位，AC +5 並抵消魔法飛彈？`)) {
-    return false;
-  }
+  if (!slotLevel || !unit.spellSlots || (unit.spellSlots[slotLevel] || 0) <= 0) return null;
+  return { skill, slotLevel };
+}
 
-  consumeSkillResources(unit, { ...skill, slotLevel });
-  unit.statuses = unit.statuses.filter(status => status.id !== 'shield_spell');
-  unit.statuses.push({ ...skill.applyStatus, duration: 1, sourceUid: unit.uid });
+function applyShieldReactionCast(unit, skill, slotLevel) {
+  unit.hasReaction = false;
+  unit.spellSlots[slotLevel] = Math.max(0, (unit.spellSlots[slotLevel] || 0) - 1);
+  unit.statuses = unit.statuses.filter(status => status.id !== 'shield' && status.id !== 'shield_spell');
+  unit.statuses.push({ id: 'shield', name: '護盾術 (AC+5)', duration: 1, acBonus: 5, sourceUid: unit.uid });
+  triggerArcaneWardOnCast(unit, skill, slotLevel);
   addCombatLog(
     `<span class="text-sky-300 font-bold">🛡️【${unit.name}】</span>消耗反應與 ${slotLevel} 環法術位施放《護盾術》，AC +5 至下回合開始。`,
     'border-sky-400 bg-slate-900/75'
   );
+}
+
+function triggerShieldReaction(unit, trigger) {
+  const avail = getShieldReactionAvailability(unit);
+  if (!avail) return false;
+  const { skill, slotLevel } = avail;
+  if (!window.confirm(`《護盾術》：${trigger}，消耗反應與 ${slotLevel} 環法術位，AC +5 並抵消魔法飛彈？`)) {
+    return false;
+  }
+  applyShieldReactionCast(unit, skill, slotLevel);
   return true;
 }
 
@@ -132,25 +225,6 @@ function getSweepingAttackTargets(unit, primaryX, primaryY, reach) {
 }
 
 function rollD20ForUnit(unit, label = '檢定') {
-  /* 預言學派 Portent：可用預先擲好的 d20 替換此次檢定 */
-  if (unit && unit.subclassId === 'divination' && unit.portentDice && unit.portentDice.length > 0) {
-    const usePortent = unit.faction === 'player'
-      ? window.confirm(`【${unit.name}】預言骰可用：${unit.portentDice.join('、')}，是否使用其中一個替換此次 ${label}？`)
-      : true;
-    if (usePortent) {
-      // 玩家選最高，敵人選最低（簡化AI）
-      const portentDie = unit.faction === 'player'
-        ? Math.max(...unit.portentDice)
-        : Math.min(...unit.portentDice);
-      unit.portentDice = unit.portentDice.filter(d => d !== portentDie);
-      addCombatLog(
-        `<span class="text-violet-300 font-bold">🔮【${unit.name}】</span>使用預言骰 ${portentDie} 代替 ${label}。`,
-        'border-violet-400 bg-violet-950/25'
-      );
-      return portentDie;
-    }
-  }
-
   const result = rollDie(20);
   if (result !== 1 || !unit?.halflingLuck) return result;
   const reroll = rollDie(20);
@@ -183,9 +257,11 @@ function setSpellSaveDc(skill, saveDc) {
 
 function scaleSkillForLevel(skill, levelBonuses) {
   const isSpell = Boolean(skill.isSpell || skill.spellLevel || skill.isRangedSpell);
-  const dcBonus = isSpell
-    ? levelBonuses.spellSaveDcBonus
-    : levelBonuses.proficiencyBonus - 2;
+  const dcBonus = skill.usesSpellSaveDc
+    ? 0
+    : isSpell
+      ? levelBonuses.spellSaveDcBonus
+      : levelBonuses.proficiencyBonus - 2;
   return {
     ...skill,
     atkMod: Number.isFinite(skill.atkMod)
@@ -250,7 +326,7 @@ function applyFighterStyle(skill, style) {
     return { ...skill, greatWeaponFighting: true };
   }
   if (style === 'two_weapon' && skill.weaponHand === 'off' && isWeaponAttack) {
-    return { ...skill, dmgMod: (skill.dmgMod || 0) + (skill.abilityModifier || 0) };
+    return { ...skill, dmgMod: skill.abilityModifier || 0 };
   }
   return skill;
 }
@@ -277,7 +353,7 @@ function createWeaponAttack(
     atkMod: attackModifier + proficiencyBonus,
     diceCount: weapon.diceCount,
     diceSides,
-    dmgMod: hand === 'main' ? attackModifier : 0,
+    dmgMod: hand === 'main' ? attackModifier : Math.min(0, attackModifier),
     abilityModifier: attackModifier,
     dmgType: weapon.damageType,
     isWeaponAttack: true,
@@ -438,20 +514,11 @@ export function advanceTurnIndex() {
   }
   if (endingUnit && endingUnit.hp > 0 && !endingUnit.isDead) resolveRepeatSaves(endingUnit);
   const rageStatus = endingUnit?.statuses.find(status => status.id === 'raging');
-  if (rageStatus?.rageJustStarted) {
-    rageStatus.rageJustStarted = false;
-  } else if (rageStatus &&
-    !endingUnit.rageAttackedThisTurn && !endingUnit.rageTookDamageThisTurn) {
-    if (rageStatus.frenzied) {
-      endingUnit.exhaustion = Math.min(6, (endingUnit.exhaustion || 0) + 1);
-      endingUnit.hp = Math.min(endingUnit.hp, getEffectiveMaxHp(endingUnit));
-      if (endingUnit.exhaustion >= 6) {
-        endingUnit.hp = 0;
-        endingUnit.isDead = true;
-        addCombatLog(`<span class="text-rose-500 font-black">⚰️【${endingUnit.name}】</span>力竭達到第 6 級，死亡！`, 'border-rose-600 bg-rose-950/50');
-      }
-    }
-    endingUnit.statuses = endingUnit.statuses.filter(status => status.id !== 'raging');
+  if (rageStatus && !endingUnit.attackedOrDamagedThisTurn) {
+    endRage(endingUnit, '本回合既未攻擊敵人也未受傷，提前結束');
+  }
+  if (endingUnit) {
+    endingUnit.attackedOrDamagedThisTurn = false;
   }
   if (checkBattleOutcome()) return;
   battleState.turnIndex++;
@@ -509,6 +576,7 @@ export function checkBattleOutcome() {
   );
 
   if (aliveEnemies.length === 0) {
+    battleState.units.forEach(u => endRage(u, '戰鬥結束'));
     battleState.active = false;
     playSfx('heal');
     document.getElementById('result-icon').innerHTML = '<i class="fa-solid fa-trophy"></i>';
@@ -569,6 +637,7 @@ export function checkBattleOutcome() {
   }
 
   if (activeHeroes.length === 0) {
+    battleState.units.forEach(u => endRage(u, '戰鬥結束'));
     battleState.active = false;
     playSfx('hit');
     document.getElementById('result-icon').innerHTML = '<i class="fa-solid fa-skull-crossbones text-rose-400"></i>';
@@ -645,7 +714,10 @@ export function triggerZoneEffectsOnUnit(unit, triggerLabel = '處於領域中')
         { uid: z.casterUid, name: z.casterName, faction: unit.faction === 'player' ? 'enemy' : 'player' };
       if (z.type === 'cloud_daggers') {
         const damage = rollDiceSet(z.diceCount || 4, z.diceSides || 4).total;
-        applyDamageToUnit(caster, unit, damage, z.dmgType || '揮砍', false, `《${z.name}》`);
+        applyDamageToUnit(caster, unit, damage, z.dmgType || '揮砍', false, `《${z.name}》`, {
+          spellLevel: z.spellLevel || 0,
+          spellSchool: z.spellSchool || null
+        });
         addCombatLog(
           `<span class="text-purple-300 font-bold">🗡️【${unit.name}】</span>${triggerLabel}受到《${z.name}》造成 ${damage} 點傷害。`,
           'border-purple-400 bg-slate-900/75'
@@ -658,7 +730,9 @@ export function triggerZoneEffectsOnUnit(unit, triggerLabel = '處於領域中')
           diceCount: z.diceCount || 2,
           diceSides: z.diceSides || 6,
           dmgType: z.dmgType || '火焰',
-          halfOnSave: true
+          halfOnSave: true,
+          spellLevel: z.spellLevel || 0,
+          spellSchool: z.spellSchool || null
         });
       }
       continue;
@@ -667,6 +741,8 @@ export function triggerZoneEffectsOnUnit(unit, triggerLabel = '處於領域中')
       if (z.triggeredThisRound?.[unit.uid] === battleState.round) continue;
       z.triggeredThisRound ||= {};
       z.triggeredThisRound[unit.uid] = battleState.round;
+      const caster = battleState.units.find(candidate => candidate.uid === z.casterUid) ||
+        { uid: z.casterUid, name: z.casterName, faction: unit.faction === 'player' ? 'enemy' : 'player' };
       const die = rollD20ForUnit(unit, '月華之光豁免');
       const conMod = unit.stats?.con || 0;
       const blessVal = unit.statuses.some(status => status.blessDice) ? rollDie(4) : 0;
@@ -674,7 +750,10 @@ export function triggerZoneEffectsOnUnit(unit, triggerLabel = '處於領域中')
       const saved = total >= z.saveDc;
       const dmgRoll = rollDiceSet(2, 10);
       const dmg = saved ? Math.floor(dmgRoll.total / 2) : dmgRoll.total;
-      applyDamageToUnit({ name: z.casterName }, unit, dmg, '光耀', false, '《月華之光領域》');
+      applyDamageToUnit(caster, unit, dmg, '光耀', false, '《月華之光領域》', {
+        spellLevel: z.spellLevel || 0,
+        spellSchool: z.spellSchool || null
+      });
       addCombatLog(
         `<span class="text-sky-200 font-bold">🌙【${unit.name}】</span>${triggerLabel}觸發《月華之光》（剩 ${z.duration} 輪），體質豁免 <b>${total}</b> vs DC ${z.saveDc}（${saved ? '成功減半' : '失敗'}），受到 <b>${dmg}</b> 點光耀傷害！`,
         'border-sky-300 bg-slate-900/80'
@@ -697,6 +776,7 @@ export function startUnitTurn() {
   unit.remainingMove = unit.move;
   unit.hasAction = true;
   unit.hasBonusAction = true;
+  unit.mainHandLightAttackUsedThisTurn = false;
   unit.offhandAttackPending = false;
   unit.hasReaction = true;
   unit.isDisengaged = false;
@@ -705,30 +785,23 @@ export function startUnitTurn() {
   unit.attackActionUsedThisTurn = false;
   unit.sneakAttackUsedThisTurn = false;
   unit.colossusUsedThisTurn = false;
-  unit.rageAttackedThisTurn = false;
-  unit.rageTookDamageThisTurn = false;
   unit.grimHarvestUsedThisTurn = false;
   unit.hasTakenTurnThisCombat = true;
   battleState.multiSelectState = null;
 
-  /* 預言學派 Portent：每回合開始時若無預言骰，擲取2d20 */
-  if (unit.subclassId === 'divination' && !unit.portentDice) {
-    unit.portentDice = [rollDie(20), rollDie(20)];
-    addCombatLog(
-      `<span class="text-violet-300 font-bold">🔮【${unit.name}】</span>預言骰已擲定：${unit.portentDice.join('、')}，可於本場戰鬥中替換一次d20檢定。`,
-      'border-violet-400 bg-violet-950/25'
-    );
-  }
-
   const expiringProne = unit.statuses.some(status =>
     status.prone && !['prone', 'grease_prone'].includes(status.id) &&
     typeof status.duration === 'number' && status.duration <= 1
+  );
+  const expiringRage = unit.statuses.some(status =>
+    status.id === 'raging' && typeof status.duration === 'number' && status.duration <= 1
   );
   unit.statuses.forEach(status => {
     if (typeof status.duration === 'number' && !['prone', 'grease_prone'].includes(status.id)) {
       status.duration -= 1;
     }
   });
+  if (expiringRage) endRage(unit, '狂暴持續時間結束');
   unit.statuses = unit.statuses.filter(s => typeof s.duration !== 'number' || s.duration > 0);
   if (expiringProne) applyProneCondition(unit);
   unit.remainingMove = getEffectiveSpeed(unit);
@@ -1000,6 +1073,7 @@ export function startBattle() {
       extraAttack: Boolean(campaignMember?.extraAttack),
       extraAttackPending: 0,
       offhandAttack,
+      mainHandLightAttackUsedThisTurn: false,
       offhandAttackPending: false,
       weaponLoadout: { ...weaponLoadout },
       attackSequence: 0,
@@ -1017,6 +1091,7 @@ export function startBattle() {
       hp: campaignMember?.hp ?? tpl.maxHp,
       maxHp: campaignMember?.maxHp ?? tpl.maxHp,
       exhaustion: campaignMember?.exhaustion ?? tpl.exhaustion ?? 0,
+      exhaustionLevel: campaignMember?.exhaustion ?? tpl.exhaustion ?? 0,
       ac: campaignMember?.ac ?? calculateArmorClass(
         classId, levelStats, armorId, shield?.id || '', subclassId,
         fighterStyle === 'defense'
@@ -1035,12 +1110,14 @@ export function startBattle() {
       deathSaves: { success: 0, failure: 0 },
       isStabilized: false,
       isDead: false,
-      tempHp: 0,
+      arcaneWard: campaignMember?.arcaneWard ? { ...campaignMember.arcaneWard } : null,
+      tempHp: campaignMember?.arcaneWard?.current || 0,
+      hypnoticGazeAttemptedUids: [...(campaignMember?.hypnoticGazeAttemptedUids || [])],
       attackActionUsedThisTurn: false,
       bonusActionSpellCastThisTurn: false,
       hasTakenTurnThisCombat: false,
-      rageAttackedThisTurn: false,
-      rageTookDamageThisTurn: false,
+      attackedOrDamagedThisTurn: false,
+      frenzyExhaustionPending: false,
       spellSlots: campaignMember?.spellSlots
         ? { ...campaignMember.spellSlots }
         : subclassSpellSlots || (tpl.spellSlots ? { ...tpl.spellSlots } : null),
@@ -1082,6 +1159,7 @@ export function startBattle() {
       statuses: [],
       isDead: false,
       tempHp: 0,
+      attackedOrDamagedThisTurn: false,
       creatureType: en.creatureType || 'humanoid',
       initiative: rollDie(20) + (en.stats?.dex || 0)
     });
@@ -1237,7 +1315,7 @@ export function computeValidTargetTiles(unit, mode) {
     const atk = mode === 'offhand_attack' ? unit.offhandAttack : unit.basicAttack;
     if (!atk) return [];
     if (mode === 'basic' && !unit.hasAction) return [];
-    if (mode === 'offhand_attack' && (!unit.offhandAttackPending || !unit.hasBonusAction)) return [];
+    if (mode === 'offhand_attack' && !canUseOffhandAttack(unit)) return [];
     for (let x = 0; x < BOARD_SIZE; x++) {
       for (let y = 0; y < BOARD_SIZE; y++) {
         const target = getUnitAt(x, y);
@@ -1289,6 +1367,19 @@ export function computeValidTargetTiles(unit, mode) {
         for (let y = 0; y < BOARD_SIZE; y++) {
           if (isPillar(x, y) || getOccupyingUnitAt(x, y)) continue;
           if (chebyshevDist(unit.x, unit.y, x, y) <= skill.range) {
+            tiles.push({ x, y });
+          }
+        }
+      }
+      return tiles;
+    }
+
+    if (skill.type === 'minor_conjuration') {
+      for (let x = 0; x < BOARD_SIZE; x++) {
+        for (let y = 0; y < BOARD_SIZE; y++) {
+          if (isPillar(x, y) || getOccupyingUnitAt(x, y)) continue;
+          if (chebyshevDist(unit.x, unit.y, x, y) <= skill.range &&
+            hasLineOfSight(unit.x, unit.y, x, y)) {
             tiles.push({ x, y });
           }
         }
@@ -1503,8 +1594,7 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
   const unit = getCurrentUnit();
   if (!unit || unit.faction !== 'player') return;
   if (mode === 'extra_attack' && !unit.extraAttackPending) return;
-  if (mode === 'offhand_attack' &&
-    (!unit.offhandAttackPending || !unit.hasBonusAction || !unit.offhandAttack)) return;
+  if (mode === 'offhand_attack' && !canUseOffhandAttack(unit)) return;
 
   playSfx('click');
   battleState.multiSelectState = null;
@@ -1758,13 +1848,16 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
       const undoDiceCount = beginActionUndoCapture();
       consumeSkillResources(unit, skill);
       if (skill.applyStatus) {
+        if (skill.applyStatus.id === 'raging' && unit.concentratingOn) {
+          const lostSpell = unit.concentratingOn.name;
+          endConcentration(unit);
+          addCombatLog(
+            `<span class="text-amber-400 font-bold">🔥【${unit.name}】</span>進入狂暴，自動中斷《${lostSpell}》的專注！`,
+            'border-amber-500 bg-slate-900/75'
+          );
+        }
         unit.statuses = unit.statuses.filter(s => s.id !== skill.applyStatus.id);
         unit.statuses.push({ ...skill.applyStatus, concentration: Boolean(skill.concentration), sourceUid: unit.uid });
-        if (skill.applyStatus.id === 'raging') {
-          unit.statuses.find(status => status.id === 'raging').rageJustStarted = true;
-          unit.rageAttackedThisTurn = false;
-          unit.rageTookDamageThisTurn = false;
-        }
         if (skill.applyStatus.tempHp) {
           unit.tempHp = Math.max(unit.tempHp || 0, skill.applyStatus.tempHp);
         }
@@ -1774,15 +1867,11 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
             (unit.remainingMove || 0) + skill.applyStatus.moveBonus
           );
         }
-        if (skill.applyStatus.moveBonus) {
-          unit.remainingMove = Math.min(
-            unit.move + skill.applyStatus.moveBonus,
-            (unit.remainingMove || 0) + skill.applyStatus.moveBonus
-          );
-        }
+        triggerArcaneWardOnCast(unit, skill);
         playSfx('heal');
         spawnFloatingText(unit.x, unit.y, skill.applyStatus.name, 'text-amber-300');
-        addCombatLog(`<span class="text-amber-300 font-bold">🔥【${unit.name}】</span>發動《${skill.name}》（${skill.applyStatus.name}，${formatStatusDuration(skill.applyStatus)}）！`, 'border-amber-400 bg-amber-950/30');
+        const logIcon = skill.applyStatus.id === 'raging' ? '🔥' : '✨';
+        addCombatLog(`<span class="text-amber-300 font-bold">${logIcon}【${unit.name}】</span>發動《${skill.name}》（${skill.applyStatus.name}，${formatStatusDuration(skill.applyStatus)}）！`, 'border-amber-400 bg-amber-950/30');
       }
       finishPlayerStep(unit);
       finishActionUndoCapture(undoDiceCount);
@@ -1930,7 +2019,7 @@ export function consumeSkillResources(unit, skill, { deferSuperiority = false } 
     const slotLevel = getSpellSlotLevel(unit, skill);
     unit.spellSlots[slotLevel] = Math.max(0, (unit.spellSlots[slotLevel] || 0) - 1);
   }
-  if (skill.spellLevel) {
+  if (skill.spellLevel && !skill.isReaction) {
     unit.leveledSpellCastThisTurn = true;
   }
   if (skill.isSpell && skill.isBonusAction) unit.bonusActionSpellCastThisTurn = true;
@@ -1938,8 +2027,10 @@ export function consumeSkillResources(unit, skill, { deferSuperiority = false } 
     endConcentration(unit);
     unit.concentratingOn = { name: skill.name };
   }
-  battleState.moveAnchorPos = { x: unit.x, y: unit.y };
-  battleState.moveAnchorMove = unit.remainingMove;
+  if (!skill.isReaction) {
+    battleState.moveAnchorPos = { x: unit.x, y: unit.y };
+    battleState.moveAnchorMove = unit.remainingMove;
+  }
 }
 
 function endInvisibility(unit) {
@@ -1984,7 +2075,7 @@ export function finishPlayerStep(unit) {
       targetedCandidates.push({ mode: 'basic', name: unit.basicAttack.name });
     }
   }
-  if (unit.offhandAttackPending && unit.hasBonusAction && unit.offhandAttack) {
+  if (canUseOffhandAttack(unit)) {
     targetedCandidates.push({ mode: 'offhand_attack', name: `副手：${unit.offhandAttack.name}` });
   }
   usableBonusSkills.forEach(sk => {
@@ -2067,12 +2158,13 @@ export function finishPlayerStep(unit) {
   }, 420);
 }
 
-export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', isCrit = false, sourceLabel = '') {
+export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', isCrit = false, sourceLabel = '', spellMeta = {}) {
   if (!target || target.isDead) return 0;
   if (attacker?.faction !== target.faction &&
     target.faction === 'player' &&
     sourceLabel.includes('魔法飛彈') &&
-    triggerShieldReaction(target, '被魔法飛彈指定')) {
+    (target.statuses?.some(status => status.id === 'shield' || status.id === 'shield_spell') ||
+      triggerShieldReaction(target, '被魔法飛彈指定'))) {
     addCombatLog(
       `<span class="text-sky-300 font-bold">🛡️《護盾術》</span>使《魔法飛彈》對【${target.name}】無效。`,
       'border-sky-400 bg-slate-900/75'
@@ -2082,26 +2174,17 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
   const targetWasAlive = target.hp > 0;
   let finalDmg = Math.max(0, Math.floor(rawDmg));
 
-  /* 奧術守護（Abjuration Arcane Ward）：傷害優先由護盾吸收 */
-  if (target.arcaneWard && target.arcaneWard.current > 0) {
-    const wardAbsorb = Math.min(target.arcaneWard.current, finalDmg);
-    target.arcaneWard.current -= wardAbsorb;
-    finalDmg -= wardAbsorb;
-    if (wardAbsorb > 0) {
+  if (finalDmg > 0) target.attackedOrDamagedThisTurn = true;
+  if (finalDmg > 0 && attacker?.statuses?.some(status => status.endsOnDealDamage)) {
+    const expiredOnDeal = attacker.statuses.filter(status => status.endsOnDealDamage);
+    attacker.statuses = attacker.statuses.filter(status => !status.endsOnDealDamage);
+    expiredOnDeal.forEach(status => {
       addCombatLog(
-        `<span class=\"text-sky-300 font-bold\">🛡️【${target.name}】</span>奧術守護吸收了 ${wardAbsorb} 點傷害（護盾剩餘 ${target.arcaneWard.current}/${target.arcaneWard.max}）。`,
-        'border-sky-400 bg-slate-900/75'
+        `<span class="text-slate-400">✨【${attacker.name}】造成傷害，《${status.name}》隨之消散。</span>`,
+        'border-slate-700 bg-slate-900/60'
       );
-      if (target.arcaneWard.current <= 0) {
-        addCombatLog(
-          `<span class=\"text-rose-400 font-bold\">💥【${target.name}】</span>奧術守護護盾已破碎！`,
-          'border-rose-500 bg-rose-950/50'
-        );
-      }
-    }
+    });
   }
-
-  if (target.statuses.some(s => s.id === 'raging')) target.rageTookDamageThisTurn = true;
 
   const physTypes = ['揮砍', '穿刺', '鈍擊', '物理'];
   const isPetrified = hasCondition(target, 'petrified');
@@ -2131,6 +2214,22 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
 
   const absorbedByTempHp = Math.min(target.tempHp || 0, finalDmg);
   target.tempHp = Math.max(0, (target.tempHp || 0) - absorbedByTempHp);
+  if (target.arcaneWard?.created && absorbedByTempHp > 0 && target.arcaneWard.current > 0) {
+    const wardAbsorbed = Math.min(target.arcaneWard.current, absorbedByTempHp);
+    target.arcaneWard.current = Math.max(0, target.arcaneWard.current - wardAbsorbed);
+    if (wardAbsorbed > 0) {
+      addCombatLog(
+        `<span class="text-sky-300 font-bold">🛡️【${target.name}】</span>奧術守護（臨時生命）吸收了 ${wardAbsorbed} 點傷害（護盾剩餘 ${target.arcaneWard.current}/${target.arcaneWard.max}）。`,
+        'border-sky-400 bg-slate-900/75'
+      );
+      if (target.arcaneWard.current <= 0) {
+        addCombatLog(
+          `<span class="text-rose-400 font-bold">💥【${target.name}】</span>奧術守護臨時生命已歸零（再次施放 1 環以上防護法術可恢復護盾）。`,
+          'border-rose-500 bg-rose-950/50'
+        );
+      }
+    }
+  }
   const hpDamage = finalDmg - absorbedByTempHp;
   const hpBeforeDamage = target.hp;
   target.hp = Math.max(0, target.hp - hpDamage);
@@ -2207,6 +2306,7 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
 
   if (target.hp <= 0) {
     endConcentration(target);
+    endRage(target, '生命值歸零');
     if (target.faction === 'player') {
       target.deathSaves = { success: 0, failure: 0 };
       target.isStabilized = false;
@@ -2236,19 +2336,21 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
     }
   }
 
-  /* 死靈學派 Grim Harvest：以1環或更高法術擊殺生物時恢復生命值 */
+  /* 死靈學派 Grim Harvest：僅以 1 環或以上法術擊殺敵人時觸發（戲法不觸發） */
+  const spellLevel = Number(spellMeta?.spellLevel || 0);
+  const spellSchool = spellMeta?.spellSchool || null;
   if (
     target.hp <= 0 && target.faction === 'enemy' && targetWasAlive &&
     attacker?.faction === 'player' && attacker.classId === 'wizard' &&
     attacker.subclassId === 'necromancy' &&
-    attacker.grimHarvestUsedThisTurn !== true
+    attacker.grimHarvestUsedThisTurn !== true &&
+    spellLevel >= 1
   ) {
-    const isNecromancySpell = /\b(死靈|necromancy|animate_dead|vampiric|chill_touch|ray_of_sickness|false_life)\b/i.test(sourceLabel || '');
-    const healAmount = isNecromancySpell ? 3 * (attacker.level || 3) : 2 * (attacker.level || 3);
+    const healAmount = spellSchool === 'necromancy' ? spellLevel * 3 : spellLevel * 2;
     attacker.grimHarvestUsedThisTurn = true;
-    applyHealToUnit(attacker, attacker, healAmount, '收割生命');
+    applyHealToUnit(attacker, attacker, healAmount, '冷酷收割');
     addCombatLog(
-      `<span class="text-rose-400 font-bold">💀【${attacker.name}】</span>觸發死靈學派「收割生命」，從擊殺中汲取 ${healAmount} 點生命值！`,
+      `<span class="text-rose-400 font-bold">💀【${attacker.name}】</span>觸發死靈學派「冷酷收割」，從 ${spellLevel} 環${spellSchool === 'necromancy' ? '死靈' : ''}法術擊殺中汲取 ${healAmount} 點生命值！`,
       'border-rose-500 bg-rose-950/50'
     );
   }
@@ -2304,7 +2406,7 @@ function applyOpenHandTechnique(caster, target, skill) {
   });
 }
 
-export function resolveSingleAttack(attacker, target, spec, forceAdv = false, isSneakEligible = false) {
+export async function resolveSingleAttack(attacker, target, spec, forceAdv = false, isSneakEligible = false) {
   if (!attacker || !target || target.isDead || target.hp <= 0) return { hit: false, crit: false, dmg: 0 };
   if (isIncapacitated(attacker)) return { hit: false, crit: false, dmg: 0 };
   if (isProhibitedHarmfulTarget(attacker, target)) {
@@ -2325,8 +2427,8 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
     attacker.lastAttackWasCrit = false;
     attacker.lastAttackCanSmite = false;
   }
-  if (attacker.statuses.some(s => s.id === 'raging') && target.faction !== attacker.faction) {
-    attacker.rageAttackedThisTurn = true;
+  if (target.faction !== attacker.faction) {
+    attacker.attackedOrDamagedThisTurn = true;
   }
 
   const dist = chebyshevDist(attacker.x, attacker.y, target.x, target.y);
@@ -2450,17 +2552,69 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
   const inspireIdx = attacker.statuses.findIndex(s => s.inspireDice);
   const inspireVal = inspireIdx >= 0 ? rollDie(6) : 0;
   if (inspireIdx >= 0) attacker.statuses.splice(inspireIdx, 1);
-  const totalAtk = chosenDie + (spec.atkMod || 0) + atkBonusStatus + equipmentAttackBonus + featAttackPenalty + blessVal + inspireVal + maneuverAttackBonus;
+  let totalAtk = chosenDie + (spec.atkMod || 0) + atkBonusStatus + equipmentAttackBonus + featAttackPenalty + blessVal + inspireVal + maneuverAttackBonus;
 
   const critThreshold = attacker.critMin || 20;
   const isCrit = chosenDie >= critThreshold ||
     (isWithinFiveFeet && (target.statuses.some(status => status.meleeAutoCrit) ||
       hasCondition(target, 'paralyzed') || hasCondition(target, 'unconscious')));
   let isHit = chosenDie !== 1 && (isCrit || totalAtk >= effectiveAC);
-  if (isHit && attacker.faction === 'enemy' && target.faction === 'player' &&
-    triggerShieldReaction(target, '受到攻擊命中')) {
-    effectiveAC = getEffectiveAC(target) + cov.coverBonus;
-    isHit = chosenDie !== 1 && (isCrit || totalAtk >= effectiveAC);
+
+  let precisionBonus = 0;
+  if (!isHit && attacker.faction === 'player' && isWeaponAttack &&
+    !spec.maneuverAttackBonusDie && chosenDie !== 1) {
+    const missGap = effectiveAC - totalAtk;
+    const precisionSkill = attacker.skills?.find(s => s.id === 'f_maneuver_precision');
+    const hasSuperiorityDice = attacker.resourcePool && attacker.resourcePool.current >= 1 &&
+      (precisionSkill || (attacker.subclassId === 'battle_master' && attacker.resourcePool.name === '卓越骰'));
+    if (missGap >= 1 && missGap <= 8 && hasSuperiorityDice) {
+      const dieSides = attacker.resourcePool.diceSides || 8;
+      const wantsPrecision = await promptPrecisionAttackReaction({
+        attacker,
+        target,
+        spec,
+        totalAtk,
+        effectiveAC,
+        missGap,
+        diceRemaining: attacker.resourcePool.current,
+        dieSides
+      });
+      if (wantsPrecision) {
+        attacker.resourcePool.current = Math.max(0, attacker.resourcePool.current - 1);
+        precisionBonus = rollDie(dieSides);
+        totalAtk += precisionBonus;
+        isHit = chosenDie !== 1 && (isCrit || totalAtk >= effectiveAC);
+        addCombatLog(
+          `<span class="text-amber-300 font-bold">🎯【${attacker.name}】</span>消耗 1 顆卓越骰發動《精準攻擊》，擲出 1d${dieSides}(${precisionBonus})，命中總和提升為 <b>${totalAtk}</b>（vs AC ${effectiveAC}）。`,
+          'border-amber-400 bg-amber-950/25'
+        );
+      }
+    }
+  }
+
+  let shieldDeflected = false;
+  if (isHit) {
+    const shieldAvail = getShieldReactionAvailability(target);
+    if (shieldAvail) {
+      const wantsShield = await promptShieldReaction({
+        target,
+        attacker,
+        spec,
+        totalAtk,
+        effectiveAC,
+        newAC: effectiveAC + 5,
+        slotLevel: shieldAvail.slotLevel,
+        isCrit
+      });
+      if (wantsShield) {
+        applyShieldReactionCast(target, shieldAvail.skill, shieldAvail.slotLevel);
+        effectiveAC = getEffectiveAC(target) + cov.coverBonus;
+        isHit = chosenDie !== 1 && (isCrit || totalAtk >= effectiveAC);
+        if (!isHit) {
+          shieldDeflected = true;
+        }
+      }
+    }
   }
 
   const isPlayerAttacker = attacker.faction === 'player';
@@ -2470,7 +2624,8 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
     totalMod >= 0 ? `+${totalMod}` : `${totalMod}`,
     blessVal ? `+祝福1d4(${blessVal})` : '',
     inspireVal ? `+激勵1d6(${inspireVal})` : '',
-    maneuverAttackBonus ? `+卓越骰(${maneuverAttackBonus})` : ''
+    maneuverAttackBonus ? `+卓越骰(${maneuverAttackBonus})` : '',
+    precisionBonus ? `+精準攻擊1d${attacker.resourcePool?.diceSides || 8}(${precisionBonus})` : ''
   ].filter(Boolean).join(' ');
 
   if (!isHit) {
@@ -2480,16 +2635,24 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
       attacker.lastAttackCanSmite = false;
     }
     playSfx('click');
+    const missOutcome = shieldDeflected
+      ? '護盾術偏轉未命中'
+      : `未命中（${cov.coverName}）`;
     updateD20Display(
       isPlayerAttacker ? chosenDie : totalAtk,
       `${attacker.name} · ${spec.name}`,
       isPlayerAttacker ? `${bonusBreakdown} = ${totalAtk} vs AC ${effectiveAC}` : `最終命中檢定：${totalAtk} vs AC ${effectiveAC}`,
-      `未命中（${cov.coverName}）`,
+      missOutcome,
       false,
       true
     );
-    spawnFloatingText(target.x, target.y, '未命中', 'text-slate-400');
-    if (isPlayerAttacker) {
+    spawnFloatingText(target.x, target.y, shieldDeflected ? '護盾偏轉未命中' : '未命中', shieldDeflected ? 'text-sky-300' : 'text-slate-400');
+    if (shieldDeflected) {
+      addCombatLog(
+        `<span class="text-sky-300 font-bold">🛡️【${target.name}】</span>的《護盾術》將【${attacker.name}】《${spec.name}》攻擊偏轉（${totalAtk} vs AC ${effectiveAC}），護盾術偏轉未命中！`,
+        'border-sky-400 bg-slate-900/75'
+      );
+    } else if (isPlayerAttacker) {
       addCombatLog(
         `<span class="text-sky-300 font-bold">⚔️【${attacker.name}】</span>《${spec.name}》攻擊【${target.name}】：<code class="text-amber-200">${bonusBreakdown}</code> = <b>${totalAtk}</b>（vs AC ${effectiveAC}${cov.coverBonus ? `含${cov.coverName}+${cov.coverBonus}` : ''}），未命中。`,
         'border-slate-700 bg-slate-900/60'
@@ -2506,13 +2669,20 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
     if (riposte && target.basicAttack && !target.basicAttack.isSpell &&
       !target.basicAttack.isRangedSpell && !target.basicAttack.isRangedWeapon &&
       (target.basicAttack.range || 1) <= 1 &&
-      window.confirm(`《戰技：反擊》：消耗反應與 1 顆卓越骰，對【${attacker.name}】進行一次近戰攻擊？`)) {
+      await promptReactionModal({
+        icon: 'fa-reply',
+        accent: 'amber',
+        title: '觸發戰技：《反擊 (Riposte)》',
+        bodyHtml: `敵軍 <b class="text-rose-300">${attacker.name}</b> 的近戰攻擊未能命中 <b class="text-sky-300">${target.name}</b>！是否消耗反應與 1 顆卓越骰立即反擊？`,
+        confirmLabel: '發動反擊',
+        cancelLabel: '保留反應'
+      })) {
       spendManeuverReaction(target, riposte);
       addCombatLog(
         `<span class="text-amber-300 font-bold">⚔️【${target.name}】</span>消耗反應與卓越骰發動《反擊》！`,
         'border-amber-400 bg-amber-950/25'
       );
-      resolveSingleAttack(target, attacker, {
+      await resolveSingleAttack(target, attacker, {
         ...target.basicAttack,
         name: `${target.basicAttack.name}（反擊）`,
         extraDice: { count: 1, sides: riposte.diceSides || 8 }
@@ -2601,7 +2771,14 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
   const parry = isMelee && target.faction === 'player'
     ? getAvailableManeuverReaction(target, 'f_maneuver_parry')
     : null;
-  if (parry && window.confirm(`《戰技：招架》：消耗反應與 1 顆卓越骰，減少【${target.name}】受到的近戰傷害？`)) {
+  if (parry && await promptReactionModal({
+    icon: 'fa-shield',
+    accent: 'sky',
+    title: '觸發戰技：《招架 (Parry)》',
+    bodyHtml: `<b class="text-sky-300">${target.name}</b> 即將受到 <b>${rawTotal}</b> 點近戰傷害，是否消耗反應與 1 顆卓越骰減免傷害？`,
+    confirmLabel: '發動招架',
+    cancelLabel: '保留反應'
+  })) {
     spendManeuverReaction(target, parry);
     const parryDie = rollDie(parry.diceSides || 8);
     const reduction = Math.max(0, parryDie + (target.stats?.dex || 0));
@@ -2614,7 +2791,10 @@ export function resolveSingleAttack(attacker, target, spec, forceAdv = false, is
   }
   const hadAgathysTempHp = (target.tempHp || 0) > 0 &&
     target.statuses.some(s => s.id === 'agathys' && s.thornsDmg);
-  let applied = applyDamageToUnit(attacker, target, rawTotal, spec.dmgType || '物理', isCrit, `《${skillOrName(spec)}》`);
+  const spellMeta = isSpellAttack && !spec.isCantrip
+    ? { spellLevel: spec.slotLevel || spec.spellLevel || 0, spellSchool: spec.spellSchool || null }
+    : {};
+  let applied = applyDamageToUnit(attacker, target, rawTotal, spec.dmgType || '物理', isCrit, `《${skillOrName(spec)}》`, spellMeta);
   elementalRolls.forEach(extra => {
     applied += applyDamageToUnit(
       attacker,
@@ -2801,7 +2981,10 @@ export function applySavingEffectOnTarget(caster, target, skill, coverBonus = 0,
     dmgFormula = `${skill.diceCount}d${skill.diceSides || 6}(${diceRes.rolls.join('+')})${skill.dmgMod ? `+${skill.dmgMod}` : ''}`;
     dmg = saved ? (skill.halfOnSave ? Math.floor(rolled / 2) : 0) : rolled;
     if (dmg > 0) {
-      applyDamageToUnit(caster, target, dmg, skill.dmgType || '法術', false, `《${skill.name}》`);
+      const spellMeta = !skill.isCantrip
+        ? { spellLevel: skill.slotLevel || skill.spellLevel || 0, spellSchool: skill.spellSchool || null }
+        : {};
+      applyDamageToUnit(caster, target, dmg, skill.dmgType || '法術', false, `《${skill.name}》`, spellMeta);
     }
   }
 
@@ -2825,12 +3008,22 @@ export function applySavingEffectOnTarget(caster, target, skill, coverBonus = 0,
     if (pushDistance > 0) {
       const dx = Math.sign(target.x - caster.x);
       const dy = Math.sign(target.y - caster.y);
+      let pushedSteps = 0;
       for (let step = 0; step < pushDistance; step++) {
         const nx = target.x + dx;
         const ny = target.y + dy;
         if (nx < 0 || nx >= BOARD_SIZE || ny < 0 || ny >= BOARD_SIZE || isPillar(nx, ny) || getOccupyingUnitAt(nx, ny)) break;
         target.x = nx;
         target.y = ny;
+        pushedSteps += 1;
+      }
+      if (pushedSteps > 0) {
+        spawnFloatingText(target.x, target.y, `擊退 ${pushedSteps} 格`, 'text-amber-300');
+        addCombatLog(
+          `<span class="text-amber-300 font-bold">💨【${target.name}】</span>豁免失敗，被沿直線擊退 ${pushedSteps} 格！`,
+          'border-amber-400 bg-slate-900/75'
+        );
+        triggerZoneEffectsOnUnit(target, '被擊退踏入領域');
       }
     }
   }
@@ -2864,31 +3057,6 @@ export function applySavingEffectOnTarget(caster, target, skill, coverBonus = 0,
     'border-purple-400 bg-slate-900/75'
   );
 
-  /* 奧術守護：防護學派施放1環或更高防護法術時創建/恢復護盾 */
-  if (
-    caster.classId === 'wizard' &&
-    caster.subclassId === 'abjuration' &&
-    skill.spellSchool === 'abjuration' &&
-    Number.isInteger(skill.spellLevel) &&
-    skill.spellLevel >= 1
-  ) {
-    const wardMax = 2 * (caster.level || 3) + (caster.stats?.int || 0);
-    if (!caster.arcaneWard || caster.arcaneWard.current <= 0) {
-      caster.arcaneWard = { current: wardMax, max: wardMax };
-      addCombatLog(
-        `<span class="text-sky-300 font-bold">🛡️【${caster.name}】</span>奧術守護護盾已建立（${wardMax} HP）。`,
-        'border-sky-400 bg-slate-900/75'
-      );
-    } else {
-      const heal = 2 * skill.spellLevel;
-      caster.arcaneWard.current = Math.min(caster.arcaneWard.max, caster.arcaneWard.current + heal);
-      addCombatLog(
-        `<span class="text-sky-300 font-bold">🛡️【${caster.name}】</span>奧術守護護盾恢復了 ${heal} HP（${caster.arcaneWard.current}/${caster.arcaneWard.max}）。`,
-        'border-sky-400 bg-slate-900/75'
-      );
-    }
-  }
-
   return { saved, total, dc, damage: dmg };
 }
 
@@ -2917,7 +3085,7 @@ export function getEffectiveAC(unit) {
   return Math.max(unit.ac, mageArmorAC) + (unit.equipmentBonuses?.acBonus || 0) + acBonus;
 }
 
-export function executePlayerAbilityOnTile(unit, tx, ty) {
+export async function executePlayerAbilityOnTile(unit, tx, ty) {
   const mode = battleState.selectedActionMode;
   if (!mode) return;
 
@@ -2930,7 +3098,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
       `<span class="text-amber-300 font-bold">⚔️【${unit.name}】</span>發動《額外攻擊》，對【${target.name}】進行一次額外武器攻擊。`,
       'border-amber-400 bg-amber-950/25'
     );
-    resolveSingleAttack(unit, target, {
+    await resolveSingleAttack(unit, target, {
       ...unit.basicAttack,
       name: `${unit.basicAttack.name}（額外攻擊）`
     }, false, false);
@@ -2940,7 +3108,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
 
   if (mode === 'offhand_attack') {
     const target = getUnitAt(tx, ty);
-    if (!unit.offhandAttackPending || !unit.hasBonusAction || !target ||
+    if (!canUseOffhandAttack(unit) || !target ||
       target.faction === unit.faction ||
       !battleState.validTargetTiles.some(tile => tile.x === tx && tile.y === ty)) return;
     unit.hasBonusAction = false;
@@ -2949,7 +3117,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
       `<span class="text-amber-300 font-bold">⚔️【${unit.name}】</span>消耗附贈動作以副手《${unit.offhandAttack.name}》攻擊【${target.name}】。`,
       'border-amber-400 bg-amber-950/25'
     );
-    resolveSingleAttack(unit, target, unit.offhandAttack, false, false);
+    await resolveSingleAttack(unit, target, unit.offhandAttack, false, false);
     finishPlayerStep(unit);
     return;
   }
@@ -2959,11 +3127,18 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
     if (!unit.hasAction || !target || target.faction === unit.faction) return;
     unit.hasAction = false;
     unit.attackActionUsedThisTurn = !unit.basicAttack.isRangedSpell;
-    unit.offhandAttackPending = Boolean(unit.offhandAttack && unit.hasBonusAction);
+    if (isLightMeleeWeaponAttack(unit.basicAttack)) {
+      unit.mainHandLightAttackUsedThisTurn = true;
+    }
+    unit.offhandAttackPending = Boolean(
+      unit.mainHandLightAttackUsedThisTurn &&
+      isLightMeleeWeaponAttack(unit.offhandAttack) &&
+      unit.hasBonusAction
+    );
     if (unit.extraAttack) unit.extraAttackPending = (unit.extraAttackPending || 0) + 1;
     battleState.moveAnchorPos = { x: unit.x, y: unit.y };
     battleState.moveAnchorMove = unit.remainingMove;
-    const result = resolveSingleAttack(unit, target, unit.basicAttack, false, false);
+    const result = await resolveSingleAttack(unit, target, unit.basicAttack, false, false);
     if (result.hit && unit.basicAttack.isWildWolfBite && target.hp > 0 && !target.isDead) {
       applySavingEffectOnTarget(unit, target, {
         name: '恐狼撲咬',
@@ -2988,7 +3163,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
     unit.leveledSpellCastThisTurn = true;
     battleState.moveAnchorPos = { x: unit.x, y: unit.y };
     battleState.moveAnchorMove = unit.remainingMove;
-    const spell = { ...item, type: 'aoe_save', name: item.name, isSpell: true };
+    const spell = { ...item, type: 'aoe_save', name: item.name, isSpell: true, spellLevel: 3, spellSchool: 'evocation' };
     const area = getAffectedTilesForAoe(unit, spell, tx, ty);
     const sharedDamage = rollDiceSet(spell.diceCount, spell.diceSides);
     addCombatLog(
@@ -3045,7 +3220,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
       `<span class="text-amber-300 font-bold">📣【${unit.name}】</span>發動《${skill.name}》，消耗一次攻擊、附贈動作及卓越骰，命令【${ally.name}】以反應攻擊【${target.name}】！`,
       'border-amber-400 bg-amber-950/30'
     );
-    resolveSingleAttack(ally, target, {
+    await resolveSingleAttack(ally, target, {
       ...ally.basicAttack,
       name: `${ally.basicAttack.name}（指揮官突擊）`,
       extraDice: { count: 1, sides: skill.superiorityDieSides || 8 }
@@ -3111,7 +3286,11 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
     const target = getUnitAt(tx, ty);
     if (!target || target.faction === unit.faction) return;
     consumeSkillResources(unit, skill, { deferSuperiority: true });
-    const result = resolveSingleAttack(unit, target, skill, false, false);
+    if (!skill.isBonusAction && isLightMeleeWeaponAttack(unit.basicAttack) && skill.isWeaponAttack) {
+      unit.mainHandLightAttackUsedThisTurn = true;
+      unit.offhandAttackPending = Boolean(isLightMeleeWeaponAttack(unit.offhandAttack) && unit.hasBonusAction);
+    }
+    const result = await resolveSingleAttack(unit, target, skill, false, false);
     if (!result.hit) {
       finishPlayerStep(unit);
       return;
@@ -3137,7 +3316,11 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
     const target = getUnitAt(tx, ty);
     if (!target || target.faction === unit.faction) return;
     consumeSkillResources(unit, skill, { deferSuperiority: true });
-    const result = resolveSingleAttack(unit, target, skill, false, false);
+    if (!skill.isBonusAction && isLightMeleeWeaponAttack(unit.basicAttack) && skill.isWeaponAttack) {
+      unit.mainHandLightAttackUsedThisTurn = true;
+      unit.offhandAttackPending = Boolean(isLightMeleeWeaponAttack(unit.offhandAttack) && unit.hasBonusAction);
+    }
+    const result = await resolveSingleAttack(unit, target, skill, false, false);
     if (!result.hit) {
       finishPlayerStep(unit);
       return;
@@ -3236,14 +3419,14 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
     battleState.multiSelectState = null;
 
     if (skill.type === 'twinned_attack') {
-      resolveSingleAttack(unit, target2, { ...skill, name: `${skill.name} (第2球)` }, false, false);
+      await resolveSingleAttack(unit, target2, { ...skill, name: `${skill.name} (第2球)` }, false, false);
     } else if (skill.type === 'monk_flurry') {
-      const hit2 = resolveSingleAttack(unit, target2, { ...skill, name: `${skill.name} (第2拳)` }, false, false);
+      const hit2 = await resolveSingleAttack(unit, target2, { ...skill, name: `${skill.name} (第2拳)` }, false, false);
       if (hit2.hit && target2.hp > 0 && !target2.isDead) {
         applyOpenHandTechnique(unit, target2, skill);
       }
     } else if (skill.type === 'multi_attack') {
-      resolveSingleAttack(unit, target2, { ...skill, name: `${skill.name}（射線）` }, false, false);
+      await resolveSingleAttack(unit, target2, { ...skill, name: `${skill.name}（射線）` }, false, false);
       multiSelectState.remaining -= 1;
       if (multiSelectState.remaining > 0 && !checkBattleOutcome()) {
         battleState.multiSelectState = multiSelectState;
@@ -3298,6 +3481,30 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
     return;
   }
 
+  if (skill.type === 'minor_conjuration') {
+    if (isPillar(tx, ty) || getOccupyingUnitAt(tx, ty) ||
+      !battleState.validTargetTiles.some(tile => tile.x === tx && tile.y === ty)) return;
+    consumeSkillResources(unit, skill);
+    const previous = battleState.pillars.find(p => p.conjuredByUid === unit.uid);
+    battleState.pillars = battleState.pillars.filter(p => p.conjuredByUid !== unit.uid);
+    battleState.pillars.push({
+      x: tx,
+      y: ty,
+      isConjuredObstacle: true,
+      conjuredByUid: unit.uid,
+      conjuredByName: unit.name,
+      name: '微型召喚障礙物'
+    });
+    playSfx('heal');
+    spawnFloatingText(tx, ty, '召喚掩體！', 'text-sky-300');
+    addCombatLog(
+      `<span class="text-sky-300 font-bold">🧊【${unit.name}】</span>發動《${skill.name}》，在 (${tx + 1}, ${ty + 1}) 召喚中型障礙物（阻擋移動並提供半掩體 +2 AC）${previous ? '；先前的召喚物已消散' : ''}。`,
+      'border-sky-400 bg-slate-900/75'
+    );
+    finishPlayerStep(unit);
+    return;
+  }
+
   if (skill.type === 'heal' || skill.type === 'flat_heal' || skill.type === 'lay_on_hands') {
     const ally = battleState.units.find(u => u.faction === 'player' && !u.isDead && u.x === tx && u.y === ty);
     if (!ally) return;
@@ -3348,29 +3555,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
     }
 
     /* 奧術守護：防護學派施放1環或更高防護法術（buff）時創建/恢復護盾 */
-    if (
-      unit.classId === 'wizard' &&
-      unit.subclassId === 'abjuration' &&
-      skill.spellSchool === 'abjuration' &&
-      Number.isInteger(skill.spellLevel) &&
-      skill.spellLevel >= 1
-    ) {
-      const wardMax = 2 * (unit.level || 3) + (unit.stats?.int || 0);
-      if (!unit.arcaneWard || unit.arcaneWard.current <= 0) {
-        unit.arcaneWard = { current: wardMax, max: wardMax };
-        addCombatLog(
-          `<span class="text-sky-300 font-bold">🛡️【${unit.name}】</span>奧術守護護盾已建立（${wardMax} HP）。`,
-          'border-sky-400 bg-slate-900/75'
-        );
-      } else {
-        const heal = 2 * skill.spellLevel;
-        unit.arcaneWard.current = Math.min(unit.arcaneWard.max, unit.arcaneWard.current + heal);
-        addCombatLog(
-          `<span class="text-sky-300 font-bold">🛡️【${unit.name}】</span>奧術守護護盾恢復了 ${heal} HP（${unit.arcaneWard.current}/${unit.arcaneWard.max}）。`,
-          'border-sky-400 bg-slate-900/75'
-        );
-      }
-    }
+    triggerArcaneWardOnCast(unit, skill);
 
     finishPlayerStep(unit);
     return;
@@ -3392,6 +3577,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
     const statusCaster = battleState.units.find(candidate => candidate.uid === removedStatus.sourceUid);
     if (statusCaster?.concentratingOn?.name === removedStatus.name) endConcentration(statusCaster);
     consumeSkillResources(unit, skill);
+    triggerArcaneWardOnCast(unit, skill);
     addCombatLog(
       `<span class="text-sky-300 font-bold">✨【${unit.name}】</span>施放《${skill.name}》，解除【${target.name}】身上的《${removedStatus.name}》。`,
       'border-sky-400 bg-slate-900/75'
@@ -3412,13 +3598,14 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
       battleState.moveAnchorPos = { x: unit.x, y: unit.y };
       battleState.moveAnchorMove = unit.remainingMove;
     }
-    resolveSingleAttack(unit, target, skill, false, false);
+    await resolveSingleAttack(unit, target, skill, false, false);
     finishPlayerStep(unit);
     return;
   }
 
   if (skill.type === 'aoe_buff') {
     consumeSkillResources(unit, skill);
+    triggerArcaneWardOnCast(unit, skill);
     const area = getAffectedTilesForAoe(unit, skill, tx, ty);
     const blessedNames = [];
     area.forEach(pt => {
@@ -3438,6 +3625,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
 
   if (skill.type === 'aoe_save') {
     consumeSkillResources(unit, skill);
+    triggerArcaneWardOnCast(unit, skill);
     const area = getAffectedTilesForAoe(unit, skill, tx, ty);
     const sharedDamage = skill.diceCount > 0
       ? rollDiceSet(skill.diceCount, skill.diceSides || 6)
@@ -3451,6 +3639,8 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
         name: skill.name,
         casterUid: unit.uid,
         casterName: unit.name,
+        spellLevel: skill.slotLevel || skill.spellLevel || 0,
+        spellSchool: skill.spellSchool || null,
         saveDc: skill.saveDc || 13,
         saveStat: skill.saveStat,
         duration: skill.zoneDuration || 3,
@@ -3492,6 +3682,20 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
         }
       }
     });
+    if ((skill.diceCount || 0) > 0) {
+      const shattered = battleState.pillars.filter(p =>
+        p.isConjuredObstacle && area.some(pt => pt.x === p.x && pt.y === p.y)
+      );
+      if (shattered.length > 0) {
+        battleState.pillars = battleState.pillars.filter(p => !shattered.includes(p));
+        shattered.forEach(obstacle => {
+          addCombatLog(
+            `<span class="text-slate-400">🧊 位於 (${obstacle.x + 1}, ${obstacle.y + 1}) 的《${obstacle.name}》因承受範圍傷害而消散。</span>`,
+            'border-slate-700 bg-slate-900/60'
+          );
+        });
+      }
+    }
     finishPlayerStep(unit);
     return;
   }
@@ -3499,12 +3703,12 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
   if (skill.type === 'aoe_attack') {
     consumeSkillResources(unit, skill);
     const area = getAffectedTilesForAoe(unit, skill, tx, ty);
-    area.forEach(pt => {
+    for (const pt of area) {
       const victim = getUnitAt(pt.x, pt.y);
       if (victim && victim.uid !== unit.uid) {
-        resolveSingleAttack(unit, victim, skill, false, false);
+        await resolveSingleAttack(unit, victim, skill, false, false);
       }
-    });
+    }
     finishPlayerStep(unit);
     return;
   }
@@ -3542,7 +3746,10 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
       sum += r;
       parts.push(r);
     }
-    const applied = applyDamageToUnit(unit, target, sum, skill.dmgType || '力場', false, `《${skill.name}》`);
+    const applied = applyDamageToUnit(unit, target, sum, skill.dmgType || '力場', false, `《${skill.name}》`, {
+      spellLevel: skill.slotLevel || skill.spellLevel || 0,
+      spellSchool: skill.spellSchool || null
+    });
     updateD20Display(sum, `${unit.name} · ${skill.name}`, `3 枚必中飛彈：[${parts.join(' + ')}] = ${sum}`, `必中造成 ${applied} 點力場傷害`, true, false);
     addCombatLog(`<span class="text-purple-300 font-bold">✨【${unit.name}】</span>施放《${skill.name}》，3 枚力場飛彈（<code class="text-amber-200">${parts.join('+')}</code>）必中【${target.name}】，造成 <b>${applied}</b> 點力場傷害！`, 'border-purple-400 bg-slate-900/80');
     finishPlayerStep(unit);
@@ -3551,7 +3758,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
 
   if (skill.type === 'multi_attack') {
     consumeSkillResources(unit, skill);
-    resolveSingleAttack(unit, target, { ...skill, name: `${skill.name}（第 1 道射線）` }, false, false);
+    await resolveSingleAttack(unit, target, { ...skill, name: `${skill.name}（第 1 道射線）` }, false, false);
     const remaining = (skill.rays || 3) - 1;
     if (remaining > 0 && !checkBattleOutcome()) {
       battleState.multiSelectState = { skillId: skill.id, remaining };
@@ -3566,7 +3773,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
 
   if (skill.type === 'twinned_attack') {
     consumeSkillResources(unit, skill);
-    resolveSingleAttack(unit, target, { ...skill, name: `${skill.name} (第1球)` }, false, false);
+    await resolveSingleAttack(unit, target, { ...skill, name: `${skill.name} (第1球)` }, false, false);
     const otherTargets = [];
     for (let ox = 0; ox < BOARD_SIZE; ox++) {
       for (let oy = 0; oy < BOARD_SIZE; oy++) {
@@ -3591,7 +3798,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
 
   if (skill.type === 'monk_flurry') {
     consumeSkillResources(unit, skill);
-    const hit1 = resolveSingleAttack(unit, target, { ...skill, name: `${skill.name} (第1拳)` }, false, false);
+    const hit1 = await resolveSingleAttack(unit, target, { ...skill, name: `${skill.name} (第1拳)` }, false, false);
     if (hit1.hit && target.hp > 0 && !target.isDead) {
       applyOpenHandTechnique(unit, target, skill);
     }
@@ -3654,6 +3861,26 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
   }
 
   if (skill.type === 'save_dmg' || skill.type === 'save_status') {
+    if (skill.id === 'w_hypnotic_gaze') {
+      const activeGaze = target.statuses.find(status => status.id === 'hypnotic_gaze' && status.sourceUid === unit.uid);
+      if (activeGaze) {
+        consumeSkillResources(unit, skill);
+        activeGaze.duration = 2;
+        spawnFloatingText(target.x, target.y, '維持催眠凝視', 'text-purple-300');
+        addCombatLog(
+          `<span class="text-purple-300 font-bold">👁️【${unit.name}】</span>消耗主要動作維持對【${target.name}】的《${skill.name}》，魅惑失能持續至下回合結束。`,
+          'border-purple-400 bg-slate-900/75'
+        );
+        finishPlayerStep(unit);
+        return;
+      }
+      unit.hypnoticGazeAttemptedUids ||= [];
+      if (unit.hypnoticGazeAttemptedUids.includes(target.uid)) {
+        showToast(`本場長休前已對【${target.name}】使用過《${skill.name}》，無法再次指定同一目標。`);
+        return;
+      }
+      unit.hypnoticGazeAttemptedUids.push(target.uid);
+    }
     let resolvedSkill = skill;
     if (skill.statusChoices?.length) {
       const options = skill.statusChoices
@@ -3664,6 +3891,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
       resolvedSkill = { ...skill, applyStatus: skill.statusChoices[choice - 1] };
     }
     consumeSkillResources(unit, skill);
+    triggerArcaneWardOnCast(unit, skill);
     const cov = skill.ignoreCover ? { coverBonus: 0 } : evaluateLineAndCover(unit.x, unit.y, target.x, target.y);
     applySavingEffectOnTarget(unit, target, resolvedSkill, cov.coverBonus || 0);
     finishPlayerStep(unit);
@@ -3687,7 +3915,7 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
       unit.y = dest.y;
     }
     consumeSkillResources(unit, skill);
-    resolveSingleAttack(unit, target, skill, true, true);
+    await resolveSingleAttack(unit, target, skill, true, true);
     finishPlayerStep(unit);
     return;
   }
@@ -3696,23 +3924,28 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
     consumeSkillResources(unit, skill);
     unit.statuses = unit.statuses.filter(s => s.id !== 'reckless_vuln');
     unit.statuses.push({ id: 'reckless_vuln', name: '魯莽破綻 (被攻優勢)', duration: 1, incomingAdvantage: true, recklessAdvantage: true });
-    resolveSingleAttack(unit, target, skill, true, false);
+    await resolveSingleAttack(unit, target, skill, true, false);
     finishPlayerStep(unit);
     return;
   }
 
   if (skill.type === 'frenzy_attack') {
     consumeSkillResources(unit, skill);
+    unit.frenzyExhaustionPending = true;
     const rageStatus = unit.statuses.find(status => status.id === 'raging');
     if (rageStatus) rageStatus.frenzied = true;
-    resolveSingleAttack(unit, target, skill, false, false);
+    await resolveSingleAttack(unit, target, skill, false, false);
     finishPlayerStep(unit);
     return;
   }
 
   if (skill.type === 'attack_save' || skill.type === 'wolf_bite') {
     consumeSkillResources(unit, skill);
-    const res = resolveSingleAttack(unit, target, skill, false, false);
+    if (!skill.isBonusAction && !skill.isFreeAction && skill.isWeaponAttack && isLightMeleeWeaponAttack(unit.basicAttack)) {
+      unit.mainHandLightAttackUsedThisTurn = true;
+      unit.offhandAttackPending = Boolean(isLightMeleeWeaponAttack(unit.offhandAttack) && unit.hasBonusAction);
+    }
+    const res = await resolveSingleAttack(unit, target, skill, false, false);
     if (res.hit && target.hp > 0 && !target.isDead) {
       applySavingEffectOnTarget(unit, target, { ...skill, diceCount: 0, dmgMod: 0 });
     }
@@ -3721,7 +3954,12 @@ export function executePlayerAbilityOnTile(unit, tx, ty) {
   }
 
   consumeSkillResources(unit, skill);
-  resolveSingleAttack(unit, target, skill, false, false);
+  triggerArcaneWardOnCast(unit, skill);
+  if (!skill.isBonusAction && !skill.isFreeAction && skill.isWeaponAttack && isLightMeleeWeaponAttack(unit.basicAttack)) {
+    unit.mainHandLightAttackUsedThisTurn = true;
+    unit.offhandAttackPending = Boolean(isLightMeleeWeaponAttack(unit.offhandAttack) && unit.hasBonusAction);
+  }
+  await resolveSingleAttack(unit, target, skill, false, false);
   finishPlayerStep(unit);
 }
 

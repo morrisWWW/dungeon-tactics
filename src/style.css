@@ -44,6 +44,10 @@ body {
   box-shadow: inset 0 0 8px rgba(16, 185, 129, 0.6);
   cursor: pointer;
 }
+.tile-aoe-aimable {
+  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.18);
+  cursor: crosshair;
+}
 .tile-aoe-preview {
   outline: 2px solid #fb7185;
   background-color: rgba(244, 63, 94, 0.36) !important;

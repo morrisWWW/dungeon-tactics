@@ -36,8 +36,17 @@ export function getCurrentUnit() {
   return battleState.units[battleState.turnIndex] || null;
 }
 
+export function getPillarAt(x, y) {
+  return battleState.pillars.find(p => p.x === x && p.y === y) || null;
+}
+
 export function isPillar(x, y) {
-  return battleState.pillars.some(p => p.x === x && p.y === y);
+  return Boolean(getPillarAt(x, y));
+}
+
+export function isOpaquePillar(x, y) {
+  const pillar = getPillarAt(x, y);
+  return Boolean(pillar && !pillar.isConjuredObstacle);
 }
 
 export function getUnitAt(x, y) {

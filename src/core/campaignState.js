@@ -294,7 +294,9 @@ export function syncPartyFromBattle(battleUnits, goldReward = 0) {
     if (!unit) return;
 
     member.hp = Math.max(1, Math.min(getEffectiveMaxHp(unit), unit.hp));
-    member.exhaustion = unit.exhaustion || 0;
+    member.exhaustion = unit.exhaustion ?? unit.exhaustionLevel ?? 0;
+    member.exhaustionLevel = member.exhaustion;
+    member.arcaneWard = unit.arcaneWard ? { ...unit.arcaneWard } : null;
     if (unit.spellSlots) member.spellSlots = copySpellSlots(unit.spellSlots);
     if (unit.resourcePool && member.maxResourcePool !== null) {
       member.resourcePool = {
@@ -321,7 +323,9 @@ export function beginNextAct() {
   campaignState.currentNodeId = null;
   campaignState.completedNodeIds = [];
   campaignState.party.forEach(member => {
-    member.exhaustion = Math.max(0, (member.exhaustion || 0) - 1);
+    member.exhaustion = Math.max(0, (member.exhaustion ?? member.exhaustionLevel ?? 0) - 1);
+    member.exhaustionLevel = member.exhaustion;
+    member.arcaneWard = null;
     member.hp = getEffectiveMaxHp(member);
     member.spellSlots = copySpellSlots(member.maxSpellSlots);
     recoverPartyResources(member);

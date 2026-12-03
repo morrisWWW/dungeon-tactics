@@ -1,5 +1,5 @@
 /** 距離、視線、掩體、移動範圍與法術作用幾何。 */
-import { battleState, getOccupyingUnitAt, getUnitAt, isPillar } from './state.js';
+import { battleState, getOccupyingUnitAt, getPillarAt, getUnitAt, isOpaquePillar, isPillar } from './state.js';
 import { hasCondition, isIncapacitated, isMovementDisabled } from './conditions.js';
 import { BOARD_SIZE } from '../data/constants.js';
 
@@ -156,7 +156,7 @@ export function getLinePoints(x0, y0, x1, y1) {
 export function hasLineOfSight(x0, y0, x1, y1) {
   const pts = getLinePoints(x0, y0, x1, y1);
   for (let i = 1; i < pts.length - 1; i++) {
-    if (isPillar(pts[i].x, pts[i].y)) return false;
+    if (isOpaquePillar(pts[i].x, pts[i].y)) return false;
   }
   return true;
 }
@@ -172,8 +172,9 @@ export function evaluateLineAndCover(x0, y0, x1, y1) {
     if (checkedKeys.has(key)) continue;
     checkedKeys.add(key);
 
-    if (isPillar(p.x, p.y)) {
-      obstructionCount += 2;
+    const pillar = getPillarAt(p.x, p.y);
+    if (pillar) {
+      obstructionCount += pillar.isConjuredObstacle ? 1 : 2;
     } else {
       const u = getUnitAt(p.x, p.y);
       if (u) obstructionCount += 1;
@@ -339,7 +340,7 @@ export function getAffectedTilesForAoe(caster, ability, tx, ty) {
       const px = caster.x + dx * step;
       const py = caster.y + dy * step;
       if (px < 0 || px >= BOARD_SIZE || py < 0 || py >= BOARD_SIZE) break;
-      if (isPillar(px, py)) break;
+      if (isOpaquePillar(px, py)) break;
       addTile(px, py);
     }
     return tiles;

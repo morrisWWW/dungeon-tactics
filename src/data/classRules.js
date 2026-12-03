@@ -58,9 +58,9 @@ export const CLASS_SUBCLASSES = {
     subclass('great_old_one', '大遠古者宗主', '可心靈感應，並獲得大遠古者宗主法術。')
   ],
   wizard: [
-    subclass('abjuration', '防護學派', '2級：防護專精（抄錄防護法術金幣時間減半）；奧術守護（施放1環或更高防護法術時獲得等於 2×法師等級＋INT 的傷害吸收護盾）。'),
-    subclass('conjuration', '咒法學派', '2級：咒法專精（抄錄咒法法術金幣時間減半）；微型召喚（動作召喚一個無生命物體，持續至受傷或造成傷害）。'),
-    subclass('enchantment', '惑控學派', '2級：惑控專精（抄錄惑控法術金幣時間減半）；催眠凝視（5呎內動作，WIS豁免失敗則魅惑、失能、速度為0）。'),
+    subclass('abjuration', '防護學派', '2級：防護專精（抄錄防護法術金幣時間減半）；奧術守護（每長休一次，施放1環或更高防護法術時獲得 2×法師等級＋INT 臨時生命護盾；之後施放1環以上防護法術可恢復 2×環級 護盾值）。'),
+    subclass('conjuration', '咒法學派', '2級：咒法專精（抄錄咒法法術金幣時間減半）；微型召喚（主要動作在 10 呎內召喚中型障礙物，阻擋移動並提供半掩體）。'),
+    subclass('enchantment', '惑控學派', '2級：惑控專精（抄錄惑控法術金幣時間減半）；催眠凝視（專有技能，非消耗法術：5呎內主要動作，WIS豁免失敗則魅惑、失能、速度為0）。'),
     subclass('evocation', '塑能學派', '2級：塑能專精（抄錄塑能法術金幣時間減半）；塑形法術（塑能法術中選擇 1＋法術環級 名生物自動豁免成功且不受傷害）。'),
     subclass('necromancy', '死靈學派', '2級：死靈專精（抄錄死靈法術金幣時間減半）；收割生命（以1環或更高法術擊殺生物時，每回合一次恢復 2×法術環級 HP，死靈學派法術則為 3×）。'),
   ]
@@ -251,19 +251,33 @@ const ADDITIONAL_WIZARD_SPELLS = [
       saveOnDamage: true
     },
     desc: '【1 環惑控 · 射程 60 呎 · 專注】目標進行感知豁免；失敗時倒地並陷入失能。目標在每回合結束及受傷時可重複豁免。'
+  }
+];
+
+const WIZARD_SUBCLASS_FEATURES = [
+  {
+    id: 'w_minor_conjuration',
+    name: '微型召喚 (Minor Conjuration)',
+    icon: 'fa-cube',
+    subclassId: 'conjuration',
+    isCoreFeature: true,
+    type: 'minor_conjuration',
+    range: 2,
+    durationText: '持續至再次召喚或受範圍傷害',
+    desc: '【咒法學派 2 級專有技能 · 主要動作 · 射程 10 呎 (2 格) · 非法術】在 10 呎內可見的無人空地上召喚一個中型障礙物（阻擋移動並提供「半掩體 +2 AC」，不阻擋視線）；同時僅能存在 1 個，受範圍法術傷害或再次召喚時消散。'
   },
   {
     id: 'w_hypnotic_gaze',
-    name: '催眠凝視 (Hypnotic Gaze)', icon: 'fa-eye',
-    spellLevel: 0,
-    isSpell: true,
-    spellSchool: 'enchantment',
+    name: '催眠凝視 (Hypnotic Gaze)',
+    icon: 'fa-eye',
     subclassId: 'enchantment',
+    isCoreFeature: true,
+    usesSpellSaveDc: true,
     type: 'save_status',
     range: 1,
     saveStat: 'wis',
     saveDc: 13,
-    durationText: '至你下回合結束',
+    durationText: '至你下回合結束（可維持）',
     applyStatus: {
       id: 'hypnotic_gaze',
       name: '催眠凝視：魅惑失能',
@@ -271,9 +285,10 @@ const ADDITIONAL_WIZARD_SPELLS = [
       charmed: true,
       incapacitated: true,
       rooted: true,
-      movePenalty: 99
+      movePenalty: 99,
+      endsOnDamage: true
     },
-    desc: '【惑控學派 2 級 · 動作 · 觸及 5 呎】選擇一名你可見的生物進行感知豁免（DC 13）；失敗則被魅惑、陷入失能且速度為0，持續至你下回合結束。可用動作維持，但若你移動超過5呎、目標看不見或聽不見你、或目標受傷則效果結束。長休後才能再次對同一生物使用。'
+    desc: '【惑控學派 2 級專有技能 · 主要動作 · 非法術 · 觸及 5 呎】選擇一名可見生物進行感知豁免（DC = 8 + 熟練 + 智力）；失敗則被魅惑、陷入失能且速度為 0 至你下回合結束。後續回合可用主要動作繼續維持；若你移動離開 5 呎範圍或目標受傷則結束。長休後才能再次對同一生物使用。'
   }
 ];
 
@@ -624,20 +639,20 @@ const BATTLE_MASTER_MANEUVERS = [
   },
   {
     id: 'f_maneuver_push', name: '戰技：推撞攻擊', icon: 'fa-hand',
-    type: 'attack_save', saveStat: 'str', pushDistance: 4,
-    desc: '命中後額外造成一顆卓越骰傷害；目標力量豁免失敗則被推離。'
+    type: 'attack_save', saveStat: 'str', pushDistance: 2,
+    desc: '命中後額外造成一顆卓越骰傷害；目標力量豁免失敗將沿直線擊退最多 2 格（遇牆或單位停下）。'
   },
   {
     id: 'f_maneuver_menacing', name: '戰技：威嚇攻擊', icon: 'fa-face-angry',
     type: 'attack_save', saveStat: 'wis',
-    applyStatus: { id: 'frightened', name: '恐懼', duration: 1, frightened: true },
-    desc: '命中後額外造成一顆卓越骰傷害；目標感知豁免失敗則陷入恐懼。'
+    applyStatus: { id: 'frightened', name: '恐懼 (攻擊劣勢)', duration: 2, frightened: true, attackDisadvantage: true },
+    desc: '命中後額外造成一顆卓越骰傷害；目標感知豁免失敗則陷入恐懼，持續 1 輪攻擊承受劣勢。'
   },
   {
     id: 'f_maneuver_disarming', name: '戰技：解除武裝攻擊', icon: 'fa-hand',
     type: 'attack_save', saveStat: 'str',
-    applyStatus: { id: 'disarmed', name: '解除武裝', duration: 1 },
-    desc: '命中後額外造成一顆卓越骰傷害；目標力量豁免失敗則掉落手持物。'
+    applyStatus: { id: 'disarmed', name: '解除武裝 (攻擊劣勢)', duration: 2, attackDisadvantage: true },
+    desc: '命中後額外造成一顆卓越骰傷害；目標力量豁免失敗則被繳械，持續 1 輪攻擊承受劣勢。'
   },
   {
     id: 'f_maneuver_goading', name: '戰技：挑釁攻擊', icon: 'fa-bullhorn',
@@ -833,7 +848,12 @@ export function getClassSkillOptions(classId, subclassId, classSkills = [], addi
         subclassSpellAccess: classId !== 'wizard'
       };
     }));
-    if (classId === 'wizard') options.push(...WIZARD_PHB_SPELLS);
+    if (classId === 'wizard') {
+      options.push(
+        ...WIZARD_PHB_SPELLS,
+        ...WIZARD_SUBCLASS_FEATURES.filter(skill => skill.subclassId === subclassId)
+      );
+    }
   }
   const uniqueOptions = [...new Map(options.map(skill => [
     skill.id,

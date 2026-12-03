@@ -13,7 +13,7 @@ import {
 import { campaignState } from '../core/campaignState.js';
 import { getEffectiveMaxHp, getEffectiveSpeed, getUnitConditions, isMovementDisabled } from '../core/conditions.js';
 import { evaluateLineAndCover, formatMove } from '../core/geometry.js';
-import { battleState, getCurrentUnit, isPillar } from '../core/state.js';
+import { battleState, getCurrentUnit, getPillarAt } from '../core/state.js';
 import { CONSUMABLES } from '../data/items.js';
 import { sortSkillsBySpellLevel } from '../data/classRules.js';
 import { renderBoard } from './boardView.js';
@@ -109,13 +109,23 @@ export function updateInspector(x, y) {
     ? `<div class="text-[11px] text-sky-300 font-bold"><i class="fa-solid fa-sparkles mr-1"></i>持續法術地形：【${zoneOnTile.name}】（施法者：${zoneOnTile.casterName} · 剩 ${zoneOnTile.duration} 輪）</div>`
     : '';
 
-  if (isPillar(x, y)) {
-    panel.innerHTML = `
-      <div class="flex items-center justify-between">
-        <span class="font-bold text-amber-300"><i class="fa-solid fa-monument mr-1.5"></i>戰術石柱 (${x + 1}, ${y + 1})</span>
-        <span class="text-[11px] text-slate-400">阻擋視線與移動 · 提供掩體 AC 加成</span>
-      </div>
-    `;
+  const pillar = getPillarAt(x, y);
+  if (pillar) {
+    if (pillar.isConjuredObstacle) {
+      panel.innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-sky-300"><i class="fa-solid fa-cube mr-1.5"></i>微型召喚障礙物 (${x + 1}, ${y + 1})</span>
+          <span class="text-[11px] text-slate-400">阻擋移動 · 提供半掩體 (+2 AC) · 不阻擋視線</span>
+        </div>
+      `;
+    } else {
+      panel.innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-amber-300"><i class="fa-solid fa-monument mr-1.5"></i>戰術石柱 (${x + 1}, ${y + 1})</span>
+          <span class="text-[11px] text-slate-400">阻擋視線與移動 · 提供掩體 AC 加成</span>
+        </div>
+      `;
+    }
     return;
   }
 
@@ -226,6 +236,9 @@ export function renderActiveUnitPanel() {
   if (unit.tempHp > 0) {
     resChips.push(`<span class="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/40 text-cyan-200 font-bold">暫時 HP: ${unit.tempHp}</span>`);
   }
+  if (unit.arcaneWard?.created) {
+    resChips.push(`<span class="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200 font-bold">🛡️奧術守護: ${unit.arcaneWard.current}/${unit.arcaneWard.max}</span>`);
+  }
   getUnitConditions(unit).forEach(condition => {
     const level = condition.level ? ` ${condition.level} 級` : '';
     resChips.push(`<span class="px-2 py-0.5 rounded bg-slate-950/80 border ${condition.color} font-bold"><i class="fa-solid ${condition.icon} mr-1"></i>${condition.name}${level}</span>`);
@@ -286,7 +299,7 @@ export function renderActiveUnitPanel() {
     btnGrid.appendChild(basicBtn);
   }
 
-  if (unit.offhandAttackPending && unit.hasBonusAction && unit.offhandAttack) {
+  if (unit.mainHandLightAttackUsedThisTurn && unit.offhandAttackPending && unit.hasBonusAction && unit.offhandAttack) {
     const offhandBtn = document.createElement('button');
     offhandBtn.type = 'button';
     offhandBtn.className = `col-span-full px-2.5 py-2 rounded-xl border text-left text-xs font-bold transition ${
@@ -447,7 +460,7 @@ export function renderActiveUnitPanel() {
   undoBtn.disabled = !canUndo;
 
   const hasAnyBonus = (unit.skills || []).some(sk => sk.isBonusAction && canUseSkill(unit, sk));
-  const hasOffhandAttack = unit.offhandAttackPending && unit.hasBonusAction;
+  const hasOffhandAttack = unit.mainHandLightAttackUsedThisTurn && unit.offhandAttackPending && unit.hasBonusAction;
   if (!unit.hasAction && !hasAnyBonus && !hasOffhandAttack) {
     endLabel.textContent = '已完成行動 · 下一步';
     endBtn.classList.add('ring-2', 'ring-amber-300');

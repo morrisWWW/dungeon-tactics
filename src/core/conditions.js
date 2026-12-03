@@ -32,9 +32,13 @@ const CONDITION_STATUS_IDS = {
   unconscious: ['unconscious', 'sleep']
 };
 
+function getExhaustion(unit) {
+  return unit?.exhaustion ?? unit?.exhaustionLevel ?? 0;
+}
+
 function hasDirectCondition(unit, condition) {
   if (!unit) return false;
-  if (condition === 'exhaustion') return (unit.exhaustion || 0) > 0;
+  if (condition === 'exhaustion') return getExhaustion(unit) > 0;
   const ids = CONDITION_STATUS_IDS[condition] || [condition];
   return (unit.statuses || []).some(status =>
     Boolean(status[condition]) || ids.includes(status.id)
@@ -65,13 +69,13 @@ export function getUnitConditions(unit) {
     .filter(condition => hasCondition(unit, condition.id))
     .map(condition => ({
       ...condition,
-      ...(condition.id === 'exhaustion' ? { level: unit.exhaustion } : {})
+      ...(condition.id === 'exhaustion' ? { level: getExhaustion(unit) } : {})
     }));
   return conditions;
 }
 
 export function isMovementDisabled(unit) {
-  return (unit?.exhaustion || 0) >= 5 ||
+  return getExhaustion(unit) >= 5 ||
     hasCondition(unit, 'grappled') ||
     hasCondition(unit, 'restrained') ||
     hasCondition(unit, 'paralyzed') ||
@@ -90,12 +94,12 @@ export function getEffectiveSpeed(unit) {
   const movementPenalty = (unit?.statuses || []).reduce((total, status) => total + (status.movePenalty || 0), 0);
   const adjustedSpeed = Math.max(0, (unit?.move || 0) + movementBonus - movementPenalty);
   if (isMovementDisabled(unit)) return 0;
-  return (unit?.exhaustion || 0) >= 2 ? Math.floor(adjustedSpeed / 2) : adjustedSpeed;
+  return getExhaustion(unit) >= 2 ? Math.floor(adjustedSpeed / 2) : adjustedSpeed;
 }
 
 export function getEffectiveMaxHp(unit) {
   const maxHp = Math.max(0, unit?.maxHp || 0);
-  return hasCondition(unit, 'exhaustion') && unit.exhaustion >= 4
+  return hasCondition(unit, 'exhaustion') && getExhaustion(unit) >= 4
     ? Math.max(1, Math.floor(maxHp / 2))
     : maxHp;
 }
