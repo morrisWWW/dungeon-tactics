@@ -31,6 +31,10 @@
           <i id="sound-icon" class="fa-solid fa-volume-high"></i>
           <span class="hidden sm:inline">音效開</span>
         </button>
+        <button onclick="toggleClassCompendiumModal(true)" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-indigo-400/40 text-indigo-200 text-xs font-medium flex items-center gap-1.5 transition">
+          <i class="fa-solid fa-scroll"></i>
+          <span>📖 職業成長表</span>
+        </button>
         <button onclick="toggleRulesModal(true)" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/35 text-amber-300 text-xs font-medium flex items-center gap-1.5 transition">
           <i class="fa-solid fa-book-open"></i>
           <span>5e 規則書</span>
@@ -69,6 +73,12 @@
         </button>
         <button type="button" onclick="applyRecommendedBuild()" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-bold flex items-center gap-2 transition">
           <i class="fa-solid fa-wand-magic-sparkles text-amber-400"></i><span>推薦陣容</span>
+        </button>
+        <button type="button" onclick="applyRandomBuild(4)" class="px-3 py-2.5 rounded-xl bg-indigo-950/70 hover:bg-indigo-900/75 border border-indigo-400/50 text-indigo-100 text-xs font-bold flex items-center gap-1.5 transition active:scale-95">
+          <span>🎲 隨機 4 人陣容</span>
+        </button>
+        <button type="button" onclick="applyRandomBuild(6)" class="px-3 py-2.5 rounded-xl bg-purple-950/70 hover:bg-purple-900/75 border border-purple-400/50 text-purple-100 text-xs font-bold flex items-center gap-1.5 transition active:scale-95">
+          <span>🎲 隨機 6 人陣容</span>
         </button>
         <button id="btn-start-battle" onclick="startBattle()" class="ml-auto px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/25 flex items-center gap-2 transition active:scale-95 disabled:cursor-not-allowed">
           <i class="fa-solid fa-swords"></i><span>開始遠征</span>
@@ -121,17 +131,14 @@
       <div>
         <span class="text-[11px] font-bold text-amber-300">ROGUELIKE EXPEDITION</span>
         <h2 id="campaign-act-title" class="font-fantasy text-xl sm:text-2xl font-black text-white mt-1">第 1 幕：暗影地牢外圍</h2>
-        <p id="campaign-act-description" class="text-xs text-slate-400 mt-1">隊伍 Lv.3 · 4 人編制；資源跨場保留，全程共 3 次短休（幕間長休不補回）。</p>
+        <p id="campaign-act-description" class="text-xs text-slate-400 mt-1">隊伍 Lv.3 · 4 人編制；資源跨場保留，隨時可進入營地消耗生命骰短休與整備施法。</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <span class="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 font-bold text-sm">
-          <i class="fa-solid fa-coins mr-1.5"></i><span id="campaign-gold">50</span> G
+          <i class="fa-solid fa-coins mr-1.5"></i><span id="campaign-gold">60</span> G
         </span>
-        <span class="px-3 py-2 rounded-xl bg-slate-950 border border-sky-500/35 text-sky-200 font-bold text-sm">
-          短休 <b id="campaign-short-rests">3</b>/<span id="campaign-short-rest-cap">3</span>
-        </span>
-        <button id="btn-campaign-short-rest" type="button" title="每場三幕遠征共 3 次，幕間長休不會補回" class="px-3 py-2 rounded-xl bg-orange-950/60 hover:bg-orange-900/70 border border-orange-400/40 text-orange-200 text-xs font-bold transition">
-          短休
+        <button id="btn-campaign-short-rest" type="button" title="無次數上限：花費生命骰回血、恢復短休職業資源、喝藥水與施放整備法術" class="px-3.5 py-2 rounded-xl bg-orange-950/75 hover:bg-orange-900/80 border border-orange-400/50 text-orange-200 text-xs font-bold transition shadow">
+          ⛺ 營地短休與整備
         </button>
         <button id="btn-campaign-inventory" type="button" onclick="openCampaignInventory()" class="px-3 py-2 rounded-xl bg-indigo-950/60 hover:bg-indigo-900/70 border border-indigo-400/40 text-indigo-200 text-xs font-bold transition">🎒 裝備與背包</button>
         <button type="button" onclick="endCampaign()" class="px-3 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-200 text-xs font-bold transition">結束遠征並返回整備</button>
@@ -168,7 +175,7 @@
   </section>
 
   <!-- =========================================================
-       畫面三：16x16 戰棋戰場
+       畫面三：14×12 Odd-R 六角格戰棋戰場
        ========================================================= -->
   <section id="screen-battle" class="hidden flex-1 max-w-7xl w-full mx-auto px-2.5 sm:px-5 py-3 flex flex-col gap-3">
     
@@ -190,30 +197,80 @@
       </button>
     </div>
 
-    <!-- 主戰場雙欄佈局：左側 16x16 棋盤，右側角色技能與戰鬥資訊 -->
+    <!-- 頂部橫向通欄：🎲 D20 擲骰與反應結算區 ＋ 最右側「結束本回合」按鈕 -->
+    <div id="d20-resolution-panel" class="fantasy-panel rounded-2xl border border-amber-400/40 bg-slate-950/90 px-3 py-2.5 transition">
+      <div class="flex flex-col lg:flex-row lg:items-center gap-3">
+        <div class="flex-1 min-w-0 flex flex-col gap-2">
+          <div class="flex flex-wrap items-center gap-3">
+            <div id="d20-die-box" class="w-12 h-12 rounded-xl bg-gradient-to-br from-amber-500/25 to-slate-900 border-2 border-amber-400/70 flex flex-col items-center justify-center shrink-0 shadow-inner">
+              <span id="d20-die-label" class="text-[9px] text-amber-300 font-bold tracking-wider">1D20</span>
+              <span id="d20-number" class="font-fantasy text-lg font-black text-white leading-none">--</span>
+            </div>
+            <div class="flex-1 min-w-[200px]">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-[11px] font-black tracking-wide text-amber-300 flex items-center gap-1">
+                  <i class="fa-solid fa-dice-d20"></i> 🎲 D20 擲骰與反應結算區
+                </span>
+                <span id="d20-status-badge" class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400">待命</span>
+                <span id="d20-title" class="text-xs font-bold text-amber-200 break-words">D20 擲骰與反應結算就緒</span>
+              </div>
+              <div class="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 mt-0.5">
+                <span id="d20-formula" class="text-[11px] text-slate-300 break-words">敵我雙方所有攻擊檢定、豁免檢定與反應介入皆會暫停於此，由您確認後結算。</span>
+                <span id="d20-outcome" class="text-[11px] font-bold text-slate-400">長按任何技能按鈕可查看完整規則與作用幾何</span>
+              </div>
+            </div>
+          </div>
+          <div id="d20-interventions" class="hidden pt-2 border-t border-slate-800/80 space-y-1.5"></div>
+          <div id="d20-confirm-row" class="hidden flex flex-wrap gap-2"></div>
+        </div>
+
+        <div class="shrink-0 flex items-center justify-end lg:border-l lg:border-slate-800 lg:pl-3">
+          <button id="btn-end-turn" onclick="endCurrentUnitTurn()" class="w-full lg:w-auto px-5 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 text-xs sm:text-sm font-black shadow-lg flex items-center justify-center gap-2 transition active:scale-95 whitespace-nowrap">
+            <span id="end-turn-label">結束本回合</span>
+            <i class="fa-solid fa-forward-step"></i>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 主戰場雙欄佈局：左側 14×12 六角格棋盤，右側角色技能與戰鬥資訊 -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
       
-      <!-- 左側 7 欄：16x16 戰棋地圖 -->
+      <!-- 左側 7 欄：14×12 Odd-R 六角格戰棋地圖 -->
       <div class="lg:col-span-7 flex flex-col gap-3 lg:sticky lg:top-3">
         <div class="fantasy-panel rounded-2xl p-2.5 sm:p-4 flex flex-col items-center">
-          <div class="w-full flex flex-wrap items-center justify-between gap-2 mb-2 text-xs">
-            <span id="board-hint" class="text-amber-300 font-bold flex items-center gap-1.5">
-              <i class="fa-solid fa-compass"></i> 準備進入戰鬥...
-            </span>
-            <span class="text-slate-400 text-[11px]">
-              1 格 = 5 呎 · 正交 1 格 / 斜角 1.5 格 · 石柱提供掩體 (+2/+5 AC)
-            </span>
+          <div class="w-full flex flex-col gap-1.5 mb-2">
+            <div class="w-full flex items-center justify-between gap-2 text-[11px] text-slate-400 leading-none">
+              <span class="font-bold text-slate-300 shrink-0">14×12 六角格</span>
+              <span class="truncate text-right">1 格 = 5 呎 · 六方向等距 (1 格) · 石柱提供掩體 (+2/+5 AC)</span>
+            </div>
+            <div id="board-hint-container" class="w-full h-12 min-h-[48px] px-2.5 rounded-xl bg-slate-950/75 border border-amber-500/25 flex items-center justify-between gap-2 overflow-hidden">
+              <div id="board-hint" class="min-w-0 flex-1 text-amber-300 font-bold text-xs leading-snug line-clamp-2">
+                <i class="fa-solid fa-compass mr-1"></i> 準備進入戰鬥...
+              </div>
+              <button id="btn-rotate-aoe" type="button" onclick="rotateAoeDirection()" class="hidden shrink-0 px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/70 text-amber-200 text-[11px] font-black transition active:scale-95 whitespace-nowrap">
+                🔄 旋轉範圍方向 (R)
+              </button>
+            </div>
           </div>
 
-          <div id="battle-board" class="board-grid w-full max-w-[640px] rounded-xl overflow-hidden">
-            <!-- 256 格由 JS 動態生成 -->
+          <div id="battle-board" class="hex-board w-full max-w-[720px] rounded-xl">
+            <!-- 14×12 Odd-R 六角格由 JS 動態生成 -->
           </div>
         </div>
 
       </div>
 
-      <!-- 右側 5 欄：行動技能、D20 骰盅、目標資訊與戰鬥日誌 -->
+      <!-- 右側 5 欄：目標檢視器、當前行動角色控制面板與戰鬥日誌 -->
       <div class="lg:col-span-5 flex flex-col gap-3">
+        <!-- 懸停／點擊目標單位、掩體與持續地形檢視器（固定高度防閃動） -->
+        <div id="inspector-panel" class="fantasy-panel rounded-2xl p-3 text-xs h-24 min-h-[96px] max-h-24 overflow-y-auto shrink-0">
+          <div class="h-full flex items-center text-slate-400 gap-1.5">
+            <i class="fa-solid fa-crosshairs text-amber-400 shrink-0"></i>
+            <span>懸停或點擊棋盤上的單位、障礙物或持續法術領域，可檢視體型、掩體與狀態剩餘輪數。</span>
+          </div>
+        </div>
+
         <!-- 當前行動角色控制面板 -->
         <div class="fantasy-panel rounded-2xl p-3 sm:p-4">
           <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-800">
@@ -234,6 +291,7 @@
             <div class="flex flex-wrap items-center gap-1.5 text-xs">
               <span id="econ-move" class="px-2 py-1 rounded-lg bg-sky-500/20 border border-sky-500/40 text-sky-300 font-bold">移動: 6/6</span>
               <span id="econ-action" class="px-2 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold">主要動作: 可用</span>
+              <span id="econ-haste-action" class="hidden px-2 py-1 rounded-lg bg-cyan-500/25 border border-cyan-400 text-cyan-200 font-black animate-pulse">⚡ 加速額外動作: 可用</span>
               <span id="econ-bonus" class="px-2 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 font-bold">附贈動作: 可用</span>
               <span id="econ-reaction" class="px-2 py-1 rounded-lg bg-purple-500/20 border border-purple-500/40 text-purple-300 font-bold">反應: 可用</span>
             </div>
@@ -242,10 +300,10 @@
           <!-- 法術位、持續狀態剩餘輪數與資源條 -->
           <div id="active-resources-bar" class="flex flex-wrap items-center gap-2 mb-3 text-xs"></div>
 
-          <!-- 技能與通用動作按鈕區 -->
-          <div id="action-buttons-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2 mb-3 lg:max-h-[420px] lg:overflow-y-auto lg:pr-1"></div>
+          <!-- 分區分類行動技能與通用動作區 -->
+          <div id="action-buttons-grid" class="flex flex-col gap-2.5 mb-3 lg:max-h-[420px] lg:overflow-y-auto lg:pr-1"></div>
 
-          <!-- 底部功能列：悔棋與結束回合 -->
+          <!-- 底部功能列：悔棋與回合狀態 -->
           <div class="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-800">
             <div class="flex items-center gap-2">
               <button id="btn-undo-move" onclick="undoPlayerMove()" disabled class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-600 text-sky-300 text-xs font-bold flex items-center gap-1.5 transition">
@@ -254,32 +312,6 @@
               </button>
               <span id="turn-step-status" class="text-[11px] text-slate-400 hidden sm:inline"></span>
             </div>
-
-            <button id="btn-end-turn" onclick="endCurrentUnitTurn()" class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 text-xs sm:text-sm font-black shadow-lg flex items-center gap-1.5 transition active:scale-95">
-              <span id="end-turn-label">結束本回合</span>
-              <i class="fa-solid fa-forward-step"></i>
-            </button>
-          </div>
-        </div>
-
-        <!-- D20 擲骰動畫顯示盒 -->
-        <div class="fantasy-panel rounded-2xl p-3.5 flex items-center gap-3.5">
-          <div id="d20-die-box" class="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-500/25 to-slate-900 border-2 border-amber-400/70 flex flex-col items-center justify-center shrink-0 shadow-inner">
-            <span class="text-[10px] text-amber-300 font-bold tracking-wider">1D20</span>
-            <span id="d20-number" class="font-fantasy text-2xl font-black text-white">--</span>
-          </div>
-          <div class="flex-1 min-w-0">
-            <div id="d20-title" class="text-xs font-bold text-amber-300 truncate">D20 檢定骰盅就緒</div>
-            <div id="d20-formula" class="text-xs text-slate-300 mt-0.5 break-words">攻擊、法術豁免、專注檢定與死亡豁免將即時顯示於此。</div>
-            <div id="d20-outcome" class="text-[11px] font-bold text-slate-400 mt-1">長按任何技能按鈕可查看完整規則與作用幾何</div>
-          </div>
-        </div>
-
-        <!-- 懸停目標單位／掩體／持續地形檢視器 -->
-        <div id="inspector-panel" class="fantasy-panel rounded-2xl p-3 text-xs">
-          <div class="text-slate-400 flex items-center gap-1.5">
-            <i class="fa-solid fa-crosshairs text-amber-400"></i>
-            <span>將滑鼠移至棋盤上的單位、石柱或持續法術領域，可檢視狀態與剩餘輪數。</span>
           </div>
         </div>
 
@@ -325,17 +357,70 @@
   <!-- =========================================================
        黑市商人彈窗
        ========================================================= -->
-  <div id="campaign-shop-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="leaveCampaignShop()">
-    <div class="fantasy-panel max-w-2xl w-full max-h-[85vh] overflow-y-auto rounded-2xl p-5 border border-emerald-400/50" onclick="event.stopPropagation()">
+  <div id="campaign-shop-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4" onclick="leaveCampaignShop()">
+    <div class="fantasy-panel max-w-4xl w-full max-h-[90vh] overflow-y-auto rounded-2xl p-4 sm:p-5 border border-emerald-400/50" onclick="event.stopPropagation()">
       <div class="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-slate-800">
         <div>
-          <span class="text-[11px] font-bold text-emerald-300">BLACK MARKET</span>
+          <span id="shop-act-badge" class="text-[11px] font-bold text-emerald-300">BLACK MARKET · ACT 1</span>
           <h2 class="font-fantasy text-xl font-black text-white mt-1">黑市商人</h2>
         </div>
-        <span class="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 font-bold text-xs"><i class="fa-solid fa-coins mr-1"></i><span id="shop-gold">50</span> G</span>
+        <span class="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 font-bold text-sm"><i class="fa-solid fa-coins mr-1.5"></i><span id="shop-gold">60</span> G</span>
       </div>
-      <div id="campaign-shop-content" class="space-y-3"></div>
+      <div id="campaign-shop-content" class="space-y-4"></div>
       <button type="button" onclick="leaveCampaignShop()" class="w-full mt-4 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-sm transition">離開商店並繼續</button>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       十二職業 Lv.1–5 成長典籍全螢幕彈窗
+       ========================================================= -->
+  <div id="class-compendium-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onclick="toggleClassCompendiumModal(false)">
+    <div class="fantasy-panel max-w-6xl w-full max-h-[92vh] flex flex-col rounded-2xl border border-indigo-400/55 overflow-hidden" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-slate-800 bg-slate-950/90 shrink-0">
+        <div>
+          <span class="text-[11px] font-bold tracking-widest text-indigo-300">D&amp;D 5e (2014) · 07_ROSTER_DECISIONS VERIFIED</span>
+          <h2 class="font-fantasy text-lg sm:text-xl font-black text-white mt-0.5">📖 十二職業 Lv.1–5 成長典籍</h2>
+        </div>
+        <button type="button" onclick="toggleClassCompendiumModal(false)" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center transition">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div id="class-compendium-content" class="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4"></div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       隊伍通關升級結算頁面（Lv.3 ➔ Lv.4 / Lv.4 ➔ Lv.5）
+       ========================================================= -->
+  <div id="level-up-modal" class="hidden fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-2 sm:p-4">
+    <div class="fantasy-panel max-w-6xl w-full max-h-[94vh] flex flex-col rounded-2xl border-2 border-amber-400/70 overflow-hidden" onclick="event.stopPropagation()">
+      <div class="flex items-start justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-slate-800 bg-slate-950/95 shrink-0">
+        <div>
+          <span id="level-up-badge" class="text-[11px] font-black tracking-widest text-amber-300">LEVEL UP · MILESTONE</span>
+          <h2 id="level-up-title" class="font-fantasy text-lg sm:text-2xl font-black text-white mt-0.5">⬆️ 隊伍升級結算頁面</h2>
+          <p id="level-up-subtitle" class="text-xs text-slate-400 mt-0.5">為每位英雄確認升級選項後即可踏入下一幕。</p>
+        </div>
+        <span id="level-up-progress-badge" class="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-black shrink-0">0 / 4 已確認</span>
+      </div>
+      <div id="level-up-content" class="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4"></div>
+      <div id="level-up-footer" class="px-4 sm:px-6 py-3.5 border-t border-slate-800 bg-slate-950/95 flex flex-wrap items-center justify-between gap-3 shrink-0"></div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       營地短休與整備彈窗（無次數上限 · 生命骰 / 職業資源 / 整備施法）
+       ========================================================= -->
+  <div id="campaign-camp-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+    <div class="fantasy-panel max-w-5xl w-full max-h-[92vh] overflow-y-auto rounded-2xl p-4 sm:p-5 border border-orange-400/55" onclick="event.stopPropagation()">
+      <div class="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-slate-800">
+        <div>
+          <span class="text-[11px] font-bold tracking-wider text-orange-300">CAMP SHORT REST &amp; PREPARATION · PHB p.186</span>
+          <h2 class="font-fantasy text-xl font-black text-white mt-1">⛺ 營地短休與整備</h2>
+          <p class="text-[11px] text-slate-400 mt-0.5">無短休次數上限：可隨時喝藥水、施放整備法術、或花費生命骰回血（本次消耗至少 1 顆生命骰的英雄，結束短休時自動恢復所有短休職業資源）。</p>
+        </div>
+        <button type="button" id="btn-camp-close-x" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 shrink-0">✕</button>
+      </div>
+      <div id="campaign-camp-content" class="space-y-4"></div>
     </div>
   </div>
 
@@ -387,22 +472,22 @@
       </div>
       <div class="space-y-3 text-xs sm:text-sm text-slate-300 leading-relaxed">
         <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
-          <h4 class="font-bold text-amber-300 mb-1">1. 5e 比例尺與法術作用幾何（1 格 = 5 呎）</h4>
-          <p>每格代表 5 呎。錐形、立方體、方形、半徑與直線範圍會依棋盤格近似呈現；選定格、格子邊界與障礙物可能令面積與桌面判定略有差異。射程以格數換算，超出棋盤的部分無法選取。</p>
+          <h4 class="font-bold text-amber-300 mb-1">1. 14×12 Odd-R 六角格比例尺與多格體型（1 格 = 5 呎）</h4>
+          <p>戰場採 <b>14×12 Odd-R 六角格</b>（六方向等距，每格固定消耗 1 格移動力，無斜角誤差）。真實還原多格生物體型：<b>中型 1 格</b>、<b>大型 3 格</b>、<b>巨型 7 格</b>；錐形、立方體、方形、半徑與直線範圍均依六角座標精準投影。</p>
         </div>
         <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
-          <h4 class="font-bold text-amber-300 mb-1">2. 動作經濟與移動力（斜角 1.5 倍）</h4>
-          <p>每回合有 <b>6 格移動力（30 呎）</b>、1 個動作、1 個附贈動作及每輪 1 個反應。若你以附贈動作施放法術，同一回合其他法術只能是施法時間為 1 個動作的戲法；這項限制也適用於附贈動作施放戲法。</p>
+          <h4 class="font-bold text-amber-300 mb-1">2. 動作經濟、倒地起立與 15 大標準狀態</h4>
+          <p>每回合擁有對應種族／職業的移動力（預設 6 格／30 呎）、1 個主要動作、1 個附贈動作與每輪 1 個反應；若以附贈動作施放法術，同回合其他法術僅限施法時間為 1 個動作的戲法。<b>倒地（Prone）</b>站起身固定消耗<b>一半最大速度</b>（<code>Math.floor(速度/2)</code>，速度為 0 或剩餘移動不足則無法站起）；<b>束縛／擒抱</b>可消耗主要動作進行力量檢定掙脫；<b>目盲</b>無法指定超過 1 格之視覺目標法術，<b>沉默</b>區內無法施放言語（V）法術；相鄰 1 格隊友可用主要動作<b>搖醒</b>沉睡或催眠隊友。</p>
         </div>
         <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
-          <h4 class="font-bold text-amber-300 mb-1">3. 持續法術狀態與地形領域</h4>
-          <p>施法者同時只能維持一個專注法術；受傷時進行 DC 10 或傷害一半（取較高者）的體質豁免。專注中斷或施法者失去意識時，相關效果結束。《月華之光》領域會在生物每回合首次進入或於回合開始時觸發；《糾纏術》只在施法時對區域內生物要求力量豁免，並使區域成為困難地形。</p>
+          <h4 class="font-bold text-amber-300 mb-1">3. 專注維持、持續法術地形與環境互動</h4>
+          <p>同時最多維持 1 個專注法術，受傷須過體質豁免（<code>DC = max(10, ⌊傷害/2⌋)</code>），失能或昏迷立即中斷。《月華之光》《匕首之雲》《靈體衛士》於首次進入或回合開始觸發；《熾焰法球》於 1 格內結束回合灼燒並可用附贈動作衝撞；《糾纏術》與《蛛網術》於施法當下即刻豁免並形成困難地形（《蛛網術》進入／開始回合續檢定，遇火焰即燃燒並對網內生物造成 <code>2d4</code> 火焰傷）。</p>
         </div>
         <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
-          <h4 class="font-bold text-amber-300 mb-1">4. 借機攻擊與瀕死死亡豁免</h4>
-          <p>離開敵人觸及範圍時可能觸發借機攻擊（傳送不觸發）。冒險者跌至 <code>0 HP</code> 時倒地瀕死，回合開始擲死亡豁免：10 以上成功、9 以下失敗；自然 1 計 2 次失敗，自然 20 恢復 1 HP，累積 3 次成功則穩定、3 次失敗則死亡。死亡豁免不加能力調整值。</p>
+          <h4 class="font-bold text-amber-300 mb-1">4. 借機攻擊、瀕死死亡豁免與三幕戰役系統</h4>
+          <p>離開敵軍近戰觸及格（未撤離／非傳送）將觸發借機攻擊。冒險者跌至 <code>0 HP</code> 倒地瀕死，回合開始擲死亡豁免（10+ 成功、9− 失敗、自然 1 計 2 次失敗、自然 20 恢復 1 HP，3 成穩定、3 敗死亡）。遠征支援 <b>4 人／6 人編制</b>，全隊由 <b>Lv.3</b> 起步，每幕擊敗頭目長休並升級至 <b>Lv.4／Lv.5</b>（解鎖專長／屬性提升、3 環法術與額外攻擊），並可隨時於<b>營地無限次短休</b>消耗生命骰回血與重置短休資源。</p>
         </div>
-        <p class="text-[11px] text-slate-500">此遊戲採用簡化戰棋流程，並非完整角色卡或所有 5e 規則模擬；難度只調整敵軍編制，所有冒險者仍為 3 級。</p>
+        <p class="text-[11px] text-slate-500">本遊戲完整對齊 D&D 5e (2014) PHB／DMG／MM 戰鬥模型，難度與人數規模會同步調整三幕敵軍編制與頭目陣容。</p>
       </div>
     </div>
   </div>

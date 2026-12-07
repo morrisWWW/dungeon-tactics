@@ -1,32 +1,34 @@
-import { startBattle } from '../core/combat.js';
-import { advancePartyLevel, getLevelUpSummary } from '../core/levelUp.js';
+import { cancelPendingRollResolution, startBattle } from '../core/combat.js';
 import { getEffectiveMaxHp, getEffectiveSpeed, getUnitConditions } from '../core/conditions.js';
-import { getWizardThirdLevelSpellChoices } from '../data/classRules.js';
 import {
+  STARTING_EXPEDITION_GOLD,
   addItemToBag,
   beginNextAct,
   campaignState,
+  createInitialConsumables,
+  ensureMemberHitDice,
   equipCampaignItem,
-  executeShortRest,
   syncPartyFromBattle
 } from '../core/campaignState.js';
+import { openCampShortRestModal } from './campModal.js';
+import { openLevelUpModal } from './levelUpModal.js';
+import { closeShopAndReset, openShopForNode, resetShopState } from './shopModal.js';
 import { battleState, prepState } from '../core/state.js';
 import { rollDiceSet } from '../core/dice.js';
 import {
   CONSUMABLES,
-  createItemInstance,
+  canItemFitInSlot,
+  countAttunedItems,
   formatItemBonuses,
   getEquipmentBonuses,
-  rollLootPool
+  getRarityLabel,
+  normalizeEquipmentSlots
 } from '../data/items.js';
 import { loadVaultItems, saveItemsToVault } from '../core/legacyVault.js';
 import {
   closeCampaignInventoryModal,
-  closeCampaignShopModal,
   openCampaignInventoryModal,
-  openCampaignShopModal,
-  renderFinalVaultChoices,
-  renderLootChoices
+  renderFinalVaultChoices
 } from './modals.js';
 import { playSfx } from './audio.js';
 import { showToast } from './hudView.js';
@@ -47,13 +49,13 @@ const ACT_TITLES = {
 const LAYER_X = [100, 360, 620, 880];
 const MAP_WIDTH = 980;
 const MAP_HEIGHT = 420;
-let activeShopNodeId = null;
-let activeShopOffers = null;
 
 const EQUIPMENT_SLOTS = [
-  { key: 'weapon', label: '武器', icon: 'fa-sword' },
+  { key: 'mainHand', label: '主手武器', icon: 'fa-sword' },
+  { key: 'offHand', label: '副手／盾牌', icon: 'fa-shield' },
   { key: 'armor', label: '護甲', icon: 'fa-shield-halved' },
-  { key: 'relic', label: '奇物飾品', icon: 'fa-gem' }
+  { key: 'accessory1', label: '飾品 1', icon: 'fa-ring' },
+  { key: 'accessory2', label: '飾品 2', icon: 'fa-gem' }
 ];
 
 function escapeHtml(value) {
@@ -63,16 +65,7 @@ function escapeHtml(value) {
 }
 
 function rarityLabel(rarity) {
-  return { common: '普通', rare: '稀有', legendary: '傳說' }[rarity] || rarity;
-}
-
-function pickRandomItems(items, count) {
-  const pool = [...items];
-  const selected = [];
-  while (selected.length < count && pool.length) {
-    selected.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
-  }
-  return selected;
+  return getRarityLabel(rarity);
 }
 
 function findNode(nodeId) {
@@ -116,10 +109,18 @@ function renderPartyCards() {
     const resource = member.resourcePool
       ? `${member.resourcePool.name} ${member.resourcePool.current}/${member.maxResourcePool}`
       : '';
-    const equipment = Object.values(member.equipment || {}).filter(Boolean);
-    const equipmentNames = equipment.map(item => escapeHtml(item.name)).join(' · ');
-    const equipmentBonuses = getEquipmentBonuses(member.equipment);
+    const equipment = normalizeEquipmentSlots(member.equipment);
+    const equippedList = Object.values(equipment).filter(Boolean);
+    const equipmentNames = equippedList.map(item => escapeHtml(item.name)).join(' · ');
+    const wearsBaseArmor = Boolean(member.armorId && member.armorId !== 'none');
+    const equipmentBonuses = getEquipmentBonuses(equipment, { wearsArmor: wearsBaseArmor, hasShield: Boolean(member.hasShield) });
     const conditions = getUnitConditions(member);
+    const hitDice = ensureMemberHitDice(member);
+    const campBadges = [
+      member.campBuffs?.mageArmor ? '<span class="text-sky-300">🛡️法師護甲</span>' : '',
+      member.campBuffs?.armorOfAgathys ? `<span class="text-cyan-300">❄️艾嘉西斯(${member.campBuffs.armorOfAgathys.amount})</span>` : '',
+      member.campFamiliarId ? `<span class="text-purple-300">🦉魔寵待命</span>` : ''
+    ].filter(Boolean).join(' ');
     return `
       <article class="rounded-xl border border-slate-700 bg-slate-950/80 p-3">
         <div class="flex items-center gap-2">
@@ -130,17 +131,19 @@ function renderPartyCards() {
             <div class="truncate text-xs font-bold text-white">${member.name}</div>
             <div class="truncate text-[10px] text-slate-400">${member.className}</div>
           </div>
-          <span class="text-[11px] font-bold text-slate-200">${member.hp}/${effectiveMaxHp}</span>
+          <span class="text-[11px] font-bold text-slate-200">${member.hp}/${effectiveMaxHp}${member.tempHp ? `<span class="text-cyan-300">(+${member.tempHp})</span>` : ''}</span>
         </div>
         <div class="h-1.5 rounded-full bg-slate-800 overflow-hidden mt-2">
           <div class="${hpColor} h-full transition-all" style="width:${hpPercent}%"></div>
         </div>
         <div class="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-[10px] text-slate-400">
+          <span class="text-orange-300 font-bold"><i class="fa-solid fa-dice-d20 mr-1"></i>生命骰 ${hitDice.current}/${hitDice.max} (d${hitDice.sides})</span>
           ${slots ? `<span><i class="fa-solid fa-wand-sparkles text-indigo-300 mr-1"></i>${slots}</span>` : ''}
           ${resource ? `<span><i class="fa-solid fa-gem text-amber-300 mr-1"></i>${resource}</span>` : ''}
+          ${campBadges}
           ${conditions.map(condition => `<span class="${condition.color}"><i class="fa-solid ${condition.icon} mr-1"></i>${condition.name}${condition.level ? ` ${condition.level} 級` : ''}</span>`).join('')}
-          ${equipment.length ? `<span class="w-full text-amber-200">${equipmentNames}</span>` : ''}
-          ${equipment.length ? `<span>AC ${member.ac + equipmentBonuses.acBonus} · 移動 ${getEffectiveSpeed({ ...member, move: member.move + equipmentBonuses.moveBonus })}</span>` : ''}
+          ${equippedList.length ? `<span class="w-full text-amber-200">${equipmentNames}</span>` : ''}
+          ${equippedList.length ? `<span>AC ${member.ac + equipmentBonuses.acBonus} · 移動 ${getEffectiveSpeed({ ...member, move: member.move + equipmentBonuses.moveBonus })}</span>` : ''}
         </div>
       </article>
     `;
@@ -205,12 +208,13 @@ function renderMapHeader() {
   const title = document.getElementById('campaign-act-title');
   title.textContent = `第 ${campaignState.act} 幕：${ACT_TITLES[campaignState.act] || '暗影地牢'}`;
   document.getElementById('campaign-act-description').textContent =
-    `隊伍 Lv.${campaignState.level} · ${campaignState.partySize} 人編制；資源跨場保留，全程共 3 次短休（幕間長休不補回）。`;
+    `隊伍 Lv.${campaignState.level} · ${campaignState.partySize} 人編制；資源跨場保留，隨時可進入營地消耗生命骰短休與整備施法（幕間長休回滿 HP、法術位並恢復一半生命骰）。`;
   document.getElementById('campaign-gold').textContent = campaignState.gold;
-  document.getElementById('campaign-short-rests').textContent = campaignState.shortRests;
-  document.getElementById('campaign-short-rest-cap').textContent = campaignState.maxShortRests;
-  document.getElementById('btn-campaign-short-rest').disabled = campaignState.shortRests <= 0;
-  document.getElementById('btn-campaign-short-rest').classList.toggle('opacity-50', campaignState.shortRests <= 0);
+  const campBtn = document.getElementById('btn-campaign-short-rest');
+  if (campBtn) {
+    campBtn.disabled = false;
+    campBtn.classList.remove('opacity-50');
+  }
   document.getElementById('btn-campaign-inventory').textContent =
     `🎒 裝備與背包 (${campaignState.bagItems.length})`;
 
@@ -239,92 +243,8 @@ function enterNode(nodeId) {
   }
 
   if (node.type === 'shop') {
-    if (activeShopNodeId !== node.id) {
-      activeShopNodeId = node.id;
-      activeShopOffers = {
-        equipment: rollLootPool(campaignState.act, 'rare', 3),
-        consumables: pickRandomItems(Object.values(CONSUMABLES), 2),
-        sold: new Set()
-      };
-    }
-    renderShopContent();
-    openCampaignShopModal();
+    openShopForNode(node.id, campaignState.act, () => renderCampaignMap());
   }
-}
-
-function renderShopContent() {
-  document.getElementById('shop-gold').textContent = campaignState.gold;
-  const content = document.getElementById('campaign-shop-content');
-  if (!activeShopOffers) return;
-  const equipmentHtml = activeShopOffers.equipment.map(item => {
-    const sold = activeShopOffers.sold.has(item.id);
-    return `
-      <article class="rounded-xl border border-amber-400/30 bg-slate-950/80 p-3">
-        <div class="flex items-start justify-between gap-2">
-          <div class="min-w-0">
-            <div class="text-sm font-bold text-white"><i class="fa-solid ${escapeHtml(item.icon)} text-amber-300 mr-1"></i>${escapeHtml(item.name)}</div>
-            <p class="text-[10px] text-slate-400 mt-1">${escapeHtml(item.description)}</p>
-            <p class="text-[10px] text-indigo-200 mt-1">${escapeHtml(formatItemBonuses(item))}</p>
-            <span class="text-[9px] text-amber-200">${rarityLabel(item.rarity)} · ${item.type === 'weapon' ? '武器' : item.type === 'armor' ? '護甲' : '奇物飾品'}</span>
-          </div>
-          <button type="button" data-buy-equipment="${escapeHtml(item.id)}" class="shrink-0 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-40 px-3 py-2 text-xs font-black text-slate-950" ${sold || campaignState.gold < item.price ? 'disabled' : ''}>${sold ? '已售出' : `${item.price} G`}</button>
-        </div>
-      </article>
-    `;
-  }).join('');
-  const consumablesHtml = activeShopOffers.consumables.map(item => {
-    const sold = activeShopOffers.sold.has(`consumable:${item.id}`);
-    return `
-      <article class="rounded-xl border border-emerald-400/30 bg-slate-950/80 p-3 flex items-start justify-between gap-2">
-        <div class="min-w-0">
-          <div class="text-sm font-bold text-white"><i class="fa-solid ${escapeHtml(item.icon)} text-emerald-300 mr-1"></i>${escapeHtml(item.name)}</div>
-          <p class="text-[10px] text-slate-400 mt-1">${escapeHtml(item.description)}</p>
-          <span class="text-[10px] text-emerald-200">消耗品</span>
-        </div>
-        <button type="button" data-buy-consumable="${escapeHtml(item.id)}" class="shrink-0 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 px-3 py-2 text-xs font-black text-white" ${sold || campaignState.gold < item.price ? 'disabled' : ''}>${sold ? '已售出' : `${item.price} G`}</button>
-      </article>
-    `;
-  }).join('');
-  content.innerHTML = `
-    <p class="text-[11px] text-slate-400">本次黑市提供 3 件裝備及 2 種消耗品；每件商品限購 1 次。</p>
-    <h3 class="text-xs font-black text-amber-200 pt-1">魔法裝備</h3>
-    ${equipmentHtml}
-    <h3 class="text-xs font-black text-emerald-200 pt-1">戰鬥消耗品</h3>
-    ${consumablesHtml}
-  `;
-  content.querySelectorAll('[data-buy-equipment]').forEach(button => {
-    button.addEventListener('click', () => purchaseShopEquipment(button.dataset.buyEquipment));
-  });
-  content.querySelectorAll('[data-buy-consumable]').forEach(button => {
-    button.addEventListener('click', () => purchaseShopConsumable(button.dataset.buyConsumable));
-  });
-}
-
-function purchaseShopEquipment(itemId) {
-  const item = activeShopOffers?.equipment.find(candidate => candidate.id === itemId);
-  if (!item || activeShopOffers.sold.has(itemId)) return;
-  if (campaignState.gold < item.price) return showToast('金幣不足，無法購買此裝備。');
-  campaignState.gold -= item.price;
-  addItemToBag(createItemInstance(item, 'shop'));
-  activeShopOffers.sold.add(itemId);
-  playSfx('heal');
-  showToast(`已購買《${item.name}》，裝備已存入背包。`);
-  renderCampaignMap();
-  renderShopContent();
-}
-
-function purchaseShopConsumable(itemId) {
-  const item = activeShopOffers?.consumables.find(candidate => candidate.id === itemId);
-  const offerId = `consumable:${itemId}`;
-  if (!item || activeShopOffers.sold.has(offerId)) return;
-  if (campaignState.gold < item.price) return showToast('金幣不足，無法購買此消耗品。');
-  campaignState.gold -= item.price;
-  campaignState.consumables[itemId] = (campaignState.consumables[itemId] || 0) + 1;
-  activeShopOffers.sold.add(offerId);
-  playSfx('heal');
-  showToast(`已購買《${item.name}》，已存入消耗品背包。`);
-  renderCampaignMap();
-  renderShopContent();
 }
 
 export function renderCampaignMap() {
@@ -338,9 +258,13 @@ function renderCampaignInventory() {
   if (!content) return;
   const consumableCount = Object.values(campaignState.consumables).reduce((sum, count) => sum + count, 0);
   const partyHtml = campaignState.party.map(member => {
-    const equipment = member.equipment || { weapon: null, armor: null, relic: null };
-    const bonuses = getEquipmentBonuses(equipment);
-    const potionButtons = ['potion_heal', 'potion_greater'].map(itemId => {
+    const equipment = normalizeEquipmentSlots(member.equipment);
+    const wearsBaseArmor = Boolean(member.armorId && member.armorId !== 'none');
+    const bonuses = getEquipmentBonuses(equipment, { wearsArmor: wearsBaseArmor, hasShield: Boolean(member.hasShield) });
+    const attunedCount = countAttunedItems(equipment);
+    const potionButtons = ['potion_heal', 'potion_greater', 'potion_superior']
+      .filter(itemId => CONSUMABLES[itemId] && (itemId !== 'potion_superior' || (campaignState.consumables[itemId] || 0) > 0))
+      .map(itemId => {
       const item = CONSUMABLES[itemId];
       const stock = campaignState.consumables[itemId] || 0;
       return `
@@ -354,27 +278,41 @@ function renderCampaignInventory() {
     const itemSlots = EQUIPMENT_SLOTS.map(slot => {
       const currentItem = equipment[slot.key];
       const options = campaignState.bagItems
-        .filter(item => item.type === slot.key)
-        .map(item => `<option value="${escapeHtml(item.uid)}">${escapeHtml(item.name)} · ${rarityLabel(item.rarity)}</option>`)
+        .filter(item => canItemFitInSlot(item, slot.key))
+        .map(item => {
+          const chargeStr = typeof item.maxCharges === 'number' ? ` [${item.charges ?? item.maxCharges}/${item.maxCharges}]` : '';
+          const attuneStr = item.attunement ? ' · 同調' : '';
+          return `<option value="${escapeHtml(item.uid)}">${escapeHtml(item.name)}${chargeStr}${attuneStr} · ${rarityLabel(item.rarity)}</option>`;
+        })
         .join('');
+      const currentChargeStr = currentItem && typeof currentItem.maxCharges === 'number'
+        ? ` [${currentItem.charges ?? currentItem.maxCharges}/${currentItem.maxCharges}]`
+        : '';
       return `
         <label class="block text-[10px] font-bold text-slate-400">
-          ${slot.label}
+          <i class="fa-solid ${slot.icon} text-amber-300/80 mr-1"></i>${slot.label}
           <select data-equip-hero="${escapeHtml(member.id)}" data-equip-slot="${slot.key}" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-2 text-xs text-white">
             <option value="">卸下</option>
-            ${currentItem ? `<option value="${escapeHtml(currentItem.uid)}" selected>${escapeHtml(currentItem.name)} · 已裝備</option>` : ''}
+            ${currentItem ? `<option value="${escapeHtml(currentItem.uid)}" selected>${escapeHtml(currentItem.name)}${currentChargeStr} · 已裝備</option>` : ''}
             ${options}
           </select>
         </label>
       `;
     }).join('');
+    const previewAc = bonuses.elvenChain
+      ? Math.max(member.ac, 14 + Math.min(2, member.stats?.dex || 0)) + bonuses.acBonus
+      : member.ac + bonuses.acBonus;
+    const previewMove = Math.max(member.move, bonuses.minMoveSpeed || 0) + bonuses.moveBonus;
     return `
       <article class="rounded-xl border border-slate-700 bg-slate-950/70 p-3">
-        <div class="flex items-center justify-between gap-2 mb-2">
-          <div class="font-bold text-white text-sm">${escapeHtml(member.name)}</div>
-          <div class="text-[10px] text-emerald-200">AC ${member.ac + bonuses.acBonus} · 命中 +${bonuses.atkBonus} · 移動 ${member.move + bonuses.moveBonus} · 法術 DC +${bonuses.spellDcBonus}</div>
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div class="flex items-center gap-2">
+            <span class="font-bold text-white text-sm">${escapeHtml(member.name)}</span>
+            <span class="px-1.5 py-0.5 rounded border text-[10px] font-bold ${attunedCount >= 3 ? 'border-amber-400 bg-amber-950/50 text-amber-200' : 'border-indigo-400/40 bg-indigo-950/40 text-indigo-200'}">同調 ${attunedCount}/3</span>
+          </div>
+          <div class="text-[10px] text-emerald-200">AC ${previewAc} · 命中 +${bonuses.atkBonus} · 豁免 +${bonuses.saveBonus} · 移動 ${previewMove} · 法術攻/DC +${bonuses.spellAtkBonus}/+${bonuses.spellDcBonus}</div>
         </div>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">${itemSlots}</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">${itemSlots}</div>
         <div class="mt-2 flex flex-wrap gap-2" aria-label="${escapeHtml(member.name)}治療藥水">${potionButtons}</div>
       </article>
     `;
@@ -388,7 +326,9 @@ function renderCampaignInventory() {
       </div>
     `).join('')
     : '<p class="text-xs text-slate-500">背包目前沒有未裝備的魔法物品。</p>';
-  const consumableHtml = Object.values(CONSUMABLES).map(item => `
+  const consumableHtml = Object.values(CONSUMABLES)
+    .filter(item => (campaignState.consumables[item.id] || 0) > 0 || item.id === 'potion_heal')
+    .map(item => `
     <span class="rounded-lg border border-emerald-400/25 bg-slate-950/70 px-2 py-1 text-[10px] text-emerald-100">
       ${escapeHtml(item.name)} × ${campaignState.consumables[item.id] || 0}
     </span>
@@ -428,7 +368,7 @@ function renderCampaignInventory() {
 function useCampaignPotionOnMap(heroId, itemId) {
   const member = campaignState.party.find(candidate => candidate.id === heroId);
   const item = CONSUMABLES[itemId];
-  if (battleState.active || !member || !item || !['potion_heal', 'potion_greater'].includes(itemId)) {
+  if (battleState.active || !member || !item || item.effectType !== 'heal') {
     showToast('目前無法使用這瓶治療藥水。');
     return;
   }
@@ -461,21 +401,17 @@ export function closeCampaignInventory() {
 }
 
 export function useCampaignShortRest() {
-  if (!executeShortRest()) {
-    showToast('本次遠征已用完短休次數。');
+  if (battleState.active) {
+    showToast('戰鬥中無法進入營地短休！');
     return;
   }
-  playSfx('heal');
-  showToast('短休完成：存活隊友恢復 40% 最大 HP，職業資源已補滿。');
-  renderCampaignMap();
+  openCampShortRestModal(() => renderCampaignMap());
 }
 
 export function leaveCampaignShop() {
   const node = findNode(campaignState.currentNodeId);
-  closeCampaignShopModal();
+  closeShopAndReset();
   if (node?.type === 'shop') markNodeComplete(node);
-  activeShopNodeId = null;
-  activeShopOffers = null;
   renderCampaignMap();
 }
 
@@ -554,44 +490,26 @@ export function claimCampaignReward() {
   const nextLevel = node?.type === 'boss' && campaignState.act < 3
     ? campaignState.level + 1
     : null;
-  const wizardSpellChoices = {};
-  if (nextLevel === 5) {
-    const spellOptions = getWizardThirdLevelSpellChoices();
-    for (const [index, member] of campaignState.party.entries()) {
-      if ((member.classId || member.id) !== 'wizard' || (member.level || 3) >= 5) continue;
-      const optionText = spellOptions.map((spell, optionIndex) =>
-        `${optionIndex + 1}. ${spell.name}`
-      ).join('\n');
-      while (true) {
-        const answer = window.prompt(
-          `法師【${member.name}】升至 Lv.5，請選擇兩個不同的三環法術，輸入編號並以逗號分隔：\n${optionText}`,
-          '1, 2'
-        );
-        if (answer === null) return;
-        const selectedIndices = answer.split(/[,\s，、]+/).filter(Boolean).map(Number);
-        if (selectedIndices.length === 2 &&
-          selectedIndices.every(value => Number.isInteger(value) && value >= 1 && value <= spellOptions.length) &&
-          new Set(selectedIndices).size === 2) {
-          wizardSpellChoices[index] = selectedIndices.map(value => spellOptions[value - 1].id);
-          break;
-        }
-        showToast('請輸入兩個不同的有效法術編號，例如：1, 2。');
-      }
-    }
-  }
   syncPartyFromBattle(battleState.units, reward.gold);
   if (node) markNodeComplete(node);
   campaignState.pendingReward = null;
-  if (node?.type === 'boss') {
-    if (campaignState.act < 3) {
-      const levelSummary = getLevelUpSummary(campaignState.party, nextLevel, wizardSpellChoices);
-      advancePartyLevel(campaignState.party, nextLevel, wizardSpellChoices);
+
+  if (node?.type === 'boss' && campaignState.act < 3 && nextLevel) {
+    document.getElementById('result-modal').classList.add('hidden');
+    document.getElementById('screen-battle').classList.add('hidden');
+    document.getElementById('screen-map').classList.remove('hidden');
+    renderCampaignMap();
+    openLevelUpModal(nextLevel, levelSummary => {
       campaignState.level = nextLevel;
       beginNextAct();
-      showToast(`第 ${campaignState.act - 1} 幕完成！全隊升至 Lv.${nextLevel}，完成長休並進入第 ${campaignState.act} 幕。${levelSummary.join('；')}`);
-    } else {
-      campaignState.isComplete = true;
-    }
+      renderCampaignMap();
+      showToast(`第 ${campaignState.act - 1} 幕通關！全隊升至 Lv.${nextLevel}，完成長休並踏入第 ${campaignState.act} 幕！${levelSummary.join('；')}`);
+    });
+    return;
+  }
+
+  if (node?.type === 'boss') {
+    campaignState.isComplete = true;
   }
   if (completedFinalAct) {
     endCampaign('🏆 恭喜完成三幕遠征！已返回首頁，可開始新一輪冒險。');
@@ -604,6 +522,7 @@ export function claimCampaignReward() {
 }
 
 export function returnToCampaignMap() {
+  cancelPendingRollResolution(false);
   if (battleState.units.length) syncPartyFromBattle(battleState.units, 0);
   campaignState.pendingReward = null;
   battleState.active = false;
@@ -616,6 +535,7 @@ export function returnToCampaignMap() {
 }
 
 function showPreparationScreen() {
+  cancelPendingRollResolution(false);
   battleState.active = false;
   battleState.isAnimating = false;
   battleState.multiSelectState = null;
@@ -631,14 +551,13 @@ export function endCampaign(message = '遠征已結束。') {
   campaignState.act = 1;
   campaignState.level = 3;
   campaignState.partySize = 4;
-  campaignState.gold = 50;
-  campaignState.shortRests = campaignState.maxShortRests;
+  campaignState.gold = STARTING_EXPEDITION_GOLD;
   campaignState.mapLayers = [];
   campaignState.currentNodeId = null;
   campaignState.completedNodeIds = [];
   campaignState.party = [];
   campaignState.bagItems = [];
-  campaignState.consumables = { potion_heal: 2, potion_greater: 0, scroll_fireball: 0 };
+  campaignState.consumables = createInitialConsumables();
   campaignState.pendingReward = null;
   campaignState.isComplete = false;
   prepState.partySize = 4;
@@ -646,8 +565,7 @@ export function endCampaign(message = '遠征已結束。') {
   prepState.activeHeroIds = [];
   prepState.selectedSkills = {};
   prepState.selectedLegacyUid = null;
-  activeShopNodeId = null;
-  activeShopOffers = null;
+  resetShopState();
   if (typeof window.renderPrepCards !== 'function') {
     throw new Error('戰前整備畫面尚未初始化。');
   }

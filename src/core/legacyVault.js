@@ -31,7 +31,9 @@ export function loadVaultItems() {
   if (!Array.isArray(items) || items.length > MAX_VAULT_ITEMS) {
     throw new TypeError('傳承寶庫資料格式無效。');
   }
-  return items.map(normalizeVaultItem);
+  return items
+    .filter(item => EQUIPMENT_ITEMS.some(candidate => candidate.id === item?.id))
+    .map(normalizeVaultItem);
 }
 
 export function saveItemsToVault(selectedItems) {

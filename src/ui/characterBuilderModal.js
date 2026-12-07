@@ -2,7 +2,10 @@ import { saveCustomHero } from '../core/customHeroes.js';
 import { getLevelUpSkills } from '../core/levelUp.js';
 import { HERO_TEMPLATES } from '../data/heroes.js';
 import {
+  getCantripSelectionLimit,
   getDefaultFightingStyleId,
+  getDefaultMultiChoiceIds,
+  getDefaultSubclassChoiceIds,
   getDefaultSubclassId,
   getClassSkillOptions,
   getFighterSelectionValidation,
@@ -16,20 +19,23 @@ import {
   isSpellSkill,
   sortSkillsBySpellLevel
 } from '../data/classRules.js';
+import { SKILLS_DB } from '../data/skillsAndSpells.js';
 import {
   ABILITIES,
-  BACKGROUNDS,
+  DRAGONBORN_ANCESTRIES,
   FEATS,
+  HIGH_ELF_CANTRIP_IDS,
   POINT_BUY_COSTS,
   RACES,
-  SKILL_PROFICIENCIES,
   STARTING_ARMORS,
   STARTING_WEAPONS,
+  buildDragonBreathSkill,
   calculateArmorClass,
   calcAbilityMod,
   getArmorsForClass,
   getDefaultArmorId,
   getDefaultWeaponLoadout,
+  getDragonbornAncestry,
   getShieldsForClass,
   getWeaponsForClass
 } from '../data/characterOptions.js';
@@ -59,8 +65,9 @@ const RECOMMENDED_SCORE_ORDER = {
 };
 const SCORES_FOR_RECOMMENDATION = [15, 14, 13, 12, 10, 8];
 const AVATARS = [
-  'fa-user-astronaut', 'fa-shield-halved', 'fa-hat-wizard', 'fa-user-ninja',
-  'fa-dragon', 'fa-bow-arrow', 'fa-sun', 'fa-skull'
+  'fa-shield-halved', 'fa-hat-wizard', 'fa-sun', 'fa-mask',
+  'fa-fire-flame-curved', 'fa-eye', 'fa-music', 'fa-compass',
+  'fa-leaf', 'fa-yin-yang', 'fa-cross', 'fa-dragon'
 ];
 
 let builderScores = { ...DEFAULT_SCORES };
@@ -94,14 +101,27 @@ function getSelectedSkills() {
     .map(input => input.value);
 }
 
-function getHumanBonuses() {
-  const first = getForm()?.elements.humanBonusOne.value || 'str';
-  const second = getForm()?.elements.humanBonusTwo.value || 'con';
-  return first === second ? {} : { [first]: 1, [second]: 1 };
+function getRaceBonuses(race) {
+  const form = getForm();
+  const base = { ...(race.abilityBonuses || {}) };
+  if (race.chooseAbilityBonuses) {
+    const first = form?.elements.humanBonusOne?.value || 'str';
+    const second = form?.elements.humanBonusTwo?.value || 'con';
+    const excluded = race.excludeAbilityBonus || null;
+    if (first && first !== excluded) base[first] = (base[first] || 0) + 1;
+    if (second && second !== first && second !== excluded) base[second] = (base[second] || 0) + 1;
+  }
+  return base;
 }
 
-function getRaceBonuses(race) {
-  return race.id === 'human_variant' ? getHumanBonuses() : race.abilityBonuses;
+function getChosenBonusAbilityCount(race) {
+  const form = getForm();
+  if (!race.chooseAbilityBonuses) return 0;
+  const first = form?.elements.humanBonusOne?.value || '';
+  const second = form?.elements.humanBonusTwo?.value || '';
+  const excluded = race.excludeAbilityBonus || null;
+  const valid = new Set([first, second].filter(k => k && k !== excluded));
+  return valid.size;
 }
 
 function getPointCostTotal(scores = builderScores) {
@@ -140,19 +160,61 @@ function renderClassSkills(reset = false) {
   const form = getForm();
   if (!form) return;
   const hero = getSelectedClass();
+  const subclassId = getSelectedSubclassId();
+  const selected = reset ? [...hero.defaultSkills] : getSelectedSkills();
   const classSkills = getClassSkillOptions(
     hero.id,
-    getSelectedSubclassId(),
+    subclassId,
     hero.skills || [],
-    getLevelUpSkills(hero.id)
+    getLevelUpSkills(hero.id),
+    selected
   )
     .filter(skill => !skill.isRacial && !skill.isCoreFeature);
   const sortedClassSkills = sortSkillsBySpellLevel(classSkills);
-  const selected = reset ? [...hero.defaultSkills] : getSelectedSkills();
   const defaultStyleId = getDefaultFightingStyleId(hero.id);
   if (defaultStyleId && !selected.some(skillId =>
     classSkills.some(skill => skill.id === skillId && skill.fighterChoiceGroup === 'fightingStyle')
   )) selected.push(defaultStyleId);
+  getDefaultSubclassChoiceIds(hero.id, subclassId).forEach(defaultChoiceId => {
+    const choiceSkill = classSkills.find(skill => skill.id === defaultChoiceId);
+    if (choiceSkill?.choiceGroup && !selected.some(skillId =>
+      classSkills.some(skill => skill.id === skillId && skill.choiceGroup === choiceSkill.choiceGroup)
+    )) {
+      selected.push(defaultChoiceId);
+    }
+  });
+  const defaultMultiIds = getDefaultMultiChoiceIds(hero.id, subclassId);
+  if (defaultMultiIds.length) {
+    const groupKey = hero.id === 'fighter'
+      ? 'fighterChoiceGroup'
+      : hero.id === 'sorcerer'
+        ? 'sorcererChoiceGroup'
+        : 'warlockChoiceGroup';
+    const groupName = hero.id === 'fighter'
+      ? 'battleMasterManeuver'
+      : hero.id === 'sorcerer'
+        ? 'metamagic'
+        : 'invocation';
+    if (!selected.some(id => classSkills.some(skill => skill.id === id && skill[groupKey] === groupName))) {
+      defaultMultiIds.forEach(choiceId => {
+        if (classSkills.some(skill => skill.id === choiceId) && !selected.includes(choiceId)) {
+          selected.push(choiceId);
+        }
+      });
+    }
+  }
+  if (hero.id === 'fighter' && subclassId === 'eldritch_knight' &&
+    !selected.some(id => isSpellSkill(classSkills.find(s => s.id === id)))) {
+    ['fire_bolt', 'shocking_grasp', 'shield', 'magic_missile', 'burning_hands'].forEach(id => {
+      if (classSkills.some(s => s.id === id) && !selected.includes(id)) selected.push(id);
+    });
+  }
+  if (hero.id === 'rogue' && subclassId === 'arcane_trickster' &&
+    !selected.some(id => isSpellSkill(classSkills.find(s => s.id === id)))) {
+    ['fire_bolt', 'ray_of_frost', 'charm_person', 'sleep', 'color_spray'].forEach(id => {
+      if (classSkills.some(s => s.id === id) && !selected.includes(id)) selected.push(id);
+    });
+  }
   if (reset) {
     const spellLimit = getSpellSelectionLimit(
       hero.id, getDerivedStats().modifiers, 3, getSelectedSubclassId()
@@ -219,19 +281,28 @@ function getDerivedStats() {
   const form = getForm();
   const classHero = getSelectedClass();
   const race = RACES.find(option => option.id === form.elements.raceId.value) || RACES[0];
-  const background = BACKGROUNDS.find(option => option.id === form.elements.backgroundId.value) || BACKGROUNDS[0];
   const feat = race.bonusFeat
     ? FEATS.find(option => option.id === form.elements.featId.value) || FEATS[0]
     : null;
   const subclassId = getSelectedSubclassId();
   const bonuses = getRaceBonuses(race);
-  const scores = Object.fromEntries(ABILITIES.map(({ key }) => [key, builderScores[key] + (bonuses[key] || 0)]));
+  const featBonuses = feat?.abilityBonus || {};
+  const scores = Object.fromEntries(ABILITIES.map(({ key }) => [
+    key,
+    Math.min(20, builderScores[key] + (bonuses[key] || 0) + (featBonuses[key] || 0))
+  ]));
   const modifiers = Object.fromEntries(ABILITIES.map(({ key }) => [key, calcAbilityMod(scores[key])]));
   const hitDie = HIT_DICE[classHero.id];
+  const draconicBonus = classHero.id === 'sorcerer' && subclassId === 'draconic' ? 3 : 0;
+  const dwarvenToughnessBonus = race.dwarvenToughness ? 3 : 0;
   const maxHp = hitDie + 2 * (Math.floor(hitDie / 2) + 1) + 3 * modifiers.con +
-    (background.bonuses.hp || 0) + (feat?.hpPerLevel || 0) * 3;
+    draconicBonus + dwarvenToughnessBonus + (feat?.hpPerLevel || 0) * 3;
   const armor = STARTING_ARMORS.find(option => option.id === form.elements.armorId.value) || STARTING_ARMORS[0];
   const shield = STARTING_ARMORS.find(option => option.id === form.elements.shieldId.value);
+  const raceSpeed = race.speedTiles || 6;
+  const moveTiles = classHero.id === 'monk'
+    ? (armor.category === 'none' && !shield ? raceSpeed + 2 : raceSpeed)
+    : raceSpeed;
   const ac = calculateArmorClass(
     classHero.id,
     modifiers,
@@ -246,9 +317,11 @@ function getDerivedStats() {
   );
 
   const weapon = STARTING_WEAPONS.find(option => option.id === form.elements.weaponId.value) || STARTING_WEAPONS[0];
+  const isMonkWeapon = classHero.id === 'monk' && !weapon.ranged && !weapon.heavy &&
+    (weapon.category === 'simple' || weapon.id === 'shortsword');
   const attackAbility = weapon.ranged
     ? modifiers.dex
-    : weapon.finesse
+    : (weapon.finesse || isMonkWeapon)
       ? Math.max(modifiers.str, modifiers.dex)
       : modifiers.str;
   const versatileTwoHanded = weapon.handedness === 'versatile' && !shield;
@@ -267,11 +340,12 @@ function getDerivedStats() {
     (weapon.ranged && feat?.ignoreCoverFeat ? 2 : 0);
   const spellcastingStat = getSpellcastingAbility(classHero.id, subclassId);
   const spellSaveDc = spellcastingStat
-    ? 8 + 2 + modifiers[spellcastingStat] + (background.bonuses.spellDc || 0)
+    ? 8 + 2 + modifiers[spellcastingStat]
     : null;
-  const initiativeBonus = modifiers.dex + (background.bonuses.initiative || 0) + (feat?.initiativeBonus || 0);
+  const joatBonus = classHero.id === 'bard' ? 1 : 0;
+  const initiativeBonus = modifiers.dex + joatBonus + (feat?.initiativeBonus || 0);
   return {
-    classHero, subclassId, race, background, feat, bonuses, scores, modifiers, maxHp, ac, weapon,
+    classHero, subclassId, race, feat, bonuses, scores, modifiers, maxHp, ac, moveTiles, weapon,
     attackAbility, weaponDamageBonus, weaponDiceSides, spellSaveDc, initiativeBonus,
     remainingPoints: 27 - getPointCostTotal()
   };
@@ -292,16 +366,76 @@ function updatePreview() {
     `<span>${label} ${derived.scores[key]} (${derived.modifiers[key] >= 0 ? '+' : ''}${derived.modifiers[key]})</span>`
   ).join('');
   form.querySelector('#builder-preview-race').textContent = derived.race.name;
-  form.querySelector('#builder-preview-background').textContent = derived.background.name;
   form.querySelector('#builder-preview-class').textContent = derived.classHero.className.split(' Lv.')[0];
   form.querySelector('#builder-preview-subclass').textContent =
     getSubclass(derived.classHero.id, derived.subclassId)?.name || '';
 
   const raceBonusControls = form.querySelector('#builder-human-bonuses');
-  raceBonusControls.classList.toggle('hidden', !derived.race.bonusFeat);
+  const needsBonusChoices = Boolean(derived.race.chooseAbilityBonuses);
+  raceBonusControls.classList.toggle('hidden', !needsBonusChoices);
+  const bonusHeading = form.querySelector('#builder-bonus-heading');
+  if (bonusHeading) {
+    bonusHeading.textContent = derived.race.id === 'half_elf'
+      ? '半精靈：魅力已 +2，請再任選兩項（非魅力）不同屬性各 +1'
+      : '變體人類：任選兩項不同屬性各 +1';
+  }
   const featControls = form.querySelector('#builder-feat-row');
   featControls.classList.toggle('hidden', !derived.race.bonusFeat);
-  form.querySelector('#builder-human-skill-control').classList.toggle('hidden', !derived.race.bonusSkillChoice);
+  const featDescEl = form.querySelector('#builder-feat-desc');
+  if (featDescEl && derived.feat) {
+    const prereqs = [];
+    if (derived.feat.requiresSpellcasting) prereqs.push('前置：具備施法能力');
+    if (derived.feat.requiresHeavyArmor) prereqs.push('前置：重甲熟練');
+    const prereqHtml = prereqs.length
+      ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-slate-900/90 border border-amber-400/40 text-[10px] text-amber-300">${escapeHtml(prereqs.join(' · '))}</span>`
+      : '';
+    featDescEl.innerHTML = `<div class="font-bold text-amber-200 mb-0.5">✨ ${escapeHtml(derived.feat.name)}${prereqHtml}</div><div class="text-slate-200">${escapeHtml(derived.feat.description || '')}</div>`;
+  }
+  const highElfRow = form.querySelector('#builder-high-elf-cantrip-row');
+  if (highElfRow) {
+    highElfRow.classList.toggle('hidden', !derived.race.highElfCantrip);
+    const heDesc = form.querySelector('#builder-high-elf-cantrip-desc');
+    const heCantrip = SKILLS_DB[form.elements.highElfCantripId?.value || 'ray_of_frost'];
+    if (heDesc && heCantrip) {
+      const intMod = derived.modifiers.int || 0;
+      const intDc = 8 + 2 + intMod;
+      const intAtk = 2 + intMod;
+      heDesc.innerHTML = `<div class="font-bold text-sky-200 mb-0.5">✨ ${escapeHtml(heCantrip.name)}（智力施法 · 命中 ${intAtk >= 0 ? '+' : ''}${intAtk} / DC ${intDc}）</div><div class="text-slate-300">${escapeHtml(heCantrip.desc || '')}</div>`;
+    }
+  }
+  const dragonRow = form.querySelector('#builder-dragon-ancestry-row');
+  const selectedAncestry = derived.race.chooseDragonAncestry
+    ? getDragonbornAncestry(form.elements.dragonAncestryId?.value || 'gold')
+    : null;
+  if (dragonRow) {
+    dragonRow.classList.toggle('hidden', !derived.race.chooseDragonAncestry);
+    const drDesc = form.querySelector('#builder-dragon-ancestry-desc');
+    if (drDesc && selectedAncestry) {
+      const breathDc = 8 + 2 + (derived.modifiers.con || 0);
+      drDesc.innerHTML = `<div class="font-bold text-orange-200 mb-0.5">🐉 ${escapeHtml(selectedAncestry.name)}：<b>${escapeHtml(selectedAncestry.dmgType)}</b>傷害抗性</div><div class="text-slate-300">龍息噴吐：${escapeHtml(selectedAncestry.shapeLabel)} · DC ${breathDc} ${escapeHtml(selectedAncestry.saveLabel)} · 2d6 ${escapeHtml(selectedAncestry.dmgType)}傷害（成功減半，每場／短休 1 次）。</div>`;
+    }
+  }
+  const previewSpeed = form.querySelector('#builder-preview-speed');
+  if (previewSpeed) {
+    previewSpeed.textContent = `${derived.moveTiles * 5} 呎 (${derived.moveTiles} 格)${derived.race.darkvision ? ` · 黑暗視覺 ${derived.race.darkvision} 呎` : ''}`;
+  }
+  const previewTraits = form.querySelector('#builder-preview-traits');
+  if (previewTraits) {
+    const featPreviewHtml = derived.feat
+      ? `<div class="mt-2 pt-2 border-t border-slate-800"><div class="text-[10px] text-sky-200 font-bold mb-0.5">變體人類專長：${escapeHtml(derived.feat.name)}</div><div class="text-[10px] text-slate-300 leading-relaxed">${escapeHtml(derived.feat.description || '')}</div></div>`
+      : '';
+    const heCantripPreview = derived.race.highElfCantrip && SKILLS_DB[form.elements.highElfCantripId?.value || 'ray_of_frost']
+      ? `<div class="mt-2 pt-2 border-t border-slate-800"><div class="text-[10px] text-sky-200 font-bold">高等精靈戲法（智力施法）：${escapeHtml(SKILLS_DB[form.elements.highElfCantripId?.value || 'ray_of_frost'].name)}</div></div>`
+      : '';
+    const dragonPreview = selectedAncestry
+      ? `<div class="mt-2 pt-2 border-t border-slate-800"><div class="text-[10px] text-orange-200 font-bold">龍族先祖：${escapeHtml(selectedAncestry.name)}（${escapeHtml(selectedAncestry.dmgType)}抗性 · ${escapeHtml(selectedAncestry.shapeLabel)}龍息）</div></div>`
+      : '';
+    previewTraits.innerHTML = `
+      <div class="text-[10px] text-amber-200 font-bold mb-1">種族特性：</div>
+      <div class="text-[10px] text-slate-300 leading-relaxed">${derived.race.features.map(escapeHtml).join('；')}</div>
+      ${featPreviewHtml}${heCantripPreview}${dragonPreview}
+    `;
+  }
   const name = form.elements.heroName.value.trim();
   const spellOptions = getClassSkillOptions(
     derived.classHero.id, derived.subclassId, derived.classHero.skills,
@@ -321,19 +455,18 @@ function updatePreview() {
   const fighterError = getFighterSelectionValidation(
     derived.classHero.id, derived.subclassId, getSelectedSkills()
   );
+  const chosenBonusCount = getChosenBonusAbilityCount(derived.race);
   form.querySelector('#builder-validation').textContent =
     derived.remainingPoints < 0 ? '購點總數超出 27 點。' :
-      derived.race.bonusFeat && Object.keys(derived.bonuses).length !== 2 ? '變體人類需選擇兩項不同屬性加值。' :
+      needsBonusChoices && chosenBonusCount !== derived.race.chooseAbilityBonuses
+        ? `${derived.race.id === 'half_elf' ? '半精靈需選擇兩項非魅力的不同屬性加值' : '變體人類需選擇兩項不同屬性加值'}。` :
         !name ? '請輸入角色名稱。' :
           spellError || fighterError;
+  const cantripLimit = getCantripSelectionLimit(derived.classHero.id, derived.subclassId);
   form.querySelector('#builder-skill-count').textContent =
-    derived.classHero.id === 'fighter' && derived.subclassId === 'eldritch_knight'
-      ? `能力 ${getSelectedSkills().length - selectedSpells.length} 項 · 戲法 ${selectedCantripCount}/2 · 法術 ${selectedLeveledSpellCount}/${spellLimit}`
-      : derived.classHero.id === 'wizard'
-        ? `能力 ${getSelectedSkills().length - selectedSpells.length} 項 · 戲法 ${selectedCantripCount}/3 · 法術 ${selectedLeveledSpellCount}/${spellLimit}`
-      : spellLimit > 0
-        ? `能力 ${getSelectedSkills().length - selectedSpells.length} 項 · 法術 ${selectedLeveledSpellCount}/${spellLimit}`
-        : `已選能力／法術 ${getSelectedSkills().length} 項`;
+    cantripLimit !== null || spellLimit > 0
+      ? `能力 ${getSelectedSkills().length - selectedSpells.length} 項${cantripLimit !== null ? ` · 戲法 ${selectedCantripCount}/${cantripLimit}` : ''}${spellLimit > 0 ? ` · 法術 ${selectedLeveledSpellCount}/${spellLimit}` : ''}`
+      : `已選能力／法術 ${getSelectedSkills().length} 項`;
   form.querySelector('#builder-create').disabled = Boolean(form.querySelector('#builder-validation').textContent);
 }
 
@@ -344,14 +477,20 @@ function renderModalMarkup() {
     `<option value="${hero.id}">${escapeHtml(hero.className.split(' Lv.')[0])}</option>`
   ).join('');
   const raceOptions = RACES.map(race => `<option value="${race.id}">${race.name}</option>`).join('');
-  const backgroundOptions = BACKGROUNDS.map(background => `<option value="${background.id}">${background.name} · ${background.description}</option>`).join('');
   const weaponOptions = STARTING_WEAPONS.map(weapon => `<option value="${weapon.id}">${weapon.name}</option>`).join('');
   const armorOptions = STARTING_ARMORS.filter(armor => armor.slot === 'armor')
     .map(armor => `<option value="${armor.id}">${armor.name}</option>`).join('');
   const shieldOptions = STARTING_ARMORS.filter(armor => armor.slot === 'shield')
     .map(armor => `<option value="${armor.id}">${armor.name}</option>`).join('');
   const featOptions = FEATS.map(feat => `<option value="${feat.id}">${feat.name}</option>`).join('');
-  const skillProficiencyOptions = SKILL_PROFICIENCIES.map(skill => `<option value="${skill}">${skill}</option>`).join('');
+  const highElfCantripOptions = HIGH_ELF_CANTRIP_IDS
+    .map(id => SKILLS_DB[id])
+    .filter(Boolean)
+    .map(sk => `<option value="${sk.id}">${escapeHtml(sk.name)}</option>`)
+    .join('');
+  const dragonAncestryOptions = DRAGONBORN_ANCESTRIES
+    .map(anc => `<option value="${anc.id}">${escapeHtml(anc.name)} · ${escapeHtml(anc.dmgType)} · ${escapeHtml(anc.shapeLabel)} (${escapeHtml(anc.saveLabel)})</option>`)
+    .join('');
   const abilityOptions = ABILITIES.map(ability => `<option value="${ability.key}">${ability.label}</option>`).join('');
   const avatarOptions = AVATARS.map(icon => `<option value="${icon}">${icon.replace('fa-', '')}</option>`).join('');
 
@@ -374,9 +513,6 @@ function renderModalMarkup() {
               <label class="text-xs font-bold text-slate-300">種族
                 <select name="raceId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white">${raceOptions}</select>
               </label>
-              <label class="text-xs font-bold text-slate-300">背景
-                <select name="backgroundId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white">${backgroundOptions}</select>
-              </label>
               <label class="text-xs font-bold text-slate-300">職業
                 <select name="classId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white">${classOptions}</select>
               </label>
@@ -387,14 +523,23 @@ function renderModalMarkup() {
               <button type="button" id="builder-recommend" class="self-end rounded-lg border border-amber-400/40 bg-amber-950/30 px-3 py-2 text-xs font-bold text-amber-200">✨ 一鍵推薦職業配點</button>
             </section>
             <section id="builder-human-bonuses" class="hidden rounded-xl border border-amber-400/30 bg-amber-950/15 p-3">
-              <div class="text-xs font-bold text-amber-200 mb-2">變體人類：任選兩項不同屬性 +1</div>
+              <div id="builder-bonus-heading" class="text-xs font-bold text-amber-200 mb-2">變體人類：任選兩項不同屬性 +1</div>
               <div class="grid grid-cols-2 gap-2">
                 <select name="humanBonusOne" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white">${abilityOptions}</select>
                 <select name="humanBonusTwo" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white">${abilityOptions}</select>
               </div>
-              <label id="builder-human-skill-control" class="block mt-2 text-xs font-bold text-amber-100">額外技能熟練
-                <select name="humanSkill" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white">${skillProficiencyOptions}</select>
+            </section>
+            <section id="builder-high-elf-cantrip-row" class="hidden rounded-xl border border-sky-400/30 bg-sky-950/15 p-3">
+              <label class="text-xs font-bold text-sky-200">高等精靈戲法（從保留法師戲法池自選 1 個，智力施法）
+                <select name="highElfCantripId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">${highElfCantripOptions}</select>
               </label>
+              <div id="builder-high-elf-cantrip-desc" class="mt-2 rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 text-[11px] leading-relaxed"></div>
+            </section>
+            <section id="builder-dragon-ancestry-row" class="hidden rounded-xl border border-orange-400/35 bg-orange-950/15 p-3">
+              <label class="text-xs font-bold text-orange-200">龍族先祖（Draconic Ancestry · 決定元素抗性與龍息形狀）
+                <select name="dragonAncestryId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">${dragonAncestryOptions}</select>
+              </label>
+              <div id="builder-dragon-ancestry-desc" class="mt-2 rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 text-[11px] leading-relaxed"></div>
             </section>
             <section class="rounded-xl border border-slate-800 bg-slate-900/50 p-3">
               <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -413,10 +558,11 @@ function renderModalMarkup() {
                 <select name="shieldId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"><option value="">不使用盾牌</option>${shieldOptions}</select>
               </label>
             </section>
-            <section id="builder-feat-row" class="hidden">
-              <label class="text-xs font-bold text-slate-300">變體人類專長
+            <section id="builder-feat-row" class="hidden rounded-xl border border-amber-400/30 bg-amber-950/15 p-3">
+              <label class="text-xs font-bold text-amber-200">變體人類額外專長
                 <select name="featId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">${featOptions}</select>
               </label>
+              <div id="builder-feat-desc" class="mt-2 rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 text-[11px] leading-relaxed"></div>
             </section>
             <section>
               <div class="flex items-center justify-between gap-2 mb-2"><h3 class="text-sm font-black text-white">職業能力與可用法術</h3><span id="builder-skill-count" class="text-[10px] text-slate-400"></span></div>
@@ -426,7 +572,7 @@ function renderModalMarkup() {
           </div>
           <aside class="rounded-xl border border-amber-400/35 bg-slate-950/80 p-4 h-fit lg:sticky lg:top-4">
             <h3 class="text-sm font-black text-amber-200">即時角色屬性預覽</h3>
-            <p class="text-xs text-slate-300 mt-1"><span id="builder-preview-race"></span> · <span id="builder-preview-background"></span> · <span id="builder-preview-class"></span>（<span id="builder-preview-subclass"></span>）Lv.3</p>
+            <p class="text-xs text-slate-300 mt-1"><span id="builder-preview-race"></span> · <span id="builder-preview-class"></span>（<span id="builder-preview-subclass"></span>）Lv.3</p>
             <div id="builder-preview-scores" class="grid grid-cols-2 gap-1 mt-3 text-[11px] text-slate-300"></div>
             <div class="grid grid-cols-2 gap-2 mt-4 text-xs">
               <div class="rounded-lg bg-slate-900 p-2">最大 HP <b id="builder-preview-hp" class="text-emerald-200"></b></div>
@@ -434,7 +580,9 @@ function renderModalMarkup() {
               <div class="rounded-lg bg-slate-900 p-2">先攻 <b id="builder-preview-initiative" class="text-amber-200"></b></div>
               <div class="rounded-lg bg-slate-900 p-2">法術 DC <b id="builder-preview-dc" class="text-purple-200"></b></div>
             </div>
-            <p class="mt-3 rounded-lg bg-slate-900 p-2 text-[11px] text-slate-200">武器：<b id="builder-preview-attack" class="text-amber-200"></b></p>
+            <p class="mt-3 rounded-lg bg-slate-900 p-2 text-[11px] text-slate-200">速度：<b id="builder-preview-speed" class="text-emerald-200"></b></p>
+            <p class="mt-2 rounded-lg bg-slate-900 p-2 text-[11px] text-slate-200">武器：<b id="builder-preview-attack" class="text-amber-200"></b></p>
+            <div id="builder-preview-traits" class="mt-2 rounded-lg bg-slate-900/90 border border-slate-800 p-2.5"></div>
             <p id="builder-validation" role="alert" class="min-h-5 mt-3 text-xs text-rose-300"></p>
             <button id="builder-create" type="submit" class="w-full rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 px-4 py-3 text-sm font-black text-slate-950 disabled:opacity-40">完成創建並加入名冊</button>
           </aside>
@@ -455,7 +603,7 @@ function renderEquipmentOptions() {
   const currentWeapon = mainHandSelect.value;
   const currentArmor = armorSelect.value;
   const currentShield = shieldSelect.value;
-  const weapons = getWeaponsForClass(classId, subclassId);
+  const weapons = getWeaponsForClass(classId, subclassId, getSelectedSkills());
   const armors = getArmorsForClass(classId, subclassId);
   const shields = getShieldsForClass(classId, subclassId);
   const defaultLoadout = getDefaultWeaponLoadout(classId);
@@ -486,7 +634,6 @@ function buildCustomHero() {
   const derived = getDerivedStats();
   const classHero = derived.classHero;
   const race = derived.race;
-  const background = derived.background;
   const feat = derived.feat;
   const scores = derived.scores;
   const modifiers = derived.modifiers;
@@ -526,16 +673,22 @@ function buildCustomHero() {
       applyStatusOnFail: skill.applyStatusOnFail ? { ...skill.applyStatusOnFail, saveDc: spellSaveDc } : skill.applyStatusOnFail
     };
   });
-  if (race.bonusSkill) {
-    baseSkills.push({
-      ...structuredClone(race.bonusSkill),
-      isRacial: true,
-      saveDc: 8 + proficiencyBonus + modifiers.con
-    });
+  const dragonAncestryId = race.chooseDragonAncestry
+    ? (form.elements.dragonAncestryId?.value || 'gold')
+    : null;
+  const dragonAncestry = dragonAncestryId ? getDragonbornAncestry(dragonAncestryId) : null;
+  if (dragonAncestry) {
+    baseSkills.push(buildDragonBreathSkill(dragonAncestry.id, proficiencyBonus, modifiers.con));
   }
+  const highElfCantripId = race.highElfCantrip
+    ? (form.elements.highElfCantripId?.value || 'ray_of_frost')
+    : null;
+  const highElfCantrip = highElfCantripId ? SKILLS_DB[highElfCantripId] : null;
   const hitDie = HIT_DICE[classHero.id];
+  const draconicBonus = classHero.id === 'sorcerer' && derived.subclassId === 'draconic' ? 3 : 0;
+  const dwarvenToughnessBonus = race.dwarvenToughness ? 3 : 0;
   const maxHp = hitDie + 2 * (Math.floor(hitDie / 2) + 1) + 3 * modifiers.con +
-    (background.bonuses.hp || 0) + (feat?.hpPerLevel || 0) * 3;
+    draconicBonus + dwarvenToughnessBonus + (feat?.hpPerLevel || 0) * 3;
   const armor = STARTING_ARMORS.find(option => option.id === form.elements.armorId.value) || STARTING_ARMORS[0];
   const shield = STARTING_ARMORS.find(option => option.id === form.elements.shieldId.value);
   const ac = calculateArmorClass(
@@ -561,6 +714,9 @@ function buildCustomHero() {
     ? 2
     : 0;
 
+  const combinedProficiencies = [...new Set([...(race.skillProficiencies || [])])];
+  const racialDamageResistances = dragonAncestry ? [dragonAncestry.dmgType] : [];
+
   return {
     ...structuredClone(classHero),
     id,
@@ -570,13 +726,16 @@ function buildCustomHero() {
     subclassName: selectedSubclass?.name || '',
     name: form.elements.heroName.value.trim(),
     className: `${classHero.className.split(' Lv.')[0]} Lv.3（自訂）`,
-    roleTag: `${race.name} · ${background.name}`,
+    roleTag: dragonAncestry
+      ? `${race.name.split(' (')[0]}（${dragonAncestry.name.split(' (')[0]}）`
+      : `${race.name.split(' (')[0]}`,
     icon: form.elements.avatar.value,
     maxHp,
     ac,
     baseAc,
     hasShield: Boolean(shield),
-    move: classHero.move || 6,
+    move: derived.moveTiles,
+    darkvision: race.darkvision || 0,
     profBonus: proficiencyBonus,
     stats: modifiers,
     abilityScores: scores,
@@ -590,42 +749,68 @@ function buildCustomHero() {
       isWeaponAttack: true,
       heavyWeapon: Boolean(weapon.heavy),
       twoHanded: Boolean(weapon.handedness === 'two' || versatileTwoHanded),
-      atkMod: proficiencyBonus + attackAbility,
+      atkMod: proficiencyBonus + derived.attackAbility,
       diceCount: weapon.diceCount,
       diceSides: weaponDiceSides,
-      dmgMod: attackAbility + duelingBonus,
+      dmgMod: derived.attackAbility + duelingBonus,
       dmgType: weapon.damageType,
-      desc: `${weapon.name}：命中 +${proficiencyBonus + attackAbility}，造成 ${weapon.diceCount}d${weaponDiceSides}${attackAbility >= 0 ? '+' : ''}${attackAbility + duelingBonus} ${weapon.damageType}傷害。`
+      desc: `${weapon.name}：命中 +${proficiencyBonus + derived.attackAbility}，造成 ${weapon.diceCount}d${weaponDiceSides}${derived.attackAbility + duelingBonus >= 0 ? '+' : ''}${derived.attackAbility + duelingBonus} ${weapon.damageType}傷害。`
     },
     skills: baseSkills,
     defaultSkills: [...selectedSkills],
     selectedSkills: [...selectedSkills],
     spellSlots: getSubclassSpellSlots(classHero.id, derived.subclassId, 3) ||
       (classHero.spellSlots ? { ...classHero.spellSlots } : null),
-    backgroundId: background.id,
+    backgroundId: null,
     raceId: race.id,
     raceName: race.name,
-    backgroundName: background.name,
-    backgroundGoldBonus: background.bonuses.gold || 0,
-    initiativeBonus: (background.bonuses.initiative || 0) + (feat?.initiativeBonus || 0),
-    spellDcBonus: background.bonuses.spellDc || 0,
-    healBonus: background.bonuses.healing || 0,
+    backgroundName: '',
+    backgroundGoldBonus: 0,
+    initiativeBonus: feat?.initiativeBonus || 0,
+    spellDcBonus: 0,
+    healBonus: 0,
     halflingLuck: Boolean(race.halflingLuck),
-    fireResist: Boolean(race.fireResist),
+    brave: Boolean(race.brave),
+    feyAncestry: Boolean(race.feyAncestry),
+    poisonResist: Boolean(race.poisonResist || dragonAncestry?.dmgType === '毒素'),
+    coldResist: Boolean(dragonAncestry?.dmgType === '冷凍'),
+    lightningResist: Boolean(dragonAncestry?.dmgType === '閃電'),
+    gnomeCunning: Boolean(race.gnomeCunning),
+    relentlessEndurance: Boolean(race.relentlessEndurance),
+    savageAttacks: Boolean(race.savageAttacks),
+    dwarvenToughness: Boolean(race.dwarvenToughness),
+    fireResist: Boolean(race.fireResist || dragonAncestry?.dmgType === '火焰'),
+    infernalLegacy: Boolean(race.infernalLegacy),
+    dragonAncestryId,
+    highElfCantripId,
+    damageResistances: racialDamageResistances,
+    raceFeatures: [
+      ...race.features,
+      ...(dragonAncestry ? [`龍族先祖：${dragonAncestry.name}（${dragonAncestry.dmgType}抗性 · ${dragonAncestry.shapeLabel} 2d6 龍息）`] : []),
+      ...(highElfCantrip ? [`高等精靈戲法（智力施法）：${highElfCantrip.name}`] : [])
+    ],
     ignoreCoverFeat: Boolean(feat?.ignoreCoverFeat),
     greatWeaponMaster: Boolean(feat?.greatWeaponMaster),
     toughFeat: Boolean(feat?.hpPerLevel),
+    heavyArmorMaster: Boolean(feat?.heavyArmorMaster),
+    dualWielder: Boolean(feat?.dualWielder),
+    luckyFeat: Boolean(feat?.luckyFeat),
+    mageSlayer: Boolean(feat?.mageSlayer),
+    sentinel: Boolean(feat?.sentinel),
     warCaster: Boolean(feat?.warCaster),
     alertFeat: Boolean(feat?.initiativeBonus),
     featId: feat?.id || null,
     featName: feat?.name || null,
-    skillProficiencies: race.bonusSkillChoice ? [form.elements.humanSkill.value] : [],
+    skillProficiencies: combinedProficiencies,
     spellcastingStat,
     equipmentChoices: { weaponId: weapon.id, armorId: armor.id, shieldId: shield?.id || null },
     classFeatures: [
       ...(classHero.classFeatures || []),
       ...(selectedSubclass ? [`${selectedSubclass.name}：${selectedSubclass.feature}`] : []),
-      ...race.features.map(feature => `${race.name}：${feature}`)
+      ...race.features.map(feature => `${race.name.split(' (')[0]}：${feature}`),
+      ...(dragonAncestry ? [`龍族先祖：${dragonAncestry.name}（${dragonAncestry.dmgType}抗性 · ${dragonAncestry.shapeLabel}龍息）`] : []),
+      ...(highElfCantrip ? [`高等精靈戲法（智力施法）：${highElfCantrip.name}`] : []),
+      ...(feat ? [`專長《${feat.name}》：${feat.description}`] : [])
     ]
   };
 }
@@ -663,13 +848,28 @@ function handleFormChange(event) {
     renderEquipmentOptions();
     renderClassSkills();
   }
+  if (event.target.name === 'raceId') {
+    const race = RACES.find(r => r.id === event.target.value);
+    if (race?.excludeAbilityBonus) {
+      if (form.elements.humanBonusOne.value === race.excludeAbilityBonus) {
+        form.elements.humanBonusOne.value = 'dex';
+      }
+      if (form.elements.humanBonusTwo.value === race.excludeAbilityBonus ||
+        form.elements.humanBonusTwo.value === form.elements.humanBonusOne.value) {
+        const alt = ABILITIES.find(a => a.key !== race.excludeAbilityBonus && a.key !== form.elements.humanBonusOne.value);
+        if (alt) form.elements.humanBonusTwo.value = alt.key;
+      }
+    }
+  }
   if (event.target.name === 'humanBonusOne' && event.target.value === form.elements.humanBonusTwo.value) {
-    const alternate = ABILITIES.find(ability => ability.key !== event.target.value);
-    form.elements.humanBonusTwo.value = alternate.key;
+    const race = RACES.find(r => r.id === form.elements.raceId.value);
+    const alternate = ABILITIES.find(ability => ability.key !== event.target.value && ability.key !== race?.excludeAbilityBonus);
+    if (alternate) form.elements.humanBonusTwo.value = alternate.key;
   }
   if (event.target.name === 'humanBonusTwo' && event.target.value === form.elements.humanBonusOne.value) {
-    const alternate = ABILITIES.find(ability => ability.key !== event.target.value);
-    form.elements.humanBonusOne.value = alternate.key;
+    const race = RACES.find(r => r.id === form.elements.raceId.value);
+    const alternate = ABILITIES.find(ability => ability.key !== event.target.value && ability.key !== race?.excludeAbilityBonus);
+    if (alternate) form.elements.humanBonusOne.value = alternate.key;
   }
   renderScoreControls();
   updatePreview();
@@ -706,27 +906,36 @@ function handleSkillChange(event) {
     updatePreview();
     return;
   }
-  if (event.target.checked && isCantripSkill(selectedSkill) &&
-    classId === 'fighter' && subclassId === 'eldritch_knight') {
-    const selectedCantrips = getSelectedSkills().filter(skillId =>
-      isCantripSkill(skillOptions.find(skill => skill.id === skillId))
-    );
-    if (selectedCantrips.length > 2) {
-      event.target.checked = false;
-      showToast('魔武士最多選擇兩個戲法。');
-      updatePreview();
-      return;
+  if (event.target.checked && isCantripSkill(selectedSkill)) {
+    const cantripLimit = getCantripSelectionLimit(classId, subclassId);
+    if (cantripLimit !== null) {
+      const selectedCantrips = getSelectedSkills().filter(skillId =>
+        isCantripSkill(skillOptions.find(skill => skill.id === skillId))
+      );
+      if (selectedCantrips.length > cantripLimit) {
+        event.target.checked = false;
+        const label = classId === 'fighter' && subclassId === 'eldritch_knight'
+          ? '奧法騎士'
+          : classId === 'rogue' && subclassId === 'arcane_trickster'
+            ? '詭術師'
+            : classId === 'druid' && subclassId === 'land'
+              ? '大地結社德魯伊'
+              : { wizard: '法師', sorcerer: '術士', warlock: '邪術師', bard: '吟遊詩人', cleric: '牧師', druid: '德魯伊' }[classId] || '此職業';
+        showToast(`${label}最多選擇 ${cantripLimit} 個戲法。`);
+        updatePreview();
+        return;
+      }
     }
   }
-  if (event.target.checked && isCantripSkill(selectedSkill) && classId === 'wizard') {
-    const selectedCantrips = getSelectedSkills().filter(skillId =>
-      isCantripSkill(skillOptions.find(skill => skill.id === skillId))
-    );
-    if (selectedCantrips.length > 3) {
-      event.target.checked = false;
-      showToast('法師最多選擇三個戲法。');
-      updatePreview();
-      return;
+  if (event.target.checked && selectedSkill?.choiceGroup) {
+    const groupIds = new Set(skillOptions
+      .filter(skill => skill.choiceGroup === selectedSkill.choiceGroup)
+      .map(skill => skill.id));
+    getForm().querySelectorAll('[name="builder-skill"]').forEach(input => {
+      if (input !== event.target && groupIds.has(input.value)) input.checked = false;
+    });
+    if (selectedSkill.choiceGroup === 'warlockPactBoon') {
+      renderEquipmentOptions();
     }
   }
   if (event.target.checked && selectedSkill?.fighterChoiceGroup === 'fightingStyle') {
@@ -745,6 +954,30 @@ function handleSkillChange(event) {
     if (selectedManeuvers.length > 3) {
       event.target.checked = false;
       showToast('戰鬥大師最多選擇三項戰技。');
+      updatePreview();
+      return;
+    }
+  }
+  if (event.target.checked && selectedSkill?.sorcererChoiceGroup === 'metamagic') {
+    const metaIds = new Set(skillOptions
+      .filter(skill => skill.sorcererChoiceGroup === 'metamagic')
+      .map(skill => skill.id));
+    const selectedMetas = getSelectedSkills().filter(skillId => metaIds.has(skillId));
+    if (selectedMetas.length > 2) {
+      event.target.checked = false;
+      showToast('術士 Lv.3 最多選擇兩項超魔。');
+      updatePreview();
+      return;
+    }
+  }
+  if (event.target.checked && selectedSkill?.warlockChoiceGroup === 'invocation') {
+    const invIds = new Set(skillOptions
+      .filter(skill => skill.warlockChoiceGroup === 'invocation')
+      .map(skill => skill.id));
+    const selectedInvs = getSelectedSkills().filter(skillId => invIds.has(skillId));
+    if (selectedInvs.length > 2) {
+      event.target.checked = false;
+      showToast('邪術師 Lv.3 最多選擇兩項魔能祈喚。');
       updatePreview();
       return;
     }

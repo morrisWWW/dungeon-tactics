@@ -13,82 +13,353 @@ body {
   border: 1px solid rgba(212, 175, 55, 0.28);
   box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.75);
 }
+
+/* Odd-R 交錯蜂巢六角形棋盤（14 列 × 12 行，尖頂 Pointy-Top Hex） */
+.hex-board,
 .board-grid {
-  display: grid;
-  grid-template-columns: repeat(16, minmax(0, 1fr));
-  grid-template-rows: repeat(16, minmax(0, 1fr));
-  aspect-ratio: 1 / 1;
-  background: #11131a;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px;
+  background: radial-gradient(circle at 50% 45%, #171d2b 0%, #0d1018 100%);
   border: 2px solid rgba(212, 175, 55, 0.45);
   box-shadow: inset 0 0 35px rgba(0, 0, 0, 0.9), 0 12px 32px rgba(0, 0, 0, 0.8);
+  overflow: visible;
 }
-.tile-move {
-  background-color: rgba(14, 165, 233, 0.24) !important;
-  box-shadow: inset 0 0 8px rgba(56, 189, 248, 0.55);
-  cursor: pointer;
+.hex-row {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+  position: relative;
+  /* 偶數行右側預留半格寬度 (0.5 / 14.5 = 1 / 29)，使偶／奇數行內容區等寬 (28 / 29) */
+  padding-left: 0;
+  padding-right: calc(100% / 29);
 }
-.tile-move:hover {
-  background-color: rgba(14, 165, 233, 0.44) !important;
+.hex-row-odd {
+  /* 奇數行水平向右偏移半個六角格寬度 (0.5 / 14.5 = 1 / 29) */
+  padding-left: calc(100% / 29);
+  padding-right: 0;
 }
-.tile-attack-range {
-  background-color: rgba(239, 68, 68, 0.13) !important;
-  box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.45);
+.hex-row + .hex-row {
+  /* 尖頂六角格行間垂直緊密咬合：重疊 25% 六角高度 = 1 / (29 * sqrt(3)) ≈ 1.990863% 容器寬度 */
+  margin-top: -1.990863%;
 }
-.tile-attack {
-  background-color: rgba(239, 68, 68, 0.4) !important;
-  box-shadow: inset 0 0 0 2px rgba(248, 113, 113, 0.8), inset 0 0 10px rgba(239, 68, 68, 0.55);
-  cursor: crosshair;
+.hex-cell {
+  position: relative;
+  box-sizing: border-box;
+  flex: 0 0 calc(100% / 14);
+  width: calc(100% / 14);
+  max-width: calc(100% / 14);
+  min-width: 0;
+  aspect-ratio: 0.8660254 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
 }
-.tile-heal {
-  background-color: rgba(16, 185, 129, 0.24) !important;
-  box-shadow: inset 0 0 8px rgba(16, 185, 129, 0.6);
-  cursor: pointer;
+.hex-shape {
+  position: absolute;
+  inset: 0;
+  clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+  background-color: rgba(71, 85, 105, 0.44);
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 140ms ease, filter 140ms ease;
 }
-.tile-aoe-aimable {
-  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.18);
-  cursor: crosshair;
+.hex-shape:hover {
+  filter: brightness(1.16);
 }
-.tile-aoe-preview {
-  outline: 2px solid #fb7185;
-  background-color: rgba(244, 63, 94, 0.36) !important;
+.hex-inner {
+  position: absolute;
+  inset: 1.5px;
+  clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+  background-color: rgba(11, 15, 25, 0.94);
+  pointer-events: none;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
 }
-.tile-friendly-warn {
-  outline: 2px solid #ef4444 !important;
-  background-color: rgba(220, 38, 38, 0.52) !important;
-  animation: pulseWarn 0.7s infinite alternate;
+.hex-cell-alt .hex-inner {
+  background-color: rgba(18, 25, 41, 0.94);
 }
-.tile-heal-aoe-preview {
-  outline: 2px solid #34d399;
-  background-color: rgba(16, 185, 129, 0.36) !important;
+.hex-content {
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
 }
-/* 持續地形領域視覺樣式 */
-.zone-moonbeam {
-  background-image: radial-gradient(circle, rgba(224, 242, 254, 0.38) 0%, rgba(125, 211, 252, 0.14) 75%, transparent 100%);
+
+/* 持續地形領域視覺樣式（可與移動 / 攻擊 / AoE 高亮疊加） */
+.zone-moonbeam .hex-shape {
+  background-color: rgba(186, 230, 253, 0.65);
+}
+.zone-moonbeam .hex-inner {
+  background-image: radial-gradient(circle, rgba(224, 242, 254, 0.44) 0%, rgba(125, 211, 252, 0.18) 72%, transparent 100%);
   box-shadow: inset 0 0 10px rgba(186, 230, 253, 0.65);
 }
-.zone-entangle {
-  background-image: radial-gradient(circle, rgba(16, 185, 129, 0.34) 0%, rgba(5, 150, 105, 0.14) 75%, transparent 100%);
+.zone-entangle .hex-shape {
+  background-color: rgba(52, 211, 153, 0.6);
+}
+.zone-entangle .hex-inner {
+  background-image: radial-gradient(circle, rgba(16, 185, 129, 0.38) 0%, rgba(5, 150, 105, 0.18) 72%, transparent 100%);
   box-shadow: inset 0 0 10px rgba(52, 211, 153, 0.6);
 }
-.zone-darkness {
-  background-image: radial-gradient(circle, rgba(30, 27, 75, 0.82) 0%, rgba(15, 23, 42, 0.65) 78%, rgba(15, 23, 42, 0.3) 100%);
+.zone-darkness .hex-shape {
+  background-color: rgba(167, 139, 250, 0.55);
+}
+.zone-darkness .hex-inner {
+  background-image: radial-gradient(circle, rgba(30, 27, 75, 0.85) 0%, rgba(15, 23, 42, 0.7) 78%, rgba(15, 23, 42, 0.35) 100%);
   box-shadow: inset 0 0 12px rgba(167, 139, 250, 0.5);
 }
-.zone-fog-cloud {
-  background-image: radial-gradient(circle, rgba(203, 213, 225, 0.46) 0%, rgba(100, 116, 139, 0.3) 78%, transparent 100%);
+.zone-fog-cloud .hex-shape {
+  background-color: rgba(226, 232, 240, 0.55);
+}
+.zone-fog-cloud .hex-inner {
+  background-image: radial-gradient(circle, rgba(203, 213, 225, 0.48) 0%, rgba(100, 116, 139, 0.32) 78%, transparent 100%);
   box-shadow: inset 0 0 10px rgba(226, 232, 240, 0.55);
 }
-.zone-cloud-daggers {
-  background-image: repeating-linear-gradient(135deg, transparent 0 7px, rgba(251, 113, 133, 0.35) 7px 9px);
+.zone-cloud-daggers .hex-shape {
+  background-color: rgba(244, 63, 94, 0.65);
+}
+.zone-cloud-daggers .hex-inner {
+  background-image: repeating-linear-gradient(135deg, transparent 0 6px, rgba(251, 113, 133, 0.38) 6px 8px);
   box-shadow: inset 0 0 10px rgba(244, 63, 94, 0.55);
 }
-.zone-flaming-sphere {
-  background-image: radial-gradient(circle, rgba(251, 146, 60, 0.56) 0%, rgba(234, 88, 12, 0.2) 76%, transparent 100%);
+.zone-flaming-sphere .hex-shape {
+  background-color: rgba(251, 146, 60, 0.72);
+}
+.zone-flaming-sphere .hex-inner {
+  background-image: radial-gradient(circle, rgba(251, 146, 60, 0.58) 0%, rgba(234, 88, 12, 0.24) 76%, transparent 100%);
   box-shadow: inset 0 0 12px rgba(251, 146, 60, 0.7);
 }
+
+/* 移動、射程、單體目標與 AoE 預覽高亮 */
+.tile-move .hex-shape {
+  background-color: rgba(56, 189, 248, 0.78);
+  cursor: pointer;
+}
+.tile-move .hex-inner {
+  background-color: rgba(14, 165, 233, 0.28);
+  box-shadow: inset 0 0 8px rgba(56, 189, 248, 0.55);
+}
+.tile-move .hex-shape:hover .hex-inner {
+  background-color: rgba(14, 165, 233, 0.48);
+}
+
+.tile-attack-range .hex-shape {
+  background-color: rgba(248, 113, 113, 0.48);
+}
+.tile-attack-range .hex-inner {
+  background-color: rgba(239, 68, 68, 0.16);
+}
+
+.tile-attack .hex-shape {
+  background-color: rgba(248, 113, 113, 0.94);
+  cursor: crosshair;
+}
+.tile-attack .hex-inner {
+  background-color: rgba(239, 68, 68, 0.44);
+  box-shadow: inset 0 0 10px rgba(239, 68, 68, 0.65);
+}
+
+.tile-heal .hex-shape {
+  background-color: rgba(52, 211, 153, 0.85);
+  cursor: pointer;
+}
+.tile-heal .hex-inner {
+  background-color: rgba(16, 185, 129, 0.28);
+  box-shadow: inset 0 0 8px rgba(16, 185, 129, 0.6);
+}
+
+.tile-aoe-aimable .hex-shape {
+  background-color: rgba(251, 191, 36, 0.36);
+  cursor: crosshair;
+}
+
+.tile-aoe-preview .hex-shape {
+  background-color: #fb7185;
+  cursor: crosshair;
+}
+.tile-aoe-preview .hex-inner {
+  background-color: rgba(244, 63, 94, 0.44);
+  box-shadow: inset 0 0 10px rgba(251, 113, 133, 0.65);
+}
+
+.tile-heal-aoe-preview .hex-shape {
+  background-color: #34d399;
+  cursor: crosshair;
+}
+.tile-heal-aoe-preview .hex-inner {
+  background-color: rgba(16, 185, 129, 0.42);
+  box-shadow: inset 0 0 10px rgba(52, 211, 153, 0.65);
+}
+
+.tile-friendly-warn .hex-shape {
+  background-color: #ef4444;
+  cursor: crosshair;
+  animation: pulseWarnShape 0.7s infinite alternate;
+}
+.tile-friendly-warn .hex-inner {
+  background-color: rgba(220, 38, 38, 0.56);
+  animation: pulseWarn 0.7s infinite alternate;
+}
+
+.tile-aoe-locked .hex-shape {
+  background-color: #facc15 !important;
+  filter: drop-shadow(0 0 6px rgba(250, 204, 21, 0.85));
+}
+.tile-aoe-locked .hex-inner {
+  box-shadow: inset 0 0 14px rgba(253, 224, 71, 0.95) !important;
+}
+
+button {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+#initiative-bar,
+#inspector-panel,
+#combat-log-list,
+#action-buttons-grid {
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 移動路徑高亮預覽與借機攻擊紅閃警告 */
+.tile-move-path .hex-shape {
+  background-color: #38bdf8;
+}
+.tile-move-path .hex-inner {
+  background-color: rgba(56, 189, 248, 0.45);
+  box-shadow: inset 0 0 12px rgba(125, 211, 252, 0.85);
+}
+.tile-move-path-dest .hex-shape {
+  background-color: #fde047;
+}
+.tile-move-path-dest .hex-inner {
+  background-color: rgba(250, 204, 21, 0.35);
+  box-shadow: inset 0 0 14px rgba(253, 224, 71, 0.9);
+}
+.tile-oa-danger .hex-shape {
+  background-color: #ef4444 !important;
+  animation: pulseWarnShape 0.5s infinite alternate;
+}
+.tile-oa-danger .hex-inner {
+  background-color: rgba(220, 38, 38, 0.62) !important;
+  animation: pulseWarn 0.5s infinite alternate;
+}
+.tile-oa-attacker .hex-shape {
+  background-color: #f43f5e !important;
+  animation: pulseWarnShape 0.45s infinite alternate;
+}
+.tile-oa-attacker .hex-inner {
+  background-color: rgba(190, 18, 60, 0.58) !important;
+  box-shadow: inset 0 0 14px rgba(254, 202, 202, 0.95) !important;
+}
+.oa-warn-badge {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(153, 27, 27, 0.96);
+  border: 1px solid #fca5a5;
+  color: #fef2f2;
+  font-size: 7px;
+  font-weight: 900;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.9);
+}
+
+/* 大型（3格）與巨型（7格）多格生物連通底座樣式 */
+.tile-footprint-enemy .hex-shape {
+  background-color: rgba(244, 63, 94, 0.72);
+}
+.tile-footprint-enemy .hex-inner {
+  background-color: rgba(136, 19, 55, 0.42);
+  box-shadow: inset 0 0 10px rgba(251, 113, 133, 0.55);
+}
+.tile-footprint-ally .hex-shape {
+  background-color: rgba(16, 185, 129, 0.75);
+}
+.tile-footprint-ally .hex-inner {
+  background-color: rgba(6, 78, 59, 0.45);
+  box-shadow: inset 0 0 10px rgba(52, 211, 153, 0.6);
+}
+
+/* 單格／大型（3格）／巨型（7格）多樣化障礙物連通底座樣式 */
+.tile-obstacle-base .hex-shape {
+  background-color: rgba(148, 163, 184, 0.62);
+}
+.tile-obstacle-base .hex-inner {
+  background-color: rgba(30, 41, 59, 0.92);
+  box-shadow: inset 0 0 8px rgba(15, 23, 42, 0.9);
+}
+.tile-obstacle-multi .hex-shape {
+  background-color: rgba(217, 119, 6, 0.72);
+}
+.tile-obstacle-multi .hex-inner {
+  background-color: rgba(41, 37, 36, 0.92);
+  box-shadow: inset 0 0 10px rgba(245, 158, 11, 0.35);
+}
+.tile-obstacle-altar .hex-shape {
+  background-color: rgba(217, 119, 6, 0.8);
+}
+.tile-obstacle-altar .hex-inner {
+  background-color: rgba(69, 26, 3, 0.78);
+  box-shadow: inset 0 0 12px rgba(251, 191, 36, 0.4);
+}
+.tile-obstacle-obsidian .hex-shape {
+  background-color: rgba(139, 92, 246, 0.72);
+}
+.tile-obstacle-obsidian .hex-inner {
+  background-color: rgba(30, 27, 75, 0.86);
+  box-shadow: inset 0 0 12px rgba(167, 139, 250, 0.4);
+}
+.tile-obstacle-brazier .hex-shape {
+  background-color: rgba(234, 88, 12, 0.78);
+}
+.tile-obstacle-brazier .hex-inner {
+  background-color: rgba(67, 20, 7, 0.82);
+  box-shadow: inset 0 0 12px rgba(251, 146, 60, 0.45);
+}
+.tile-obstacle-crystal .hex-shape {
+  background-color: rgba(34, 211, 238, 0.72);
+}
+.tile-obstacle-crystal .hex-inner {
+  background-color: rgba(8, 51, 68, 0.84);
+  box-shadow: inset 0 0 12px rgba(103, 232, 249, 0.45);
+}
+.tile-obstacle-crag .hex-shape {
+  background-color: rgba(120, 113, 108, 0.8);
+}
+.tile-obstacle-crag .hex-inner {
+  background-color: rgba(41, 37, 36, 0.92);
+  box-shadow: inset 0 0 10px rgba(168, 162, 158, 0.35);
+}
+
+@media (max-width: 640px) {
+  .hex-board,
+  .board-grid {
+    padding: 3px;
+  }
+  .hex-inner {
+    inset: 1px;
+  }
+}
+
 @keyframes pulseWarn {
   from { box-shadow: inset 0 0 6px rgba(239, 68, 68, 0.8); }
   to { box-shadow: inset 0 0 16px rgba(254, 202, 202, 0.95); }
+}
+@keyframes pulseWarnShape {
+  from { background-color: #ef4444; }
+  to { background-color: #fca5a5; }
 }
 @keyframes floatUpFade {
   0% { opacity: 1; transform: translate(-50%, 0) scale(0.95); }

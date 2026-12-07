@@ -92,13 +92,17 @@ export function isIncapacitated(unit) {
 export function getEffectiveSpeed(unit) {
   const movementBonus = (unit?.statuses || []).reduce((total, status) => total + (status.moveBonus || 0), 0);
   const movementPenalty = (unit?.statuses || []).reduce((total, status) => total + (status.movePenalty || 0), 0);
-  const adjustedSpeed = Math.max(0, (unit?.move || 0) + movementBonus - movementPenalty);
+  const speedMultiplier = (unit?.statuses || []).reduce((mult, status) => mult * (status.speedMultiplier || 1), 1);
+  const minSpeed = unit?.equipmentBonuses?.minMoveSpeed || 0;
+  const baseMove = Math.max(unit?.move || 0, minSpeed);
+  const adjustedSpeed = Math.max(0, Math.floor((baseMove + movementBonus - movementPenalty) * speedMultiplier));
   if (isMovementDisabled(unit)) return 0;
   return getExhaustion(unit) >= 2 ? Math.floor(adjustedSpeed / 2) : adjustedSpeed;
 }
 
 export function getEffectiveMaxHp(unit) {
-  const maxHp = Math.max(0, unit?.maxHp || 0);
+  const statusMaxHpBonus = (unit?.statuses || []).reduce((total, status) => total + (status.maxHpBonus || 0), 0);
+  const maxHp = Math.max(0, (unit?.maxHp || 0) + statusMaxHpBonus);
   return hasCondition(unit, 'exhaustion') && getExhaustion(unit) >= 4
     ? Math.max(1, Math.floor(maxHp / 2))
     : maxHp;
