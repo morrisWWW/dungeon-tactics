@@ -5,6 +5,7 @@ import {
   applyHealToUnit,
   applySavingEffectOnTarget,
   checkBattleOutcome,
+  formatDamageModifierNote,
   promptPlayerOpportunityAttack,
   resolveSingleAttack,
   triggerZoneEffectsOnUnit
@@ -23,7 +24,7 @@ import {
 } from './geometry.js';
 import { battleState, getUnitAt } from './state.js';
 import { playSfx } from '../ui/audio.js';
-import { addCombatLog, renderAllBattleUI, spawnFloatingText } from '../ui/hudView.js';
+import { addCombatLog, renderAllBattleUI, spawnFloatingText, updateD20Display } from '../ui/hudView.js';
 
 function getUniqueTargetsInArea(caster, area, targetFaction) {
   const seen = new Set();
@@ -133,9 +134,18 @@ async function tryMageBossSpell(mage, targets) {
         total += r;
         rolls.push(r);
       }
-      const applied = applyDamageToUnit(mage, victim, total, '力場', false, '《法師頭目：魔法飛彈》', { spellLevel: 2 });
+      const applied = applyDamageToUnit(mage, victim, total, '力場', false, '《法師頭目：魔法飛彈》', { spellLevel: 2, suppressResistLog: true });
+      const mmNote = formatDamageModifierNote(battleState.lastDamageInfo);
+      updateD20Display(
+        applied,
+        `${mage.name} · 魔法飛彈 (2環)`,
+        `4 枚必中飛彈 (${rolls.join('+')}) ➔ ${victim.name}`,
+        `必中造成 ${applied} 點力場傷害${mmNote}`,
+        false,
+        true
+      );
       addCombatLog(
-        `<span class="text-rose-400 font-bold">✨【${mage.name}】</span>施放 2 環《魔法飛彈》（${rolls.join('+')}），對【${victim.name}】造成 <b>${applied}</b> 點必中力場傷害！`,
+        `<span class="text-rose-400 font-bold">✨【${mage.name}】</span>施放 2 環《魔法飛彈》（${rolls.join('+')}），對【${victim.name}】造成 <b>${applied}</b> 點必中力場傷害${mmNote}！`,
         'border-rose-500 bg-rose-950/30'
       );
       mage.hasAction = false;
@@ -232,9 +242,255 @@ async function tryBeholderRay(beholder, targets) {
   return true;
 }
 
+async function executeEnemyTurnBody(goblin, isSessionActive) {
+  const incapacitated = isIncapacitated(goblin);
+  await sleep(320);
+  if (!isSessionActive()) return false;
+
+  /* 1. 敵軍倒地（Prone）自動站起身（PHB p.190–191：消耗一半最大速度） */
+  if (!incapacitated && hasCondition(goblin, 'prone') && !isMovementDisabled(goblin)) {
+    const maxSpeed = getEffectiveSpeed(goblin);
+    const standCost = Math.floor(maxSpeed / 2);
+    if (maxSpeed > 0 && standCost > 0 && goblin.remainingMove >= standCost) {
+      goblin.remainingMove = Math.max(0, Math.round((goblin.remainingMove - standCost) * 10) / 10);
+      const proneStatus = goblin.statuses.find(s => s.id === 'prone' || s.prone);
+      if (proneStatus) {
+        if (['prone', 'grease_prone'].includes(proneStatus.id)) {
+          goblin.statuses = goblin.statuses.filter(s => s !== proneStatus);
+        } else {
+          proneStatus.prone = false;
+          proneStatus.attackDisadvantage = false;
+        }
+      }
+      spawnFloatingText(goblin.x, goblin.y, '🧍 站起身', 'text-amber-300');
+      addCombatLog(
+        `<span class="text-rose-300 font-bold">🧍【${goblin.name}】</span>消耗一半速度（${standCost} 格移動力）站起身！`,
+        'border-rose-500/60 bg-slate-900/75'
+      );
+      renderAllBattleUI();
+      await sleep(220);
+      if (!isSessionActive()) return false;
+    }
+  }
+
+  if (goblin.healSpell && !incapacitated) {
+    const woundedAlly = battleState.units.find(u =>
+      u.faction === 'enemy' && !u.isDead && u.hp > 0 && u.hp <= u.maxHp * 0.55 &&
+      getUnitDistance(goblin, u) <= goblin.healSpell.range
+    );
+    if (woundedAlly) {
+      const r = rollDiceSet(goblin.healSpell.diceCount || 1, goblin.healSpell.diceSides || 8);
+      applyHealToUnit(goblin, woundedAlly, r.total + (goblin.healSpell.dmgMod || 3), goblin.healSpell.name);
+      goblin.hasAction = false;
+      renderAllBattleUI();
+      await sleep(450);
+      if (!isSessionActive()) return false;
+      return true;
+    }
+  }
+
+  const livingTargets = battleState.units.filter(u =>
+    u.faction === 'player' && !u.isDead && u.hp > 0
+  );
+  if (livingTargets.length === 0) {
+    return !checkBattleOutcome();
+  }
+  const targets = livingTargets.filter(target =>
+    !isProhibitedHarmfulTarget(goblin, target) && !target.statuses?.some(s => s.ethereal)
+  );
+  if (targets.length === 0) {
+    return true;
+  }
+
+  if (!incapacitated) {
+    if (await tryMageBossSpell(goblin, targets)) {
+      if (!isSessionActive()) return false;
+      return !checkBattleOutcome();
+    }
+    if (!isSessionActive()) return false;
+    if (await tryDragonBreath(goblin, targets)) {
+      if (!isSessionActive()) return false;
+      return !checkBattleOutcome();
+    }
+    if (!isSessionActive()) return false;
+    if (await tryBeholderRay(goblin, targets)) {
+      if (!isSessionActive()) return false;
+      return !checkBattleOutcome();
+    }
+    if (!isSessionActive()) return false;
+  }
+
+  const atkSpec = goblin.attack || { name: '猛擊', range: 1, atkMod: 4, diceCount: 1, diceSides: 6, dmgMod: 2, dmgType: '物理' };
+  const attackableTargets = targets.filter(target =>
+    canMakeFiveFootMeleeAttack(goblin, target, atkSpec)
+  );
+  if (attackableTargets.length === 0) {
+    return true;
+  }
+
+  attackableTargets.sort((a, b) => {
+    const da = getUnitDistance(goblin, a);
+    const db = getUnitDistance(goblin, b);
+    if (da !== db) return da - db;
+    return a.hp - b.hp;
+  });
+
+  let chosenTarget = attackableTargets[0];
+  let inRange = getUnitDistance(goblin, chosenTarget) <= atkSpec.range &&
+    (atkSpec.range <= 1 || hasLineOfSightBetweenUnits(goblin, chosenTarget));
+
+  /* 2. 敵軍被束縛／擒抱且無法攻擊範圍內目標時，消耗主要動作嘗試力量檢定掙脫 */
+  const escapeStatus = !incapacitated && !inRange && goblin.hasAction
+    ? goblin.statuses.find(s => (s.restrained || s.grappled || s.rooted) && s.escapeDc)
+    : null;
+  if (escapeStatus) {
+    goblin.hasAction = false;
+    const roll = rollDie(20);
+    const total = roll + (goblin.stats?.str || 0);
+    if (total >= escapeStatus.escapeDc) {
+      goblin.statuses = goblin.statuses.filter(s => s !== escapeStatus);
+      goblin.remainingMove = getEffectiveSpeed(goblin);
+      spawnFloatingText(goblin.x, goblin.y, '⛓️ 掙脫成功！', 'text-amber-300');
+      addCombatLog(
+        `<span class="text-rose-300 font-bold">⛓️【${goblin.name}】</span>消耗主要動作進行力量檢定（${total} ≥ DC ${escapeStatus.escapeDc}），成功掙脫《${escapeStatus.name}》！`,
+        'border-rose-400 bg-slate-900/75'
+      );
+    } else {
+      spawnFloatingText(goblin.x, goblin.y, '⛓️ 掙脫失敗', 'text-slate-400');
+      addCombatLog(
+        `<span class="text-slate-300">⛓️【${goblin.name}】</span>消耗主要動作嘗試掙脫《${escapeStatus.name}》，力量檢定 ${total} < DC ${escapeStatus.escapeDc}，仍遭束縛！`,
+        'border-slate-700 bg-slate-900/65'
+      );
+    }
+    renderAllBattleUI();
+    await sleep(260);
+    if (!isSessionActive()) return false;
+  }
+
+  if (!inRange && !isMovementDisabled(goblin)) {
+    const moveBudget = goblin.aggressiveDash ? goblin.remainingMove * 2 : goblin.remainingMove;
+    const frightenedSources = hasCondition(goblin, 'frightened')
+      ? (goblin.statuses || [])
+        .filter(status => status.frightened || ['frightened', 'fear'].includes(status.id))
+        .map(status => battleState.units.find(candidate => candidate.uid === status.sourceUid))
+        .filter(src => src && !src.isDead && src.hp > 0 && hasLineOfSightBetweenUnits(goblin, src))
+      : [];
+    const reachable = computeReachableTiles(goblin, moveBudget).filter(opt =>
+      !frightenedSources.some(src =>
+        getFootprintDistance(opt.x, opt.y, goblin.size, src.x, src.y, src.size) <
+        getUnitDistance(goblin, src)
+      )
+    );
+    let bestStep = null;
+    let bestScore = Infinity;
+
+    for (const opt of reachable) {
+      for (const t of attackableTargets) {
+        const dist = getFootprintDistance(opt.x, opt.y, goblin.size, t.x, t.y, t.size);
+        const canShoot = dist <= atkSpec.range && (atkSpec.range <= 1 || hasLineOfSight(opt.x, opt.y, t.x, t.y));
+        const score = (canShoot ? 0 : 100) + dist * 10 + opt.dist * 0.2;
+        if (score < bestScore) {
+          bestScore = score;
+          bestStep = { opt, target: t };
+        }
+      }
+    }
+
+    if (bestStep) {
+      const oaAttackers = getPathOpportunityAttackers(goblin, bestStep.opt.path);
+      goblin.x = bestStep.opt.x;
+      goblin.y = bestStep.opt.y;
+      if (goblin.aggressiveDash && bestStep.opt.dist > goblin.remainingMove) {
+        goblin.hasBonusAction = false;
+        spawnFloatingText(goblin.x, goblin.y, '獸人侵略衝鋒！', 'text-rose-300');
+      }
+      goblin.remainingMove = Math.max(0, Math.round((goblin.remainingMove - bestStep.opt.dist) * 10) / 10);
+      chosenTarget = bestStep.target;
+      playSfx('click');
+      renderAllBattleUI();
+      await sleep(260);
+      if (!isSessionActive()) return false;
+
+      for (const defender of oaAttackers) {
+        if (!isSessionActive() || goblin.hp <= 0 || goblin.isDead) break;
+        if (!defender.hasReaction || defender.hp <= 0 || defender.isDead) continue;
+
+        const wantsOa = await promptPlayerOpportunityAttack(defender, goblin);
+        if (!isSessionActive()) return false;
+        if (wantsOa) {
+          defender.hasReaction = false;
+          const defSpec = defender.basicAttack || defender.meleeAttack || {
+            name: '近戰借機', range: 1, atkMod: 5, diceCount: 1, diceSides: 8, dmgMod: 3, dmgType: '揮砍'
+          };
+          await resolveSingleAttack(defender, goblin, { ...defSpec, name: `${defSpec.name} (借機)`, isOpportunityAttack: true }, false, false);
+          if (!isSessionActive()) return false;
+          renderAllBattleUI();
+          await sleep(350);
+          if (!isSessionActive()) return false;
+          if (checkBattleOutcome()) return false;
+          if (goblin.hp <= 0 || goblin.isDead) {
+            return true;
+          }
+        }
+      }
+
+      if (isSessionActive() && goblin.hp > 0 && !goblin.isDead) {
+        await triggerZoneEffectsOnUnit(goblin, '移動踏入領域', bestStep.opt.path);
+        if (!isSessionActive()) return false;
+        renderAllBattleUI();
+        if (checkBattleOutcome()) return false;
+        if (goblin.hp <= 0 || goblin.isDead) {
+          return true;
+        }
+      }
+    }
+  }
+
+  if (isSessionActive() && goblin.hp > 0 && !goblin.isDead && !incapacitated && goblin.hasAction) {
+    const attackCount = goblin.statuses?.some(s => s.maxOneAttack)
+      ? 1
+      : Math.max(1, goblin.multiattackCount || 1);
+    for (let swing = 1; swing <= attackCount; swing++) {
+      if (!isSessionActive() || goblin.hp <= 0 || goblin.isDead) break;
+      if (!chosenTarget || chosenTarget.hp <= 0 || chosenTarget.isDead) {
+        const nextLiving = battleState.units
+          .filter(u => u.faction === 'player' && !u.isDead && u.hp > 0 &&
+            !isProhibitedHarmfulTarget(goblin, u) &&
+            !u.statuses?.some(s => s.ethereal) &&
+            getUnitDistance(goblin, u) <= atkSpec.range &&
+            (atkSpec.range <= 1 || hasLineOfSightBetweenUnits(goblin, u)))
+          .sort((a, b) => a.hp - b.hp)[0];
+        if (!nextLiving) break;
+        chosenTarget = nextLiving;
+      }
+      const distNow = getUnitDistance(goblin, chosenTarget);
+      if (distNow <= atkSpec.range && (atkSpec.range <= 1 || hasLineOfSightBetweenUnits(goblin, chosenTarget))) {
+        const swingSpec = attackCount > 1
+          ? { ...atkSpec, name: `${atkSpec.name} (${swing}/${attackCount})` }
+          : atkSpec;
+        const res = await resolveSingleAttack(goblin, chosenTarget, swingSpec, false, false);
+        if (!isSessionActive()) return false;
+        if (res.hit && isSessionActive() && chosenTarget.hp > 0 && !chosenTarget.isDead) {
+          await resolveOnHitMonsterSave(goblin, chosenTarget, atkSpec);
+          if (!isSessionActive()) return false;
+        }
+        renderAllBattleUI();
+        await sleep(360);
+        if (!isSessionActive()) return false;
+        if (checkBattleOutcome()) return false;
+      }
+    }
+  }
+
+  if (!isSessionActive() || checkBattleOutcome()) return false;
+  return true;
+}
+
 export async function runGoblinAI(goblin) {
-  if (!battleState.active || goblin.hp <= 0 || goblin.isDead) {
-    advanceTurnIndex();
+  const sessionId = battleState.sessionId;
+  const isSessionActive = () => battleState.active && battleState.sessionId === sessionId;
+  if (!isSessionActive() || goblin.hp <= 0 || goblin.isDead) {
+    if (isSessionActive()) advanceTurnIndex();
     return;
   }
 
@@ -243,243 +499,22 @@ export async function runGoblinAI(goblin) {
     advanceTurnIndex();
     return;
   }
-  const incapacitated = isIncapacitated(goblin);
 
+  let shouldAdvanceTurn = false;
   battleState.isAnimating = true;
   try {
-    await sleep(320);
-    if (!battleState.active) return;
-
-    /* 1. 敵軍倒地（Prone）自動站起身（PHB p.190–191：消耗一半最大速度） */
-    if (!incapacitated && hasCondition(goblin, 'prone') && !isMovementDisabled(goblin)) {
-      const maxSpeed = getEffectiveSpeed(goblin);
-      const standCost = Math.floor(maxSpeed / 2);
-      if (maxSpeed > 0 && standCost > 0 && goblin.remainingMove >= standCost) {
-        goblin.remainingMove = Math.max(0, Math.round((goblin.remainingMove - standCost) * 10) / 10);
-        const proneStatus = goblin.statuses.find(s => s.id === 'prone' || s.prone);
-        if (proneStatus) {
-          if (['prone', 'grease_prone'].includes(proneStatus.id)) {
-            goblin.statuses = goblin.statuses.filter(s => s !== proneStatus);
-          } else {
-            proneStatus.prone = false;
-            proneStatus.attackDisadvantage = false;
-          }
-        }
-        spawnFloatingText(goblin.x, goblin.y, '🧍 站起身', 'text-amber-300');
-        addCombatLog(
-          `<span class="text-rose-300 font-bold">🧍【${goblin.name}】</span>消耗一半速度（${standCost} 格移動力）站起身！`,
-          'border-rose-500/60 bg-slate-900/75'
-        );
-        renderAllBattleUI();
-        await sleep(220);
-      }
+    shouldAdvanceTurn = await executeEnemyTurnBody(goblin, isSessionActive);
+  } catch (err) {
+    console.error('[AI] 敵軍回合執行異常，已自動恢復並推進回合：', err);
+    if (isSessionActive() && !checkBattleOutcome()) {
+      shouldAdvanceTurn = true;
     }
-
-    if (goblin.healSpell && !incapacitated) {
-      const woundedAlly = battleState.units.find(u =>
-        u.faction === 'enemy' && !u.isDead && u.hp > 0 && u.hp <= u.maxHp * 0.55 &&
-        getUnitDistance(goblin, u) <= goblin.healSpell.range
-      );
-      if (woundedAlly) {
-        const r = rollDiceSet(goblin.healSpell.diceCount || 1, goblin.healSpell.diceSides || 8);
-        applyHealToUnit(goblin, woundedAlly, r.total + (goblin.healSpell.dmgMod || 3), goblin.healSpell.name);
-        goblin.hasAction = false;
-        renderAllBattleUI();
-        await sleep(450);
-        advanceTurnIndex();
-        return;
-      }
-    }
-
-    const livingTargets = battleState.units.filter(u =>
-      u.faction === 'player' && !u.isDead && u.hp > 0
-    );
-    if (livingTargets.length === 0) {
-      if (!checkBattleOutcome()) advanceTurnIndex();
-      return;
-    }
-    const targets = livingTargets.filter(target =>
-      !isProhibitedHarmfulTarget(goblin, target) && !target.statuses?.some(s => s.ethereal)
-    );
-    if (targets.length === 0) {
-      advanceTurnIndex();
-      return;
-    }
-
-    if (!incapacitated) {
-      if (await tryMageBossSpell(goblin, targets)) {
-        if (!checkBattleOutcome()) advanceTurnIndex();
-        return;
-      }
-      if (await tryDragonBreath(goblin, targets)) {
-        if (!checkBattleOutcome()) advanceTurnIndex();
-        return;
-      }
-      if (await tryBeholderRay(goblin, targets)) {
-        if (!checkBattleOutcome()) advanceTurnIndex();
-        return;
-      }
-    }
-
-    const atkSpec = goblin.attack || { name: '猛擊', range: 1, atkMod: 4, diceCount: 1, diceSides: 6, dmgMod: 2, dmgType: '物理' };
-    const attackableTargets = targets.filter(target =>
-      canMakeFiveFootMeleeAttack(goblin, target, atkSpec)
-    );
-    if (attackableTargets.length === 0) {
-      advanceTurnIndex();
-      return;
-    }
-
-    attackableTargets.sort((a, b) => {
-      const da = getUnitDistance(goblin, a);
-      const db = getUnitDistance(goblin, b);
-      if (da !== db) return da - db;
-      return a.hp - b.hp;
-    });
-
-    let chosenTarget = attackableTargets[0];
-    let inRange = getUnitDistance(goblin, chosenTarget) <= atkSpec.range &&
-      (atkSpec.range <= 1 || hasLineOfSightBetweenUnits(goblin, chosenTarget));
-
-    /* 2. 敵軍被束縛／擒抱且無法攻擊範圍內目標時，消耗主要動作嘗試力量檢定掙脫 */
-    const escapeStatus = !incapacitated && !inRange && goblin.hasAction
-      ? goblin.statuses.find(s => (s.restrained || s.grappled || s.rooted) && s.escapeDc)
-      : null;
-    if (escapeStatus) {
-      goblin.hasAction = false;
-      const roll = rollDie(20);
-      const total = roll + (goblin.stats?.str || 0);
-      if (total >= escapeStatus.escapeDc) {
-        goblin.statuses = goblin.statuses.filter(s => s !== escapeStatus);
-        goblin.remainingMove = getEffectiveSpeed(goblin);
-        spawnFloatingText(goblin.x, goblin.y, '⛓️ 掙脫成功！', 'text-amber-300');
-        addCombatLog(
-          `<span class="text-rose-300 font-bold">⛓️【${goblin.name}】</span>消耗主要動作進行力量檢定（${total} ≥ DC ${escapeStatus.escapeDc}），成功掙脫《${escapeStatus.name}》！`,
-          'border-rose-400 bg-slate-900/75'
-        );
-      } else {
-        spawnFloatingText(goblin.x, goblin.y, '⛓️ 掙脫失敗', 'text-slate-400');
-        addCombatLog(
-          `<span class="text-slate-300">⛓️【${goblin.name}】</span>消耗主要動作嘗試掙脫《${escapeStatus.name}》，力量檢定 ${total} < DC ${escapeStatus.escapeDc}，仍遭束縛！`,
-          'border-slate-700 bg-slate-900/65'
-        );
-      }
-      renderAllBattleUI();
-      await sleep(260);
-    }
-
-    if (!inRange && !isMovementDisabled(goblin)) {
-      const moveBudget = goblin.aggressiveDash ? goblin.remainingMove * 2 : goblin.remainingMove;
-      const frightenedSources = hasCondition(goblin, 'frightened')
-        ? (goblin.statuses || [])
-          .filter(status => status.frightened || ['frightened', 'fear'].includes(status.id))
-          .map(status => battleState.units.find(candidate => candidate.uid === status.sourceUid))
-          .filter(src => src && !src.isDead && src.hp > 0 && hasLineOfSightBetweenUnits(goblin, src))
-        : [];
-      const reachable = computeReachableTiles(goblin, moveBudget).filter(opt =>
-        !frightenedSources.some(src =>
-          getFootprintDistance(opt.x, opt.y, goblin.size, src.x, src.y, src.size) <
-          getUnitDistance(goblin, src)
-        )
-      );
-      let bestStep = null;
-      let bestScore = Infinity;
-
-      for (const opt of reachable) {
-        for (const t of attackableTargets) {
-          const dist = getFootprintDistance(opt.x, opt.y, goblin.size, t.x, t.y, t.size);
-          const canShoot = dist <= atkSpec.range && (atkSpec.range <= 1 || hasLineOfSight(opt.x, opt.y, t.x, t.y));
-          const score = (canShoot ? 0 : 100) + dist * 10 + opt.dist * 0.2;
-          if (score < bestScore) {
-            bestScore = score;
-            bestStep = { opt, target: t };
-          }
-        }
-      }
-
-      if (bestStep) {
-        const oaAttackers = getPathOpportunityAttackers(goblin, bestStep.opt.path);
-        goblin.x = bestStep.opt.x;
-        goblin.y = bestStep.opt.y;
-        if (goblin.aggressiveDash && bestStep.opt.dist > goblin.remainingMove) {
-          goblin.hasBonusAction = false;
-          spawnFloatingText(goblin.x, goblin.y, '獸人侵略衝鋒！', 'text-rose-300');
-        }
-        goblin.remainingMove = Math.max(0, Math.round((goblin.remainingMove - bestStep.opt.dist) * 10) / 10);
-        chosenTarget = bestStep.target;
-        playSfx('click');
-        renderAllBattleUI();
-        await sleep(260);
-
-        for (const defender of oaAttackers) {
-          if (!battleState.active || goblin.hp <= 0 || goblin.isDead) break;
-          if (!defender.hasReaction || defender.hp <= 0 || defender.isDead) continue;
-
-          const wantsOa = await promptPlayerOpportunityAttack(defender, goblin);
-          if (wantsOa) {
-            defender.hasReaction = false;
-            const defSpec = defender.basicAttack || defender.meleeAttack || {
-              name: '近戰借機', range: 1, atkMod: 5, diceCount: 1, diceSides: 8, dmgMod: 3, dmgType: '揮砍'
-            };
-            await resolveSingleAttack(defender, goblin, { ...defSpec, name: `${defSpec.name} (借機)`, isOpportunityAttack: true }, false, false);
-            renderAllBattleUI();
-            await sleep(350);
-            if (checkBattleOutcome()) return;
-            if (goblin.hp <= 0 || goblin.isDead) {
-              advanceTurnIndex();
-              return;
-            }
-          }
-        }
-
-        if (battleState.active && goblin.hp > 0 && !goblin.isDead) {
-          await triggerZoneEffectsOnUnit(goblin, '移動踏入領域', bestStep.opt.path);
-          renderAllBattleUI();
-          if (checkBattleOutcome()) return;
-          if (goblin.hp <= 0 || goblin.isDead) {
-            advanceTurnIndex();
-            return;
-          }
-        }
-      }
-    }
-
-    if (battleState.active && goblin.hp > 0 && !goblin.isDead && !incapacitated && goblin.hasAction) {
-      const attackCount = goblin.statuses?.some(s => s.maxOneAttack)
-        ? 1
-        : Math.max(1, goblin.multiattackCount || 1);
-      for (let swing = 1; swing <= attackCount; swing++) {
-        if (!battleState.active || goblin.hp <= 0 || goblin.isDead) break;
-        if (!chosenTarget || chosenTarget.hp <= 0 || chosenTarget.isDead) {
-          const nextLiving = battleState.units
-            .filter(u => u.faction === 'player' && !u.isDead && u.hp > 0 &&
-              !isProhibitedHarmfulTarget(goblin, u) &&
-              !u.statuses?.some(s => s.ethereal) &&
-              getUnitDistance(goblin, u) <= atkSpec.range &&
-              (atkSpec.range <= 1 || hasLineOfSightBetweenUnits(goblin, u)))
-            .sort((a, b) => a.hp - b.hp)[0];
-          if (!nextLiving) break;
-          chosenTarget = nextLiving;
-        }
-        const distNow = getUnitDistance(goblin, chosenTarget);
-        if (distNow <= atkSpec.range && (atkSpec.range <= 1 || hasLineOfSightBetweenUnits(goblin, chosenTarget))) {
-          const swingSpec = attackCount > 1
-            ? { ...atkSpec, name: `${atkSpec.name} (${swing}/${attackCount})` }
-            : atkSpec;
-          const res = await resolveSingleAttack(goblin, chosenTarget, swingSpec, false, false);
-          if (res.hit && battleState.active && chosenTarget.hp > 0 && !chosenTarget.isDead) {
-            await resolveOnHitMonsterSave(goblin, chosenTarget, atkSpec);
-          }
-          renderAllBattleUI();
-          await sleep(360);
-          if (checkBattleOutcome()) return;
-        }
-      }
-    }
-
-    if (checkBattleOutcome()) return;
-    advanceTurnIndex();
   } finally {
-    battleState.isAnimating = false;
+    if (battleState.sessionId === sessionId) {
+      battleState.isAnimating = false;
+    }
+  }
+  if (shouldAdvanceTurn && isSessionActive()) {
+    advanceTurnIndex();
   }
 }

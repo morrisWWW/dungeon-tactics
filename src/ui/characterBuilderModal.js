@@ -336,8 +336,7 @@ function getDerivedStats() {
     !weapon.ranged && !versatileTwoHanded && weapon.handedness !== 'two'
     ? 2
     : 0;
-  const weaponDamageBonus = attackAbility + duelingBonus +
-    (weapon.ranged && feat?.ignoreCoverFeat ? 2 : 0);
+  const weaponDamageBonus = attackAbility + duelingBonus;
   const spellcastingStat = getSpellcastingAbility(classHero.id, subclassId);
   const spellSaveDc = spellcastingStat
     ? 8 + 2 + modifiers[spellcastingStat]
@@ -359,8 +358,12 @@ function updatePreview() {
   form.querySelector('#builder-preview-ac').textContent = derived.ac;
   form.querySelector('#builder-preview-initiative').textContent =
     `${derived.initiativeBonus >= 0 ? '+' : ''}${derived.initiativeBonus}`;
+  const powerAttackHint = (derived.weapon.heavy && !derived.weapon.ranged && derived.feat?.greatWeaponMaster) ||
+    (derived.weapon.ranged && (derived.feat?.sharpshooter || derived.feat?.ignoreCoverFeat))
+    ? ' · 可切換命中 -5 / 傷害 +10'
+    : '';
   form.querySelector('#builder-preview-attack').textContent =
-    `+${2 + derived.attackAbility} 命中 · ${derived.weapon.diceCount}d${derived.weaponDiceSides}${derived.weaponDamageBonus >= 0 ? '+' : ''}${derived.weaponDamageBonus} ${derived.weapon.damageType}${derived.weapon.heavy && derived.feat?.greatWeaponMaster ? ' · 可選命中 -5 / 傷害 +10' : ''}`;
+    `+${2 + derived.attackAbility} 命中 · ${derived.weapon.diceCount}d${derived.weaponDiceSides}${derived.weaponDamageBonus >= 0 ? '+' : ''}${derived.weaponDamageBonus} ${derived.weapon.damageType}${powerAttackHint}`;
   form.querySelector('#builder-preview-dc').textContent = derived.spellSaveDc ?? '—';
   form.querySelector('#builder-preview-scores').innerHTML = ABILITIES.map(({ key, label }) =>
     `<span>${label} ${derived.scores[key]} (${derived.modifiers[key] >= 0 ? '+' : ''}${derived.modifiers[key]})</span>`
@@ -715,7 +718,11 @@ function buildCustomHero() {
     : 0;
 
   const combinedProficiencies = [...new Set([...(race.skillProficiencies || [])])];
-  const racialDamageResistances = dragonAncestry ? [dragonAncestry.dmgType] : [];
+  const racialDamageResistances = [...new Set([
+    ...(race.fireResist ? ['火焰'] : []),
+    ...(race.poisonResist ? ['毒素'] : []),
+    ...(dragonAncestry ? [dragonAncestry.dmgType] : [])
+  ])];
 
   return {
     ...structuredClone(classHero),
@@ -775,6 +782,7 @@ function buildCustomHero() {
     poisonResist: Boolean(race.poisonResist || dragonAncestry?.dmgType === '毒素'),
     coldResist: Boolean(dragonAncestry?.dmgType === '冷凍'),
     lightningResist: Boolean(dragonAncestry?.dmgType === '閃電'),
+    acidResist: Boolean(dragonAncestry?.dmgType === '強酸'),
     gnomeCunning: Boolean(race.gnomeCunning),
     relentlessEndurance: Boolean(race.relentlessEndurance),
     savageAttacks: Boolean(race.savageAttacks),
@@ -789,7 +797,8 @@ function buildCustomHero() {
       ...(dragonAncestry ? [`龍族先祖：${dragonAncestry.name}（${dragonAncestry.dmgType}抗性 · ${dragonAncestry.shapeLabel} 2d6 龍息）`] : []),
       ...(highElfCantrip ? [`高等精靈戲法（智力施法）：${highElfCantrip.name}`] : [])
     ],
-    ignoreCoverFeat: Boolean(feat?.ignoreCoverFeat),
+    ignoreCoverFeat: Boolean(feat?.ignoreCoverFeat || feat?.sharpshooter),
+    sharpshooter: Boolean(feat?.sharpshooter || feat?.ignoreCoverFeat),
     greatWeaponMaster: Boolean(feat?.greatWeaponMaster),
     toughFeat: Boolean(feat?.hpPerLevel),
     heavyArmorMaster: Boolean(feat?.heavyArmorMaster),

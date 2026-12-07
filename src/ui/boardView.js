@@ -293,6 +293,7 @@ export async function handleTileClick(x, y) {
       return;
     }
 
+    const sessionId = battleState.sessionId;
     const undoDiceCount = beginActionUndoCapture();
     battleState.isAnimating = true;
     try {
@@ -326,7 +327,7 @@ export async function handleTileClick(x, y) {
       renderAllBattleUI();
 
       for (const defender of oaAttackers) {
-        if (!battleState.active || movingUnit.hp <= 0 || movingUnit.isDead) break;
+        if (!battleState.active || battleState.sessionId !== sessionId || movingUnit.hp <= 0 || movingUnit.isDead) break;
         if (!defender.hasReaction || defender.hp <= 0 || defender.isDead) continue;
 
         defender.hasReaction = false;
@@ -338,18 +339,21 @@ export async function handleTileClick(x, y) {
           'border-rose-500 bg-rose-950/35'
         );
         await resolveSingleAttack(defender, movingUnit, { ...oaSpec, name: `${oaSpec.name} (借機)`, isOpportunityAttack: true }, false, false);
+        if (!battleState.active || battleState.sessionId !== sessionId) return;
         renderAllBattleUI();
         await sleep(320);
+        if (!battleState.active || battleState.sessionId !== sessionId) return;
         if (checkBattleOutcome()) return;
         if (movingUnit.hp <= 0 || movingUnit.isDead) {
           setTimeout(() => {
-            if (battleState.active && getCurrentUnit()?.uid === unit.uid) endCurrentUnitTurn();
+            if (battleState.active && battleState.sessionId === sessionId && getCurrentUnit()?.uid === unit.uid) endCurrentUnitTurn();
           }, 0);
           return;
         }
       }
 
       await triggerZoneEffectsOnUnit(movingUnit, '移動踏入領域', moveOption.path);
+      if (!battleState.active || battleState.sessionId !== sessionId) return;
       if (checkBattleOutcome()) return;
       if (isManeuverAllyMove) {
         movingUnit.hasReaction = false;
@@ -366,9 +370,11 @@ export async function handleTileClick(x, y) {
       }
     } finally {
       movingUnit.statuses = movingUnit.statuses.filter(status => status.id !== 'evasive_footwork');
-      battleState.isAnimating = false;
-      finishActionUndoCapture(undoDiceCount);
-      if (battleState.active) renderAllBattleUI();
+      if (battleState.sessionId === sessionId) {
+        battleState.isAnimating = false;
+        finishActionUndoCapture(undoDiceCount);
+        if (battleState.active) renderAllBattleUI();
+      }
     }
     return;
   }
@@ -394,7 +400,6 @@ export async function handleTileClick(x, y) {
       savedBoardHintBeforeHover = null;
     }
     renderAllBattleUI();
-    document.getElementById('d20-resolution-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     return;
   }
 
@@ -450,7 +455,7 @@ export function getUnitStatusAuraClass(unit) {
 export function renderBoard() {
   const board = document.getElementById('battle-board');
   if (!board) return;
-  board.innerHTML = '';
+  const boardFragment = document.createDocumentFragment();
   savedBoardHintBeforeHover = null;
 
   const currUnit = getCurrentUnit();
@@ -688,8 +693,10 @@ export function renderBoard() {
       rowEl.appendChild(tile);
     }
 
-    board.appendChild(rowEl);
+    boardFragment.appendChild(rowEl);
   }
+
+  board.replaceChildren(boardFragment);
 
   board.onmouseleave = () => {
     battleState.hoverTile = null;

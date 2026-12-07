@@ -220,11 +220,22 @@ button {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
+html,
+body,
+#screen-battle,
+#d20-resolution-panel,
+#inspector-panel,
+#action-buttons-grid,
+#combat-log-list {
+  overflow-anchor: none;
+}
+
 #initiative-bar,
 #inspector-panel,
 #combat-log-list,
 #action-buttons-grid {
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 /* 移動路徑高亮預覽與借機攻擊紅閃警告 */

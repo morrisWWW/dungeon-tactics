@@ -1073,6 +1073,9 @@ export function startCampaign() {
   document.getElementById('screen-prep').classList.add('hidden');
   document.getElementById('screen-battle').classList.add('hidden');
   document.getElementById('screen-map').classList.remove('hidden');
+  if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }
   if (typeof window.renderCampaignMap !== 'function') {
     throw new Error('遠征路線圖尚未初始化。');
   }
@@ -1081,6 +1084,7 @@ export function startCampaign() {
 
 export function returnToPrep() {
   cancelPendingRollResolution(false);
+  battleState.sessionId = (battleState.sessionId || 0) + 1;
   battleState.active = false;
   battleState.isAnimating = false;
   battleState.multiSelectState = null;
@@ -1089,6 +1093,9 @@ export function returnToPrep() {
   document.getElementById('screen-map').classList.add('hidden');
   document.getElementById('screen-battle').classList.add('hidden');
   document.getElementById('screen-prep').classList.remove('hidden');
+  if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }
   renderDifficultyButtons();
   renderPrepCards();
 }

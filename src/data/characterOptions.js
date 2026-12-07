@@ -365,8 +365,9 @@ export const FEATS = [
   {
     id: 'sharpshooter',
     name: '神射手 (Sharpshooter)',
-    description: '遠程武器攻擊無視半掩體與四分之三掩體，並可強化精準射擊傷害（遠程傷害 +2，可切換命中 -5 / 傷害 +10）。',
-    ignoreCoverFeat: true
+    description: '遠程武器攻擊無視半掩體與四分之三掩體，遠距離射程不承受劣勢；使用熟練遠程武器攻擊前，可切換命中 -5 / 傷害 +10。',
+    ignoreCoverFeat: true,
+    sharpshooter: true
   },
   {
     id: 'war_caster',

@@ -326,7 +326,10 @@ export function applyMemberLevelUpDecision(member, targetLevel, decision = {}) {
       member.alertFeat = true;
     }
     if (feat.greatWeaponMaster) member.greatWeaponMaster = true;
-    if (feat.ignoreCoverFeat) member.ignoreCoverFeat = true;
+    if (feat.ignoreCoverFeat || feat.sharpshooter) {
+      member.ignoreCoverFeat = true;
+      member.sharpshooter = true;
+    }
     if (feat.warCaster) member.warCaster = true;
     if (feat.hpPerLevel) member.toughFeat = true;
     if (feat.heavyArmorMaster) member.heavyArmorMaster = true;

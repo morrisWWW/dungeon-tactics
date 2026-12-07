@@ -518,11 +518,15 @@ export function claimCampaignReward() {
   document.getElementById('result-modal').classList.add('hidden');
   document.getElementById('screen-battle').classList.add('hidden');
   document.getElementById('screen-map').classList.remove('hidden');
+  if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }
   renderCampaignMap();
 }
 
 export function returnToCampaignMap() {
   cancelPendingRollResolution(false);
+  battleState.sessionId = (battleState.sessionId || 0) + 1;
   if (battleState.units.length) syncPartyFromBattle(battleState.units, 0);
   campaignState.pendingReward = null;
   battleState.active = false;
@@ -530,12 +534,16 @@ export function returnToCampaignMap() {
   document.getElementById('result-modal').classList.add('hidden');
   document.getElementById('screen-battle').classList.add('hidden');
   document.getElementById('screen-map').classList.remove('hidden');
+  if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }
   renderCampaignMap();
   showToast('隊伍狀態已保存；可重新挑戰此節點或前往短休。');
 }
 
 function showPreparationScreen() {
   cancelPendingRollResolution(false);
+  battleState.sessionId = (battleState.sessionId || 0) + 1;
   battleState.active = false;
   battleState.isAnimating = false;
   battleState.multiSelectState = null;
@@ -543,6 +551,9 @@ function showPreparationScreen() {
   document.getElementById('screen-battle').classList.add('hidden');
   document.getElementById('screen-map').classList.add('hidden');
   document.getElementById('screen-prep').classList.remove('hidden');
+  if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }
 }
 
 export function endCampaign(message = '遠征已結束。') {

@@ -14,6 +14,7 @@ export const prepState = {
 };
 
 export const battleState = {
+  sessionId: 0,
   active: false,
   isAnimating: false,
   round: 1,
