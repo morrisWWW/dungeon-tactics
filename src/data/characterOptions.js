@@ -9,7 +9,7 @@ export const ABILITIES = [
 
 export const HIGH_ELF_CANTRIP_IDS = [
   'acid_splash', 'blade_ward', 'chill_touch', 'fire_bolt',
-  'light', 'poison_spray', 'ray_of_frost', 'shocking_grasp', 'true_strike'
+  'poison_spray', 'ray_of_frost', 'shocking_grasp', 'true_strike'
 ];
 
 export const DRAGONBORN_ANCESTRIES = [

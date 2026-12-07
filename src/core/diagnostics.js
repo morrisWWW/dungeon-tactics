@@ -11,7 +11,7 @@ import {
   getDefaultSubclassChoiceIds,
   instantiateHeroSkills
 } from '../data/classRules.js';
-import { STARTING_WEAPONS } from '../data/characterOptions.js';
+import { HIGH_ELF_CANTRIP_IDS, STARTING_WEAPONS } from '../data/characterOptions.js';
 import { HERO_TEMPLATES } from '../data/heroes.js';
 import { CLASS_SKILL_POOLS, SKILLS_DB } from '../data/skillsAndSpells.js';
 
@@ -31,9 +31,9 @@ export const ROSTER_WHITELIST = Object.freeze({
     subclasses: ['lore', 'valor'],
     cantrips: ['blade_ward', 'true_strike', 'vicious_mockery'],
     spells: [
-      'bane', 'charm_person', 'dissonant_whispers', 'faerie_fire', 'feather_fall',
+      'bane', 'dissonant_whispers', 'faerie_fire',
       'healing_word', 'cure_wounds', 'heroism', 'sleep', 'tashas_laughter',
-      'blindness_deafness', 'cloud_of_daggers', 'crown_of_madness', 'enhance_ability', 'heat_metal',
+      'blindness_deafness', 'cloud_of_daggers', 'crown_of_madness', 'heat_metal',
       'hold_person', 'invisibility', 'lesser_restoration', 'see_invisibility', 'shatter', 'silence',
       'dispel_magic', 'fear', 'hypnotic_pattern', 'stinking_cloud'
     ]
@@ -43,8 +43,8 @@ export const ROSTER_WHITELIST = Object.freeze({
     cantrips: ['resistance', 'sacred_flame', 'spare_the_dying'],
     spells: [
       'bane', 'bless', 'cure_wounds', 'guiding_bolt', 'healing_word', 'inflict_wounds', 'sanctuary', 'shield_of_faith',
-      'aid', 'blindness_deafness', 'gentle_repose', 'hold_person', 'lesser_restoration',
-      'prayer_of_healing', 'protection_from_poison', 'silence', 'spiritual_weapon', 'warding_bond',
+      'aid', 'blindness_deafness', 'hold_person', 'lesser_restoration',
+      'protection_from_poison', 'silence', 'spiritual_weapon', 'warding_bond',
       'animate_dead', 'beacon_of_hope', 'bestow_curse', 'dispel_magic', 'mass_healing_word',
       'protection_from_energy', 'remove_curse', 'revivify', 'spirit_guardians'
     ]
@@ -53,8 +53,8 @@ export const ROSTER_WHITELIST = Object.freeze({
     subclasses: ['land', 'moon'],
     cantrips: ['poison_spray', 'produce_flame', 'resistance', 'shillelagh', 'thorn_whip'],
     spells: [
-      'cure_wounds', 'entangle', 'faerie_fire', 'fog_cloud', 'healing_word', 'jump', 'longstrider', 'thunderwave',
-      'barkskin', 'enhance_ability', 'flame_blade', 'flaming_sphere', 'gust_of_wind',
+      'cure_wounds', 'entangle', 'faerie_fire', 'fog_cloud', 'healing_word', 'longstrider', 'thunderwave',
+      'barkskin', 'flame_blade', 'flaming_sphere', 'gust_of_wind',
       'heat_metal', 'hold_person', 'lesser_restoration', 'moonbeam', 'spike_growth',
       'call_lightning', 'conjure_animals', 'dispel_magic', 'protection_from_energy', 'sleet_storm', 'wind_wall'
     ]
@@ -84,8 +84,8 @@ export const ROSTER_WHITELIST = Object.freeze({
     subclasses: ['hunter', 'beast_master'],
     cantrips: [],
     spells: [
-      'cure_wounds', 'detect_magic', 'ensnaring_strike', 'fog_cloud',
-      'hail_of_thorns', 'hunters_mark', 'jump', 'longstrider',
+      'cure_wounds', 'ensnaring_strike', 'fog_cloud',
+      'hail_of_thorns', 'hunters_mark', 'longstrider',
       'barkskin', 'lesser_restoration', 'protection_from_poison', 'silence', 'spike_growth'
     ],
     beastCompanionCount: 8
@@ -102,12 +102,12 @@ export const ROSTER_WHITELIST = Object.freeze({
       'poison_spray', 'ray_of_frost', 'shocking_grasp', 'true_strike'
     ],
     spells: [
-      'burning_hands', 'charm_person', 'chromatic_orb', 'color_spray', 'expeditious_retreat',
-      'fog_cloud', 'jump', 'mage_armor', 'magic_missile', 'ray_of_sickness',
+      'burning_hands', 'chromatic_orb', 'color_spray', 'expeditious_retreat',
+      'fog_cloud', 'mage_armor', 'magic_missile', 'ray_of_sickness',
       'shield', 'sleep', 'thunderwave', 'witch_bolt',
       'blindness_deafness', 'blur', 'cloud_of_daggers', 'crown_of_madness', 'darkness',
-      'enhance_ability', 'enlarge_reduce', 'gust_of_wind', 'hold_person', 'invisibility',
-      'levitate', 'mirror_image', 'misty_step', 'phantasmal_force', 'scorching_ray',
+      'enlarge_reduce', 'gust_of_wind', 'hold_person', 'invisibility',
+      'mirror_image', 'misty_step', 'phantasmal_force', 'scorching_ray',
       'see_invisibility', 'shatter', 'web',
       'blink', 'counterspell', 'dispel_magic', 'fear', 'fireball', 'fly', 'haste',
       'hypnotic_pattern', 'lightning_bolt', 'protection_from_energy', 'sleet_storm', 'slow', 'stinking_cloud'
@@ -118,7 +118,7 @@ export const ROSTER_WHITELIST = Object.freeze({
     subclasses: ['archfey', 'fiend'],
     cantrips: ['blade_ward', 'chill_touch', 'eldritch_blast', 'poison_spray', 'true_strike'],
     spells: [
-      'armor_of_agathys', 'arms_of_hadar', 'charm_person', 'expeditious_retreat',
+      'armor_of_agathys', 'arms_of_hadar', 'expeditious_retreat',
       'hellish_rebuke', 'hex', 'witch_bolt',
       'cloud_of_daggers', 'crown_of_madness', 'darkness', 'hold_person', 'invisibility',
       'mirror_image', 'misty_step', 'ray_of_enfeeblement', 'shatter',
@@ -133,12 +133,12 @@ export const ROSTER_WHITELIST = Object.freeze({
       'poison_spray', 'ray_of_frost', 'shocking_grasp', 'true_strike'
     ],
     spells: [
-      'burning_hands', 'charm_person', 'chromatic_orb', 'color_spray', 'expeditious_retreat',
-      'find_familiar', 'fog_cloud', 'grease', 'jump', 'longstrider', 'mage_armor', 'magic_missile',
+      'burning_hands', 'chromatic_orb', 'color_spray', 'expeditious_retreat',
+      'find_familiar', 'fog_cloud', 'grease', 'longstrider', 'mage_armor', 'magic_missile',
       'ray_of_sickness', 'shield', 'sleep', 'tashas_laughter', 'thunderwave', 'witch_bolt',
       'blindness_deafness', 'blur', 'cloud_of_daggers', 'crown_of_madness', 'darkness',
       'enlarge_reduce', 'flaming_sphere', 'gust_of_wind', 'hold_person', 'invisibility',
-      'levitate', 'magic_weapon', 'melf_acid_arrow', 'mirror_image', 'misty_step',
+      'magic_weapon', 'melf_acid_arrow', 'mirror_image', 'misty_step',
       'phantasmal_force', 'ray_of_enfeeblement', 'scorching_ray', 'see_invisibility', 'shatter', 'web',
       'animate_dead', 'bestow_curse', 'blink', 'counterspell', 'dispel_magic', 'fear', 'fireball',
       'fly', 'haste', 'lightning_bolt', 'protection_from_energy', 'sleet_storm', 'slow', 'stinking_cloud', 'vampiric_touch'
@@ -161,20 +161,28 @@ const FORBIDDEN_SKILL_IDS = new Set([
   'wl_inv_beast_speech', 'wl_inv_beast_eyes', 'wl_inv_eldritch_sight',
   'wl_inv_eyes_of_the_rune_keeper', 'wl_inv_gaze_of_two_minds',
   'wl_inv_beguiling_influence', 'wl_inv_one_with_shadows',
-  // 全職業皆移除之非戰鬥／儀式法術
-  'dancing_lights', 'friends', 'mending', 'message', 'minor_illusion', 'prestidigitation',
-  'guidance', 'thaumaturgy', 'druidcraft', 'comprehend_languages', 'disguise_self',
-  'identify', 'illusory_script', 'silent_image', 'unseen_servant', 'command',
-  'create_or_destroy_water', 'detect_evil_and_good', 'detect_poison_and_disease',
-  'protection_from_evil_and_good', 'purify_food_and_drink', 'goodberry', 'alarm',
-  'floating_disk', 'animal_messenger', 'calm_emotions', 'detect_thoughts', 'enthrall',
-  'knock', 'locate_animals_or_plants', 'locate_object', 'magic_mouth', 'suggestion',
-  'zone_of_truth', 'augury', 'continual_flame', 'find_traps', 'beast_sense', 'darkvision',
-  'pass_without_trace', 'find_steed', 'cordon_of_arrows', 'alter_self', 'arcane_lock',
-  'nystuls_magic_aura', 'rope_trick', 'spider_climb', 'clairvoyance', 'feign_death', 'glyph_of_warding',
-  'tiny_hut', 'major_image', 'nondetection', 'sending', 'speak_with_dead',
-  'speak_with_plants', 'tongues', 'create_food_and_water', 'magic_circle',
-  'meld_into_stone', 'water_walk', 'water_breathing', 'gaseous_form', 'phantom_steed'
+  // 全職業皆移除之非戰鬥／低戰棋價值法術（保留 see_invisibility、fly、mage_hand_legerdemain）
+  // 戲法
+  'friends', 'message', 'thaumaturgy', 'prestidigitation', 'druidcraft',
+  'light', 'dancing_lights', 'mending', 'mage_hand', 'minor_illusion', 'guidance',
+  // 1 環
+  'charm_person', 'speak_with_animals', 'animal_friendship', 'alarm', 'comprehend_languages',
+  'detect_evil_and_good', 'detect_magic', 'detect_poison_and_disease', 'disguise_self',
+  'identify', 'illusory_script', 'purify_food_and_drink', 'create_or_destroy_water',
+  'floating_disk', 'tensers_floating_disk', 'unseen_servant', 'feather_fall', 'jump',
+  'silent_image', 'goodberry', 'command', 'protection_from_evil_and_good',
+  // 2 環
+  'calm_emotions', 'suggestion', 'detect_thoughts', 'zone_of_truth', 'enthrall',
+  'animal_messenger', 'arcane_lock', 'knock', 'continual_flame', 'darkvision',
+  'find_traps', 'locate_object', 'locate_animals_or_plants', 'magic_mouth',
+  'nystuls_magic_aura', 'rope_trick', 'gentle_repose', 'beast_sense', 'spider_climb',
+  'alter_self', 'levitate', 'enhance_ability', 'pass_without_trace',
+  'augury', 'find_steed', 'cordon_of_arrows', 'prayer_of_healing',
+  // 3 環
+  'tongues', 'speak_with_dead', 'speak_with_plants', 'sending', 'feign_death',
+  'clairvoyance', 'create_food_and_water', 'tiny_hut', 'leomunds_tiny_hut', 'daylight',
+  'nondetection', 'meld_into_stone', 'phantom_steed', 'water_walk', 'water_breathing',
+  'glyph_of_warding', 'gaseous_form', 'major_image', 'plant_growth', 'magic_circle'
 ]);
 
 const EXPECTED_THROWN_WEAPONS = [
@@ -352,7 +360,7 @@ export function runRosterDiagnostics() {
     }
   });
 
-  // 5. 驗證詭術師僅能學習惑控與幻術學派之環階法術
+  // 5. 驗證詭術師僅能學習惑控與幻術學派之環階法術，且保留專屬法師之手巧技
   const atOptions = getClassSkillOptions('rogue', 'arcane_trickster', [], [], []);
   atOptions
     .filter(sk => (sk.spellLevel || 0) >= 1 && !sk.isCoreFeature)
@@ -361,6 +369,48 @@ export function runRosterDiagnostics() {
         errors.push(`[詭術師學派越權] 詭術師可選法術包含非惑控/幻術學派：「${sk.id}」(${sk.school})。`);
       }
     });
+  if (!atOptions.some(sk => sk.id === 'mage_hand_legerdemain')) {
+    errors.push('[詭術師核心遺漏] rogue/arcane_trickster 缺少必留職業能力「mage_hand_legerdemain」。');
+  }
+
+  // 6. 驗證高等精靈戲法池、領域／宗主／大地結社地形法術無無效 ID 或黑名單殘留
+  HIGH_ELF_CANTRIP_IDS.forEach(id => {
+    if (!SKILLS_DB[id]) errors.push(`[HIGH_ELF_CANTRIP_IDS] 參照了不存在於 SKILLS_DB 的 ID：「${id}」。`);
+    if (FORBIDDEN_SKILL_IDS.has(id)) errors.push(`[HIGH_ELF_CANTRIP_IDS] 包含黑名單戲法：「${id}」。`);
+  });
+  Object.entries(CLASS_SKILL_POOLS).forEach(([classId, pool]) => {
+    const checkNestedIds = (label, mapObj) => {
+      Object.entries(mapObj || {}).forEach(([subKey, ids]) => {
+        (ids || []).forEach(id => {
+          if (!SKILLS_DB[id]) errors.push(`[${classId}.${label}.${subKey}] 參照了不存在於 SKILLS_DB 的 ID：「${id}」。`);
+          if (FORBIDDEN_SKILL_IDS.has(id)) errors.push(`[${classId}.${label}.${subKey}] 包含黑名單法術：「${id}」。`);
+        });
+      });
+    };
+    checkNestedIds('domainSpellIds', pool.domainSpellIds);
+    checkNestedIds('patronSpellIds', pool.patronSpellIds);
+    (pool.levelUpIds || []).forEach(id => {
+      if (!SKILLS_DB[id]) errors.push(`[${classId}.levelUpIds] 參照了不存在於 SKILLS_DB 的 ID：「${id}」。`);
+      if (FORBIDDEN_SKILL_IDS.has(id)) errors.push(`[${classId}.levelUpIds] 包含黑名單法術：「${id}」。`);
+    });
+  });
+  (CLASS_SKILL_POOLS.druid.subclassChoiceIds?.land || []).forEach(terrainKey => {
+    const terrain = SKILLS_DB[terrainKey];
+    (terrain?.spells || []).forEach(id => {
+      if (!SKILLS_DB[id]) errors.push(`[druid.land.${terrainKey}] 參照了不存在於 SKILLS_DB 的 ID：「${id}」。`);
+      if (FORBIDDEN_SKILL_IDS.has(id)) errors.push(`[druid.land.${terrainKey}] 包含黑名單法術：「${id}」。`);
+    });
+  });
+
+  // 7. 驗證必留項目（see_invisibility、fly、mage_hand_legerdemain）完好存在
+  ['see_invisibility', 'fly', 'mage_hand_legerdemain'].forEach(requiredId => {
+    if (!SKILLS_DB[requiredId]) {
+      errors.push(`[必留項目遺漏] SKILLS_DB 缺少必留項目：「${requiredId}」。`);
+    }
+    if (FORBIDDEN_SKILL_IDS.has(requiredId)) {
+      errors.push(`[必留項目誤入黑名單] FORBIDDEN_SKILL_IDS 不得包含：「${requiredId}」。`);
+    }
+  });
 
   return {
     ok: errors.length === 0,

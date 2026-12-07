@@ -56,7 +56,7 @@ export const CLASS_SUBCLASSES = {
   ],
   rogue: [
     subclass('thief', '竊賊', 'Lv.3 快手（附贈動作快速使用藥水與物件）與飛簷走壁（攀爬無額外消耗、跳躍與機動 +1 格）。'),
-    subclass('arcane_trickster', '詭術師', 'Lv.3 智力施法（必備《法師之手》＋自選 2 個法師戲法與 3 個 1 環法術，嚴格限定惑控／幻術學派）與法師之手巧技（附贈隱形干擾賦予優勢）。')
+    subclass('arcane_trickster', '詭術師', 'Lv.3 智力施法（保留專屬《法師之手巧技》＋自選 2 個保留法師戲法與 3 個保留 1 環法術，嚴格限定惑控／幻術學派）與法師之手巧技（附贈隱形干擾賦予優勢）。')
   ],
   sorcerer: [
     subclass('draconic', '龍族血脈', 'Lv.1 龍族先祖（選擇龍類與元素屬性）與龍族強韌（每術士等級最大 HP +1；未穿護甲時基礎 AC = 13 + 敏捷調整值）。'),
@@ -498,7 +498,7 @@ export function getSubclassSpellValidation(classId, subclassId, spellSkills, spe
     const label = classId === 'fighter' && subclassId === 'eldritch_knight'
       ? '奧法騎士'
       : classId === 'rogue' && subclassId === 'arcane_trickster'
-        ? '詭術師（除必備法師之手外）'
+        ? '詭術師（除專屬法師之手巧技外）'
         : classId === 'druid' && subclassId === 'land'
           ? '大地結社德魯伊'
           : { wizard: '法師', sorcerer: '術士', warlock: '邪術師', bard: '吟遊詩人', cleric: '牧師', druid: '德魯伊' }[classId] || '此職業';

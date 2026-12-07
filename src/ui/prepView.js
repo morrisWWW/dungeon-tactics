@@ -529,7 +529,7 @@ export function selectSubclassForHero(heroId, subclassId) {
   }
   if (classId === 'rogue' && subclassId === 'arcane_trickster' &&
     !nextSkills.some(id => isSpellSkill(validOptions.find(s => s.id === id)))) {
-    ['fire_bolt', 'ray_of_frost', 'charm_person', 'sleep', 'color_spray'].forEach(id => {
+    ['fire_bolt', 'ray_of_frost', 'tashas_laughter', 'sleep', 'color_spray'].forEach(id => {
       if (validSkillIds.has(id) && !nextSkills.includes(id)) nextSkills.push(id);
     });
   }

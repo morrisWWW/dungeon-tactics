@@ -644,7 +644,7 @@ export function isQuickenedSpellCast(unit, skill) {
     (unit.resourcePool?.current || 0) >= 2;
 }
 
-const NO_VERBAL_SPELLS = new Set(['hypnotic_pattern', 'true_strike', 'counterspell', 'minor_illusion']);
+const NO_VERBAL_SPELLS = new Set(['hypnotic_pattern', 'true_strike', 'counterspell']);
 
 function isUnitEthereal(unit) {
   return Boolean(unit?.statuses?.some(s => s.ethereal));
@@ -8559,7 +8559,7 @@ export async function applySavingEffectOnTarget(caster, target, skill, coverBonu
   }
   const isMagicalSave = Boolean(skill.isSpell || skill.spellLevel || skill.isCantrip || skill.spellSchool);
   const statusPreview = skill.applyStatusOnFail || skill.applyStatus;
-  const isCharmSave = Boolean(statusPreview?.charmed || statusPreview?.id === 'charmed' || skill.id === 'charm_person');
+  const isCharmSave = Boolean(statusPreview?.charmed || statusPreview?.id === 'charmed');
   const isFearSave = Boolean(statusPreview?.frightened || ['fear', 'frightened'].includes(statusPreview?.id));
   const isPoisonSave = Boolean(skill.isPoisonSave || skill.dmgType === '毒素' || statusPreview?.poisoned || statusPreview?.id === 'poisoned');
   const hasSaveAdvantage = Boolean(tidesAdv) ||

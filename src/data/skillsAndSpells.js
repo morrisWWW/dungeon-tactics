@@ -110,12 +110,6 @@ const rawEntries = [
     dice: { count: 1, sides: 10, dmgType: '火焰' }, cantripScaling: true, duration: 0, durationText: '即時',
     desc: '【塑能戲法 · 射程 120 呎】遠程法術攻擊，命中造成 1d10（Lv.5 升為 2d10）火焰傷害。'
   }),
-  defineEntry('light', {
-    name: '光亮術 (Light)', icon: 'fa-sun', school: 'evocation', level: 0, isCantrip: true, isSpell: true,
-    actionType: 'action', type: 'buff', range: 1, targetSelfOrAlly: true, duration: 99, durationText: '整場戰鬥 (1 小時)',
-    applyStatus: { id: 'light_aura', name: '光亮術 (照明)', duration: 99 },
-    desc: '【塑能戲法 · 觸碰 · 光明領域贈予】散發 20 呎強光與 20 呎微光，驅散周遭非魔法黑暗。'
-  }),
   defineEntry('mage_hand_legerdemain', {
     name: '法師之手巧技 (Mage Hand Legerdemain)', icon: 'fa-hand-sparkles', school: 'conjuration', level: 0, isCantrip: true, isSpell: true,
     actionType: 'bonus', type: 'mage_hand_legerdemain', range: 6, duration: 10, durationText: '附贈動作 · 30 呎隱形巧技干擾',
@@ -193,13 +187,6 @@ const rawEntries = [
   /* =====================================================================
      二、保留 1 環法術（1st-Level Spells · level: 1）
      ===================================================================== */
-  defineEntry('animal_friendship', {
-    name: '化獸為友 (Animal Friendship)', icon: 'fa-paw', school: 'enchantment', level: 1,
-    actionType: 'action', type: 'save_status', range: 6, saveStat: 'wis', saveDc: 13, targetCreatureType: 'beast',
-    duration: 99, durationText: '整場戰鬥（自然領域）',
-    applyStatus: { id: 'charmed', name: '魅惑 (化獸為友)', duration: 99, charmed: true, endsOnDamage: true },
-    desc: '【1 環惑控 · 射程 30 呎 · 自然領域法術】野獸感知豁免失敗則被魅惑，受傷時終止。'
-  }),
   defineEntry('armor_of_agathys', {
     name: '艾嘉西斯之鎧 (Armor of Agathys)', icon: 'fa-icicles', school: 'abjuration', level: 1,
     actionType: 'action', type: 'armor_of_agathys', range: 0, targetSelfOnly: true, duration: 99, durationText: '整場戰鬥 (1 小時)',
@@ -232,13 +219,6 @@ const rawEntries = [
     dice: { count: 3, sides: 6, dmgType: '火焰' }, duration: 0, durationText: '即時 · 15 呎錐形',
     desc: '【1 環塑能 · 自身 15 呎錐形】錐形內生物進行敏捷豁免，失敗受 3d6 火焰傷害，成功減半。'
   }),
-  defineEntry('charm_person', {
-    name: '魅惑類人 (Charm Person)', icon: 'fa-heart', school: 'enchantment', level: 1,
-    actionType: 'action', type: 'save_status', range: 6, saveStat: 'wis', saveDc: 13, targetCreatureType: 'humanoid',
-    duration: 99, durationText: '整場戰鬥 (1 小時)',
-    applyStatus: { id: 'charmed', name: '魅惑', duration: 99, charmed: true },
-    desc: '【1 環惑控 · 射程 30 呎 · 類人生物】類人生物感知豁免失敗則被魅惑，無法以你為有害目標。'
-  }),
   defineEntry('chromatic_orb', {
     name: '繁彩球 (Chromatic Orb)', icon: 'fa-gem', school: 'evocation', level: 1, isRangedSpell: true, isSpellAttack: true,
     actionType: 'action', type: 'attack', range: 18, atkMod: 5, dice: { count: 3, sides: 8, dmgType: '火焰' },
@@ -263,12 +243,6 @@ const rawEntries = [
     name: '治療傷勢 (Cure Wounds)', icon: 'fa-hand-holding-medical', school: 'evocation', level: 1,
     actionType: 'action', type: 'heal', range: 1, dice: { count: 1, sides: 8, dmgType: '治療' }, healMod: 3, duration: 0, durationText: '即時治療',
     desc: '【1 環塑能 · 觸碰】觸碰一名友軍恢復 1d8 + 施法屬性調整值 HP（生命領域額外 +3 HP）。'
-  }),
-  defineEntry('detect_magic', {
-    name: '偵測魔法 (Detect Magic)', icon: 'fa-eye', school: 'divination', level: 1, concentration: true,
-    actionType: 'action', type: 'buff', range: 0, targetSelfOnly: true, duration: 99, durationText: '專注 · 10 分鐘',
-    applyStatus: { id: 'detect_magic', name: '偵測魔法 (感知 30 呎魔力)', duration: 99, seeInvisibility: true },
-    desc: '【1 環預言 · 專注 · 10 分鐘】感知 30 呎內魔法靈光與法術學派，協助識破魔法隱藏或陷阱。'
   }),
   defineEntry('dissonant_whispers', {
     name: '不諧低語 (Dissonant Whispers)', icon: 'fa-ear-listen', school: 'enchantment', level: 1,
@@ -308,12 +282,6 @@ const rawEntries = [
     duration: 10, durationText: '專注 · 10 輪',
     applyStatus: { id: 'faerie_fire', name: '妖火標記 (受攻優勢)', duration: 10, incomingAdvantage: true, revealsInvisibility: true },
     desc: '【1 環塑能 · 射程 60 呎 · 20 呎方形 · 專注】範圍內生物敏捷豁免失敗則泛起微光、失去隱形且承受攻擊優勢。'
-  }),
-  defineEntry('feather_fall', {
-    name: '羽落術 (Feather Fall)', icon: 'fa-feather', school: 'transmutation', level: 1,
-    actionType: 'bonus', type: 'buff', range: 12, targetSelfOrAlly: true, duration: 10, durationText: '10 輪',
-    applyStatus: { id: 'feather_fall', name: '羽落術 (緩降免疫墜落)', duration: 10 },
-    desc: '【1 環變化 · 射程 60 呎】使友軍獲得緩降保護，免疫墜落傷害。'
   }),
   defineEntry('find_familiar', {
     name: '尋獲魔寵 (Find Familiar)', icon: 'fa-feather', school: 'conjuration', level: 1,
@@ -382,12 +350,6 @@ const rawEntries = [
     duration: 0, durationText: '即時',
     desc: '【1 環死靈 · 觸碰】近程法術攻擊，命中造成 3d10 暗蝕傷害。'
   }),
-  defineEntry('jump', {
-    name: '跳躍術 (Jump)', icon: 'fa-arrow-up-long', school: 'transmutation', level: 1,
-    actionType: 'action', type: 'buff', range: 1, targetSelfOrAlly: true, duration: 10, durationText: '10 輪',
-    applyStatus: { id: 'jump', name: '跳躍術 (機動+1格)', duration: 10, moveBonus: 1 },
-    desc: '【1 環變化 · 觸碰 · 10 輪】跳躍距離變為三倍（戰棋中提供 +1 格機動移動力）。'
-  }),
   defineEntry('longstrider', {
     name: '大步奔行 (Longstrider)', icon: 'fa-person-walking', school: 'transmutation', level: 1,
     actionType: 'action', type: 'buff', range: 1, targetSelfOrAlly: true, duration: 99, durationText: '整場戰鬥 (1 小時)',
@@ -445,12 +407,6 @@ const rawEntries = [
     duration: 10, durationText: '5d8 HP 池 · 沉睡 10 輪（受傷甦醒）',
     applyStatus: { id: 'sleep', name: '沉睡', duration: 10, unconscious: true, incapacitated: true, prone: true, rooted: true, endsOnDamage: true },
     desc: '【1 環惑控 · 射程 90 呎 · 20 呎半徑 · 無豁免】擲 5d8 決定可影響的生命值總量，依當前 HP 由低至高依序催眠範圍內生物（無視不死生物與免疫魅惑者；受傷害立即甦醒）。'
-  }),
-  defineEntry('speak_with_animals', {
-    name: '動物交談 (Speak with Animals)', icon: 'fa-comments', school: 'divination', level: 1,
-    actionType: 'action', type: 'buff', range: 0, targetSelfOnly: true, duration: 99, durationText: '整場戰鬥（自然領域）',
-    applyStatus: { id: 'speak_animals', name: '動物交談', duration: 99 },
-    desc: '【1 環預言 · 自然領域法術】可與野獸溝通理解。'
   }),
   defineEntry('tashas_laughter', {
     name: '塔莎狂笑術 (Tasha\'s Hideous Laughter)', icon: 'fa-face-laugh-squint', school: 'enchantment', level: 1, concentration: true,
@@ -542,12 +498,6 @@ const rawEntries = [
     applyStatus: { id: 'darkness', name: '黑暗遮蔽', duration: 2, blinded: true },
     desc: '【2 環塑能 · 射程 60 呎 · 15 呎半徑 · 專注】創造魔法黑暗區域，區域內生物視為目盲。'
   }),
-  defineEntry('enhance_ability', {
-    name: '強化屬性 (Enhance Ability)', icon: 'fa-wand-magic-sparkles', school: 'transmutation', level: 2, concentration: true,
-    actionType: 'action', type: 'buff', range: 1, targetSelfOrAlly: true, duration: 99, durationText: '專注 · 整場戰鬥',
-    applyStatus: { id: 'enhance_ability', name: '強化屬性 (祝福+暫時HP)', duration: 99, blessDice: true, tempHp: 7 },
-    desc: '【2 環變化 · 觸碰 · 專注】強化目標屬性檢定並賦予 7 點（2d6 均值）暫時生命值。'
-  }),
   defineEntry('enlarge_reduce', {
     name: '放大／縮小術 (Enlarge/Reduce)', icon: 'fa-up-down', school: 'transmutation', level: 2, concentration: true,
     actionType: 'action', type: 'buff', range: 6, targetSelfOrAlly: true, duration: 10, durationText: '專注 · 10 輪',
@@ -566,12 +516,6 @@ const rawEntries = [
     actionType: 'action', type: 'flaming_sphere', range: 12, aoeShape: null, saveStat: 'dex', saveDc: 13, halfOnSave: true,
     dice: { count: 2, sides: 6, dmgType: '火焰' }, persistentZone: 'flaming_sphere', zoneDuration: 10, duration: 10, durationText: '專注 · 10 輪（附贈動作衝撞）',
     desc: '【2 環咒法 · 射程 60 呎 · 無人空地 · 專注 · 10 輪】召喚一顆佔據 1 格的熾焰法球。任何生物在火球 1 格（5 呎）內結束回合時須過敏捷豁免（失敗受 2d6 火焰傷，成功減半）；施法當下與後續每回合可用附贈動作驅動火球移動最多 6 格並撞擊相鄰目標觸發 2d6 火焰敏豁。'
-  }),
-  defineEntry('gentle_repose', {
-    name: '死靈燕息 (Gentle Repose)', icon: 'fa-cross', school: 'necromancy', level: 2,
-    actionType: 'action', type: 'buff', range: 1, targetSelfOrAlly: true, duration: 99, durationText: '整場戰鬥',
-    applyStatus: { id: 'gentle_repose', name: '死靈燕息 (抗暗蝕)', duration: 99, necroticResist: true },
-    desc: '【2 環死靈 · 觸碰】保護目標靈軀免於腐化並賦予暗蝕保護。'
   }),
   defineEntry('gust_of_wind', {
     name: '造風術 (Gust of Wind)', icon: 'fa-wind', school: 'evocation', level: 2, concentration: true,
@@ -603,12 +547,6 @@ const rawEntries = [
     name: '次級復原術 (Lesser Restoration)', icon: 'fa-sparkles', school: 'abjuration', level: 2,
     actionType: 'action', type: 'lesser_restoration', range: 1, targetSelfOrAlly: true, duration: 0, durationText: '即時淨化',
     desc: '【2 環防護 · 觸碰】立即終止友軍身上的目盲、耳聾、麻痺或中毒狀態。'
-  }),
-  defineEntry('levitate', {
-    name: '浮空術 (Levitate)', icon: 'fa-feather', school: 'transmutation', level: 2, concentration: true,
-    actionType: 'action', type: 'buff', range: 12, targetSelfOrEnemy: true, duration: 99, durationText: '專注 · 10 分鐘',
-    applyStatus: { id: 'levitate', name: '浮空 (離地 10 呎)', duration: 99, elevation: 10 },
-    desc: '【2 環變化 · 射程 60 呎 · 專注】使目標升空離地 10 呎，無法作出或承受 5 呎近戰攻擊。'
   }),
   defineEntry('magic_weapon', {
     name: '魔化武器 (Magic Weapon)', icon: 'fa-wand-sparkles', school: 'transmutation', level: 2, concentration: true,
@@ -645,12 +583,6 @@ const rawEntries = [
     actionType: 'action', type: 'save_status', range: 12, saveStat: 'int', saveDc: 13, duration: 10, durationText: '專注 · 10 輪',
     applyStatus: { id: 'phantasmal_force', name: '魅影之力 (每輪 1d6 心靈)', duration: 10, incapacitated: true, rooted: true, periodicDamage: { count: 1, sides: 6, type: '心靈' }, repeatSave: 'int' },
     desc: '【2 環幻術 · 射程 60 呎 · 專注】目標智力豁免失敗被幻象牽制並每回合承受 1d6 心靈傷害。'
-  }),
-  defineEntry('prayer_of_healing', {
-    name: '治療禱言 (Prayer of Healing)', icon: 'fa-hands-holding-heart', school: 'evocation', level: 2,
-    actionType: 'action', type: 'mass_heal', range: 6, targetSelfOnly: true, dice: { count: 2, sides: 8, dmgType: '治療' }, healMod: 3,
-    duration: 0, durationText: '即時群體治療',
-    desc: '【2 環塑能 · 射程 30 呎】為 30 呎內友軍恢復 2d8 + 施法屬性調整值 HP（生命領域額外 +4 HP）。'
   }),
   defineEntry('protection_from_poison', {
     name: '防護毒素 (Protection from Poison)', icon: 'fa-flask-vial', school: 'abjuration', level: 2,
@@ -764,12 +696,6 @@ const rawEntries = [
     applyStatus: { id: 'crusaders_mantle', name: '十字軍披風 (+1d4 光耀)', duration: 10, extraWeaponDice: { count: 1, sides: 4, dmgType: '光耀' } },
     desc: '【3 環塑能 · 自身 30 呎光環 · 專注 · 戰爭領域】光環內所有友軍武器攻擊命中額外造成 1d4 光耀傷害。'
   }),
-  defineEntry('daylight', {
-    name: '晝明術 (Daylight)', icon: 'fa-sun', school: 'evocation', level: 3, minLevel: 5,
-    actionType: 'action', type: 'aoe_buff', range: 12, aoeShape: 'radius3', duration: 99, durationText: '整場戰鬥（光明領域／草原）',
-    applyStatus: { id: 'daylight', name: '晝明強光', duration: 99 },
-    desc: '【3 環塑能 · 射程 60 呎】創造強光球體並驅散 3 環以下魔法黑暗。'
-  }),
   defineEntry('dispel_magic', {
     name: '解除魔法 (Dispel Magic)', icon: 'fa-wand-magic-sparkles', school: 'abjuration', level: 3, minLevel: 5,
     actionType: 'action', type: 'dispel_magic', range: 24, targetAny: true, duration: 0, durationText: '即時解除',
@@ -825,12 +751,6 @@ const rawEntries = [
     actionType: 'bonus', type: 'mass_heal', range: 12, targetSelfOnly: true, dice: { count: 1, sides: 4, dmgType: '治療' }, healMod: 3,
     duration: 0, durationText: '即時群體治療',
     desc: '【3 環塑能 · 附贈動作 · 射程 60 呎】為 60 呎內最多 6 名友軍恢復 1d4 + 施法屬性調整值 HP（生命領域額外 +5 HP）。'
-  }),
-  defineEntry('plant_growth', {
-    name: '植物滋長 (Plant Growth)', icon: 'fa-leaf', school: 'transmutation', level: 3, minLevel: 5,
-    actionType: 'action', type: 'aoe_save', range: 30, aoeShape: 'radius20', saveStat: 'str', saveDc: 13,
-    persistentZone: 'entangle', zoneDuration: 10, duration: 10, durationText: '非專注 · 困難地形',
-    desc: '【3 環變化 · 射程 150 呎 · 非專注】區域植物瘋長成為茂密困難地形，大幅拖緩敵軍移動。'
   }),
   defineEntry('protection_from_energy', {
     name: '防護能量 (Protection from Energy)', icon: 'fa-shield', school: 'abjuration', level: 3, minLevel: 5, concentration: true,
@@ -1079,8 +999,8 @@ const rawEntries = [
   defineEntry('dr_land_grassland', {
     name: '大地結社：草原 (Grassland)', icon: 'fa-wind', school: 'feature', level: 0, subclassId: 'land',
     actionType: 'passive', type: 'passive', choiceGroup: 'landTerrain', terrainId: 'grassland',
-    spells: ['invisibility', 'daylight', 'haste'],
-    desc: '【草原地形】Lv.3 永遠準備《隱形術》；Lv.5 永遠準備《晝明術》《加速術》。'
+    spells: ['invisibility', 'haste'],
+    desc: '【草原地形】Lv.3 永遠準備《隱形術》；Lv.5 永遠準備《加速術》。'
   }),
   defineEntry('dr_land_mountain', {
     name: '大地結社：山地 (Mountain)', icon: 'fa-mountain', school: 'feature', level: 0, subclassId: 'land',
@@ -1574,11 +1494,11 @@ export const CLASS_SKILL_POOLS = Object.freeze({
     },
     cantripIds: ['blade_ward', 'true_strike', 'vicious_mockery'],
     spellIds: [
-      // 1 環 (10)
-      'bane', 'charm_person', 'dissonant_whispers', 'faerie_fire', 'feather_fall',
+      // 1 環 (8)
+      'bane', 'dissonant_whispers', 'faerie_fire',
       'healing_word', 'cure_wounds', 'heroism', 'sleep', 'tashas_laughter',
-      // 2 環 (11)
-      'blindness_deafness', 'cloud_of_daggers', 'crown_of_madness', 'enhance_ability', 'heat_metal',
+      // 2 環 (10)
+      'blindness_deafness', 'cloud_of_daggers', 'crown_of_madness', 'heat_metal',
       'hold_person', 'invisibility', 'lesser_restoration', 'see_invisibility', 'shatter', 'silence',
       // 3 環 (4)
       'dispel_magic', 'fear', 'hypnotic_pattern', 'stinking_cloud'
@@ -1596,8 +1516,8 @@ export const CLASS_SKILL_POOLS = Object.freeze({
     },
     domainSpellIds: {
       life: ['bless', 'cure_wounds', 'lesser_restoration', 'spiritual_weapon', 'beacon_of_hope', 'revivify'],
-      light: ['light', 'burning_hands', 'faerie_fire', 'flaming_sphere', 'scorching_ray', 'daylight', 'fireball'],
-      nature: ['animal_friendship', 'speak_with_animals', 'barkskin', 'spike_growth', 'plant_growth', 'wind_wall'],
+      light: ['burning_hands', 'faerie_fire', 'flaming_sphere', 'scorching_ray', 'fireball'],
+      nature: ['barkskin', 'spike_growth', 'wind_wall'],
       tempest: ['fog_cloud', 'thunderwave', 'gust_of_wind', 'shatter', 'call_lightning', 'sleet_storm'],
       war: ['divine_favor', 'shield_of_faith', 'magic_weapon', 'spiritual_weapon', 'crusaders_mantle', 'spirit_guardians']
     },
@@ -1606,9 +1526,9 @@ export const CLASS_SKILL_POOLS = Object.freeze({
     spellIds: [
       // 1 環 (8)
       'bane', 'bless', 'cure_wounds', 'guiding_bolt', 'healing_word', 'inflict_wounds', 'sanctuary', 'shield_of_faith',
-      // 2 環 (10)
-      'aid', 'blindness_deafness', 'gentle_repose', 'hold_person', 'lesser_restoration',
-      'prayer_of_healing', 'protection_from_poison', 'silence', 'spiritual_weapon', 'warding_bond',
+      // 2 環 (8)
+      'aid', 'blindness_deafness', 'hold_person', 'lesser_restoration',
+      'protection_from_poison', 'silence', 'spiritual_weapon', 'warding_bond',
       // 3 環 (9)
       'animate_dead', 'beacon_of_hope', 'bestow_curse', 'dispel_magic', 'mass_healing_word',
       'protection_from_energy', 'remove_curse', 'revivify', 'spirit_guardians'
@@ -1629,10 +1549,10 @@ export const CLASS_SKILL_POOLS = Object.freeze({
     },
     cantripIds: ['poison_spray', 'produce_flame', 'resistance', 'shillelagh', 'thorn_whip'],
     spellIds: [
-      // 1 環 (8)
-      'cure_wounds', 'entangle', 'faerie_fire', 'fog_cloud', 'healing_word', 'jump', 'longstrider', 'thunderwave',
-      // 2 環 (10)
-      'barkskin', 'enhance_ability', 'flame_blade', 'flaming_sphere', 'gust_of_wind',
+      // 1 環 (7)
+      'cure_wounds', 'entangle', 'faerie_fire', 'fog_cloud', 'healing_word', 'longstrider', 'thunderwave',
+      // 2 環 (9)
+      'barkskin', 'flame_blade', 'flaming_sphere', 'gust_of_wind',
       'heat_metal', 'hold_person', 'lesser_restoration', 'moonbeam', 'spike_growth',
       // 3 環 (6)
       'call_lightning', 'conjure_animals', 'dispel_magic', 'protection_from_energy', 'sleet_storm', 'wind_wall'
@@ -1708,9 +1628,9 @@ export const CLASS_SKILL_POOLS = Object.freeze({
     },
     cantripIds: [],
     spellIds: [
-      // 1 環 (8)
-      'cure_wounds', 'detect_magic', 'ensnaring_strike', 'fog_cloud',
-      'hail_of_thorns', 'hunters_mark', 'jump', 'longstrider',
+      // 1 環 (6)
+      'cure_wounds', 'ensnaring_strike', 'fog_cloud',
+      'hail_of_thorns', 'hunters_mark', 'longstrider',
       // 2 環 (5 · 半施法者 Lv.5 解鎖)
       'barkskin', 'lesser_restoration', 'protection_from_poison', 'silence', 'spike_growth'
     ],
@@ -1745,14 +1665,14 @@ export const CLASS_SKILL_POOLS = Object.freeze({
       'poison_spray', 'ray_of_frost', 'shocking_grasp', 'true_strike'
     ],
     spellIds: [
-      // 1 環 (14)
-      'burning_hands', 'charm_person', 'chromatic_orb', 'color_spray', 'expeditious_retreat',
-      'fog_cloud', 'jump', 'mage_armor', 'magic_missile', 'ray_of_sickness',
+      // 1 環 (12)
+      'burning_hands', 'chromatic_orb', 'color_spray', 'expeditious_retreat',
+      'fog_cloud', 'mage_armor', 'magic_missile', 'ray_of_sickness',
       'shield', 'sleep', 'thunderwave', 'witch_bolt',
-      // 2 環 (18)
+      // 2 環 (16)
       'blindness_deafness', 'blur', 'cloud_of_daggers', 'crown_of_madness', 'darkness',
-      'enhance_ability', 'enlarge_reduce', 'gust_of_wind', 'hold_person', 'invisibility',
-      'levitate', 'mirror_image', 'misty_step', 'phantasmal_force', 'scorching_ray',
+      'enlarge_reduce', 'gust_of_wind', 'hold_person', 'invisibility',
+      'mirror_image', 'misty_step', 'phantasmal_force', 'scorching_ray',
       'see_invisibility', 'shatter', 'web',
       // 3 環 (13)
       'blink', 'counterspell', 'dispel_magic', 'fear', 'fireball', 'fly', 'haste',
@@ -1780,8 +1700,8 @@ export const CLASS_SKILL_POOLS = Object.freeze({
     },
     cantripIds: ['blade_ward', 'chill_touch', 'eldritch_blast', 'poison_spray', 'true_strike'],
     spellIds: [
-      // 1 環 (7)
-      'armor_of_agathys', 'arms_of_hadar', 'charm_person', 'expeditious_retreat',
+      // 1 環 (6)
+      'armor_of_agathys', 'arms_of_hadar', 'expeditious_retreat',
       'hellish_rebuke', 'hex', 'witch_bolt',
       // 2 環 (9)
       'cloud_of_daggers', 'crown_of_madness', 'darkness', 'hold_person', 'invisibility',
@@ -1804,14 +1724,14 @@ export const CLASS_SKILL_POOLS = Object.freeze({
       'poison_spray', 'ray_of_frost', 'shocking_grasp', 'true_strike'
     ],
     spellIds: [
-      // 1 環 (18)
-      'burning_hands', 'charm_person', 'chromatic_orb', 'color_spray', 'expeditious_retreat',
-      'find_familiar', 'fog_cloud', 'grease', 'jump', 'longstrider', 'mage_armor', 'magic_missile',
+      // 1 環 (16)
+      'burning_hands', 'chromatic_orb', 'color_spray', 'expeditious_retreat',
+      'find_familiar', 'fog_cloud', 'grease', 'longstrider', 'mage_armor', 'magic_missile',
       'ray_of_sickness', 'shield', 'sleep', 'tashas_laughter', 'thunderwave', 'witch_bolt',
-      // 2 環 (21)
+      // 2 環 (20)
       'blindness_deafness', 'blur', 'cloud_of_daggers', 'crown_of_madness', 'darkness',
       'enlarge_reduce', 'flaming_sphere', 'gust_of_wind', 'hold_person', 'invisibility',
-      'levitate', 'magic_weapon', 'melf_acid_arrow', 'mirror_image', 'misty_step',
+      'magic_weapon', 'melf_acid_arrow', 'mirror_image', 'misty_step',
       'phantasmal_force', 'ray_of_enfeeblement', 'scorching_ray', 'see_invisibility', 'shatter', 'web',
       // 3 環 (15)
       'animate_dead', 'bestow_curse', 'blink', 'counterspell', 'dispel_magic', 'fear', 'fireball',
