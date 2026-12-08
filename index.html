@@ -26,18 +26,20 @@
         </div>
       </div>
 
-      <div class="flex items-center gap-2">
-        <button id="btn-sound-toggle" onclick="toggleSound()" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-amber-300 text-xs font-medium flex items-center gap-1.5 transition">
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button id="btn-sound-toggle" onclick="toggleSound()" class="px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-amber-300 text-[11px] sm:text-xs font-medium flex items-center gap-1.5 transition whitespace-nowrap">
           <i id="sound-icon" class="fa-solid fa-volume-high"></i>
           <span class="hidden sm:inline">音效開</span>
         </button>
-        <button onclick="toggleClassCompendiumModal(true)" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-indigo-400/40 text-indigo-200 text-xs font-medium flex items-center gap-1.5 transition">
+        <button onclick="toggleClassCompendiumModal(true)" class="px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-indigo-400/40 text-indigo-200 text-[11px] sm:text-xs font-medium flex items-center gap-1.5 transition whitespace-nowrap">
           <i class="fa-solid fa-scroll"></i>
-          <span>📖 職業成長表</span>
+          <span class="hidden sm:inline">職業成長表</span>
+          <span class="sm:hidden">職業表</span>
         </button>
-        <button onclick="toggleRulesModal(true)" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/35 text-amber-300 text-xs font-medium flex items-center gap-1.5 transition">
+        <button onclick="toggleRulesModal(true)" class="px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/35 text-amber-300 text-[11px] sm:text-xs font-medium flex items-center gap-1.5 transition whitespace-nowrap">
           <i class="fa-solid fa-book-open"></i>
-          <span>5e 規則書</span>
+          <span class="hidden sm:inline">5e 規則書</span>
+          <span class="sm:hidden">規則書</span>
         </button>
       </div>
     </div>
@@ -192,9 +194,14 @@
         <!-- 由 JS 渲染先攻條 -->
       </div>
 
-      <button onclick="returnToPrep()" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-bold shrink-0 transition">
-        <i class="fa-solid fa-rotate-left mr-1"></i>撤退重編
-      </button>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="btn-auto-resolve-toggle" type="button" onclick="toggleAutoResolveSimpleRolls()" title="無可介入反應／至聖斬／偷襲時自動結算擲骰，加快 6v6 戰鬥節奏" class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-bold shrink-0 transition whitespace-nowrap">
+          <i class="fa-solid fa-bolt mr-1"></i>自動結算：關
+        </button>
+        <button onclick="returnToPrep()" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-bold shrink-0 transition whitespace-nowrap">
+          <i class="fa-solid fa-rotate-left mr-1"></i>撤退重編
+        </button>
+      </div>
     </div>
 
     <!-- 頂部橫向通欄：🎲 D20 擲骰與反應結算區 ＋ 最右側「結束本回合」按鈕 -->
@@ -225,7 +232,7 @@
         </div>
 
         <div class="shrink-0 flex items-center justify-end lg:border-l lg:border-slate-800 lg:pl-3">
-          <button id="btn-end-turn" onclick="endCurrentUnitTurn()" class="w-full lg:w-auto px-5 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 text-xs sm:text-sm font-black shadow-lg flex items-center justify-center gap-2 transition active:scale-95 whitespace-nowrap">
+          <button id="btn-end-turn" onclick="requestEndCurrentUnitTurn()" class="w-full lg:w-auto px-5 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 text-xs sm:text-sm font-black shadow-lg flex items-center justify-center gap-2 transition active:scale-95 whitespace-nowrap">
             <span id="end-turn-label">結束本回合</span>
             <i class="fa-solid fa-forward-step"></i>
           </button>
@@ -242,7 +249,10 @@
           <div class="w-full flex flex-col gap-1.5 mb-2">
             <div class="w-full flex items-center justify-between gap-2 text-[11px] text-slate-400 leading-none">
               <span class="font-bold text-slate-300 shrink-0">14×12 六角格</span>
-              <span class="truncate text-right">1 格 = 5 呎 · 六方向等距 (1 格) · 石柱提供掩體 (+2/+5 AC)</span>
+              <span class="truncate text-right hidden sm:inline">1 格 = 5 呎 · 六方向等距 (1 格) · 石柱提供掩體 (+2/+5 AC)</span>
+              <button id="btn-toggle-board-zoom" type="button" onclick="toggleBoardZoom()" class="lg:hidden px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-bold transition whitespace-nowrap">
+                <i class="fa-solid fa-magnifying-glass-plus mr-1"></i>放大 1.5×
+              </button>
             </div>
             <div id="board-hint-container" class="w-full h-12 min-h-[48px] px-2.5 rounded-xl bg-slate-950/75 border border-amber-500/25 flex items-center justify-between gap-2 overflow-hidden">
               <div id="board-hint" class="min-w-0 flex-1 text-amber-300 font-bold text-xs leading-snug line-clamp-2">
@@ -254,8 +264,34 @@
             </div>
           </div>
 
-          <div id="battle-board" class="hex-board w-full max-w-[720px] rounded-xl">
-            <!-- 14×12 Odd-R 六角格由 JS 動態生成 -->
+          <div id="battle-board-scroll" class="w-full overflow-x-auto pb-1">
+            <div id="battle-board" class="hex-board w-full max-w-[720px] mx-auto rounded-xl">
+              <!-- 14×12 Odd-R 六角格由 JS 動態生成 -->
+            </div>
+          </div>
+
+          <!-- 手機版精簡快捷動作列（減少棋盤與技能區來回捲動） -->
+          <div id="mobile-quick-bar" class="lg:hidden w-full mt-2 pt-2 border-t border-slate-800/90 grid grid-cols-5 gap-1.5">
+            <button id="mq-move" type="button" onclick="selectActionMode('move')" class="px-1.5 py-2 rounded-xl bg-slate-900 border border-sky-500/40 text-sky-300 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 active:scale-95 transition">
+              <i class="fa-solid fa-shoe-prints text-xs"></i>
+              <span id="mq-move-label">移動</span>
+            </button>
+            <button id="mq-basic" type="button" onclick="selectActionMode('basic')" class="px-1.5 py-2 rounded-xl bg-slate-900 border border-rose-500/40 text-rose-300 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 active:scale-95 transition disabled:opacity-40">
+              <i class="fa-solid fa-khanda text-xs"></i>
+              <span>普攻</span>
+            </button>
+            <button id="mq-skills" type="button" onclick="scrollToBattleSection('active-unit-card')" class="px-1.5 py-2 rounded-xl bg-slate-900 border border-indigo-500/40 text-indigo-200 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 active:scale-95 transition">
+              <i class="fa-solid fa-wand-sparkles text-xs"></i>
+              <span>技能欄</span>
+            </button>
+            <button id="mq-undo" type="button" onclick="undoPlayerMove()" disabled class="px-1.5 py-2 rounded-xl bg-slate-900 border border-slate-600 text-sky-200 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 active:scale-95 transition disabled:opacity-35">
+              <i class="fa-solid fa-rotate-left text-xs"></i>
+              <span>悔棋</span>
+            </button>
+            <button id="mq-end" type="button" onclick="requestEndCurrentUnitTurn()" class="px-1.5 py-2 rounded-xl bg-slate-800 border border-amber-500/50 text-amber-200 text-[11px] font-black flex flex-col items-center justify-center gap-0.5 active:scale-95 transition">
+              <i class="fa-solid fa-forward-step text-xs"></i>
+              <span id="mq-end-label">結束</span>
+            </button>
           </div>
         </div>
 
@@ -272,7 +308,7 @@
         </div>
 
         <!-- 當前行動角色控制面板 -->
-        <div class="fantasy-panel rounded-2xl p-3 sm:p-4">
+        <div id="active-unit-card" class="fantasy-panel rounded-2xl p-3 sm:p-4">
           <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-800">
             <div class="flex items-center gap-2.5">
               <div id="active-unit-badge" class="w-10 h-10 rounded-xl bg-amber-600 flex items-center justify-center text-white font-bold text-lg shadow">
@@ -309,6 +345,9 @@
               <button id="btn-undo-move" onclick="undoPlayerMove()" disabled class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-600 text-sky-300 text-xs font-bold flex items-center gap-1.5 transition">
                 <i class="fa-solid fa-rotate-left"></i>
                 <span id="undo-move-label">悔棋（限未擲骰行動）</span>
+              </button>
+              <button type="button" onclick="scrollToBattleSection('battle-board-scroll')" class="lg:hidden px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/35 text-amber-200 text-xs font-bold flex items-center gap-1 transition whitespace-nowrap">
+                <i class="fa-solid fa-arrow-up"></i>回棋盤
               </button>
               <span id="turn-step-status" class="text-[11px] text-slate-400 hidden sm:inline"></span>
             </div>

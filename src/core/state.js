@@ -30,6 +30,7 @@ export const battleState = {
   validTargetTiles: [],
   multiSelectState: null,
   lockedAoeTarget: null,
+  lockedMoveTarget: null,
   hoverTile: null,
   inspectedTile: null,
   moveAnchorPos: null,
@@ -37,7 +38,11 @@ export const battleState = {
   undoHistory: [],
   lastUndoDiceRollCount: 0,
   pendingRollResolution: null,
-  lastD20Summary: null
+  lastD20Summary: null,
+  endTurnConfirmArmedUid: null,
+  endTurnConfirmArmedUntil: 0,
+  boardZoomed: false,
+  autoResolveSimpleRolls: typeof window !== 'undefined' && window.localStorage?.getItem('sdt_auto_resolve_rolls') === '1'
 };
 
 /** 順時針六方向立方向量（與 geometry.js 保持一致，避免循環依賴） */

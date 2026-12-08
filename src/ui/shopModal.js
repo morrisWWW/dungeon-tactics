@@ -12,7 +12,7 @@ import { showToast } from './hudView.js';
 import { closeCampaignShopModal, openCampaignShopModal } from './modals.js';
 
 const ACT_SHOP_DESCRIPTIONS = {
-  1: '第 1 幕黑市：主打普通與非普通魔法裝備（45G–110G）、治療藥水與 1 環法術捲軸。',
+  1: '第 1 幕黑市：主打普通與非普通魔法裝備（45G–120G）、治療藥水與 1 環法術捲軸。',
   2: '第 2 幕黑市：提高非普通與稀有裝備比例（95G–180G），新增守護戒指、屬性強化奇物、抗性藥水與 2 環捲軸。',
   3: '第 3 幕黑市：高機率進貨稀有與極稀有神裝（165G–280G），並供應超強治療／英雄氣概／加速藥水與 3 環捲軸！'
 };
@@ -140,7 +140,7 @@ export function renderShopModalContent() {
     <section class="space-y-2">
       <div class="flex items-center justify-between">
         <h3 class="text-xs font-black text-emerald-200"><i class="fa-solid fa-flask mr-1.5"></i>魔法藥水與法術捲軸（固定 3 款）</h3>
-        <span class="text-[10px] text-slate-400">可於戰鬥右側「戰鬥消耗品」或營地使用</span>
+        <span class="text-[10px] text-slate-400">可於戰鬥「隨身道具與通用動作」區或營地使用</span>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
         ${consumablesHtml}

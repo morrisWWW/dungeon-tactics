@@ -51,6 +51,7 @@ let activePendingRollResolver = null;
 export function cancelPendingRollResolution(fallbackValue = false) {
   battleState.pendingRollResolution = null;
   battleState.lockedAoeTarget = null;
+  battleState.lockedMoveTarget = null;
   if (activePendingRollResolver) {
     const resolver = activePendingRollResolver;
     activePendingRollResolver = null;
@@ -2394,7 +2395,57 @@ export function endCurrentUnitTurn() {
   battleState.validTargetTiles = [];
   battleState.multiSelectState = null;
   battleState.lockedAoeTarget = null;
+  battleState.lockedMoveTarget = null;
+  battleState.endTurnConfirmArmedUid = null;
+  battleState.endTurnConfirmArmedUntil = 0;
   advanceTurnIndex();
+}
+
+export function requestEndCurrentUnitTurn() {
+  if (!battleState.active || battleState.isAnimating || battleState.pendingRollResolution) return;
+  const curr = getCurrentUnit();
+  if (!curr || curr.faction !== 'player') return;
+  const now = Date.now();
+  const hasUnusedPrimary = Boolean(
+    curr.hp > 0 &&
+    !isIncapacitated(curr) &&
+    curr.summonType !== 'beast_companion' &&
+    (curr.hasAction || curr.hasHasteAction || (curr.extraAttackPending || 0) > 0)
+  );
+  if (hasUnusedPrimary) {
+    const isArmed = battleState.endTurnConfirmArmedUid === curr.uid && battleState.endTurnConfirmArmedUntil > now;
+    if (!isArmed) {
+      battleState.endTurnConfirmArmedUid = curr.uid;
+      battleState.endTurnConfirmArmedUntil = now + 3500;
+      playSfx('click');
+      showToast(`⚠️ ${curr.name.split(' · ')[0]} 尚有主要動作未用！再按一次「結束本回合」確認跳過。`);
+      renderAllBattleUI();
+      const armedSession = battleState.sessionId;
+      const armedUid = curr.uid;
+      setTimeout(() => {
+        if (battleState.active && battleState.sessionId === armedSession &&
+          battleState.endTurnConfirmArmedUid === armedUid && Date.now() >= battleState.endTurnConfirmArmedUntil) {
+          battleState.endTurnConfirmArmedUid = null;
+          battleState.endTurnConfirmArmedUntil = 0;
+          renderAllBattleUI();
+        }
+      }, 3600);
+      return;
+    }
+  }
+  endCurrentUnitTurn();
+}
+
+export function toggleAutoResolveSimpleRolls() {
+  battleState.autoResolveSimpleRolls = !battleState.autoResolveSimpleRolls;
+  try {
+    window.localStorage?.setItem('sdt_auto_resolve_rolls', battleState.autoResolveSimpleRolls ? '1' : '0');
+  } catch { /* ignore storage restrictions */ }
+  playSfx('click');
+  showToast(battleState.autoResolveSimpleRolls
+    ? '⚡ 已開啟「自動結算無反應擲骰」：無可介入反應時將自動確認，遇到反應／偷襲／至聖斬仍會暫停。'
+    : '🎲 已切回「全手動確認擲骰」：每次攻防擲骰皆暫停等待點擊確認。');
+  renderAllBattleUI();
 }
 
 export function cancelCurrentConcentration() {
@@ -3273,7 +3324,19 @@ export function startBattle() {
           mainWeapon, classId, levelStats, levelBonuses.proficiencyBonus,
           'main', offhandWeapon, Boolean(weaponLoadout.offHand), fighterStyle, level, true
         )
-      : null;
+      : (classId === 'rogue' && (!mainWeapon || !mainWeapon.ranged)
+          ? (() => {
+              const shortbow = STARTING_WEAPONS.find(w => w.id === 'shortbow');
+              if (!shortbow) return null;
+              const bowSpec = createWeaponAttack(
+                shortbow, classId, levelStats, levelBonuses.proficiencyBonus,
+                'main', null, false, fighterStyle, level, false
+              );
+              bowSpec.name = '短弓射擊 (16格)';
+              bowSpec.isBackupRanged = true;
+              return bowSpec;
+            })()
+          : null);
     const offhandAttack = offhandWeapon
       ? createWeaponAttack(
           offhandWeapon, classId, levelStats, levelBonuses.proficiencyBonus,
@@ -3702,6 +3765,9 @@ export function startBattle() {
   battleState.validTargetTiles = [];
   battleState.multiSelectState = null;
   battleState.lockedAoeTarget = null;
+  battleState.lockedMoveTarget = null;
+  battleState.endTurnConfirmArmedUid = null;
+  battleState.endTurnConfirmArmedUntil = 0;
   battleState.undoHistory = [];
   battleState.lastUndoDiceRollCount = getDiceRollCount();
   battleState.hoverTile = null;
@@ -3843,7 +3909,7 @@ export function toggleGreatWeaponMasterMode() {
 
 export function toggleSharpshooterMode() {
   const unit = getCurrentUnit();
-  const hasRangedWeapon = Boolean(unit?.basicAttack?.isRangedWeapon || unit?.offhandAttack?.isRangedWeapon);
+  const hasRangedWeapon = Boolean(unit?.basicAttack?.isRangedWeapon || unit?.offhandAttack?.isRangedWeapon || unit?.thrownAttack?.isRangedWeapon);
   if (!unit || unit.faction !== 'player' || !hasSharpshooterFeat(unit) || !hasRangedWeapon) {
     showToast('神射手需要持用熟練的遠程武器。');
     return;
@@ -4627,6 +4693,9 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
   playSfx('click');
   battleState.multiSelectState = null;
   battleState.lockedAoeTarget = null;
+  battleState.lockedMoveTarget = null;
+  battleState.endTurnConfirmArmedUid = null;
+  battleState.endTurnConfirmArmedUntil = 0;
 
   if (mode === 'std_dodge') {
     if (!unit.hasAction) {
@@ -4812,7 +4881,7 @@ export function selectActionMode(mode, allowDuringAnimation = false) {
 
     if (skill.type === 'preserve_life') {
       const injuredAllies = battleState.units.filter(ally =>
-        ally.faction === 'player' && !ally.isDead && ally.hp > 0 &&
+        ally.faction === 'player' && !ally.isDead &&
         getUnitDistance(unit, ally) <= (skill.range || 6) &&
         ally.hp < Math.floor(getEffectiveMaxHp(ally) / 2)
       );
@@ -5680,6 +5749,9 @@ export function undoPlayerMove() {
   battleState.selectedActionMode = snapshot.selectedActionMode;
   battleState.aoeRotationIndex = snapshot.aoeRotationIndex || 0;
   battleState.lockedAoeTarget = null;
+  battleState.lockedMoveTarget = null;
+  battleState.endTurnConfirmArmedUid = null;
+  battleState.endTurnConfirmArmedUntil = 0;
   battleState.reachableTiles = structuredClone(snapshot.reachableTiles);
   battleState.validTargetTiles = structuredClone(snapshot.validTargetTiles);
   battleState.multiSelectState = structuredClone(snapshot.multiSelectState);
@@ -5848,6 +5920,9 @@ export function finishPlayerStep(unit) {
   }
   battleState.multiSelectState = null;
   battleState.lockedAoeTarget = null;
+  battleState.lockedMoveTarget = null;
+  battleState.endTurnConfirmArmedUid = null;
+  battleState.endTurnConfirmArmedUntil = 0;
 
   /* 戰鬥大師《機動打擊》命中後直接引導選擇可反應移動之盟友 */
   if (unit._pendingManeuverAllyContext) {
@@ -5999,7 +6074,12 @@ export function finishPlayerStep(unit) {
   battleState.selectedActionMode = null;
   battleState.reachableTiles = [];
   battleState.validTargetTiles = [];
-  document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-circle-check text-emerald-400"></i> <b>${unit.name}</b> 本回合主要行動已完成，請手動點擊「結束本回合」進入下一位行動者。`;
+  if (unit.hasAction || unit.hasHasteAction) {
+    const actionName = unit.hasAction ? '主要動作' : '加速額外動作';
+    document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-bolt text-amber-300"></i> <b>${unit.name}</b> 尚有 <b>${actionName}</b> 可用（如閃避／疾走／撤離），或手動點擊「結束本回合」。`;
+  } else {
+    document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-circle-check text-emerald-400"></i> <b>${unit.name}</b> 本回合主要行動已完成，請手動點擊「結束本回合」進入下一位行動者。`;
+  }
   renderAllBattleUI();
 }
 
@@ -7393,6 +7473,15 @@ export async function resolveSingleAttack(attacker, target, spec, forceAdv = fal
         ]
       };
       renderAllBattleUI({ popD20Die: popDie });
+      if (battleState.autoResolveSimpleRolls && actions.length === 0) {
+        const pendingRef = battleState.pendingRollResolution;
+        const autoSession = battleState.sessionId;
+        setTimeout(() => {
+          if (battleState.active && battleState.sessionId === autoSession && battleState.pendingRollResolution === pendingRef) {
+            finish(true);
+          }
+        }, 450);
+      }
     };
 
     buildPendingView(true);
@@ -7846,6 +7935,14 @@ export async function resolveSingleAttack(attacker, target, spec, forceAdv = fal
     : applyDamageToUnit(attacker, target, rawTotal, effectiveDmgType, isCrit, `《${skillOrName(spec)}》`, spellMeta);
   const mainDmgInfo = spec.noDamage ? null : battleState.lastDamageInfo;
   const attackResistNotes = [];
+  const extraDamageTypes = [];
+  const recordExtraDmgType = (typeLabel) => {
+    const norm = normalizeDamageType(typeLabel);
+    const baseNorm = normalizeDamageType(effectiveDmgType || spec.dmgType || '物理');
+    if (norm && norm !== baseNorm && !extraDamageTypes.includes(norm)) {
+      extraDamageTypes.push(norm);
+    }
+  };
   const mainResistNote = formatDamageModifierNote(mainDmgInfo);
   if (mainResistNote) attackResistNotes.push(mainResistNote);
 
@@ -7860,6 +7957,7 @@ export async function resolveSingleAttack(attacker, target, spec, forceAdv = fal
     const smiteApplied = applyDamageToUnit(attacker, target, smiteRoll.total, '光耀', isCrit, '《至聖斬》', { suppressResistLog: true });
     const smiteNote = formatDamageModifierNote(battleState.lastDamageInfo);
     if (smiteNote) attackResistNotes.push(`至聖斬${smiteNote}`);
+    if (smiteApplied > 0) recordExtraDmgType('光耀');
     applied += smiteApplied;
     dmgParts.push(`+至聖斬${smiteDiceTotal}d8(${smiteRoll.rolls.join('+')})光耀`);
     addCombatLog(
@@ -7871,7 +7969,9 @@ export async function resolveSingleAttack(attacker, target, spec, forceAdv = fal
   /* 破邪之刃額外光耀傷 */
   radiantBonuses.forEach(rb => {
     if (target.hp > 0 && !target.isDead) {
-      applied += applyDamageToUnit(attacker, target, rb.roll.total, '光耀', isCrit, '《破邪之刃》');
+      const rbApplied = applyDamageToUnit(attacker, target, rb.roll.total, '光耀', isCrit, '《破邪之刃》');
+      if (rbApplied > 0) recordExtraDmgType('光耀');
+      applied += rbApplied;
       const rbNote = formatDamageModifierNote(battleState.lastDamageInfo);
       if (rbNote) attackResistNotes.push(`光耀${rbNote}`);
     }
@@ -7884,6 +7984,7 @@ export async function resolveSingleAttack(attacker, target, spec, forceAdv = fal
     const stealApplied = applyDamageToUnit(attacker, target, stealAmt, '暗蝕', false, '《奪命劍》', { suppressResistLog: true });
     const stealNote = formatDamageModifierNote(battleState.lastDamageInfo);
     if (stealNote) attackResistNotes.push(`奪命劍${stealNote}`);
+    if (stealApplied > 0) recordExtraDmgType('暗蝕');
     applied += stealApplied;
     attacker.tempHp = Math.max(attacker.tempHp || 0, stealAmt);
     dmgParts.push(`+奪命劍${stealAmt}暗蝕`);
@@ -7958,7 +8059,7 @@ export async function resolveSingleAttack(attacker, target, spec, forceAdv = fal
     }, false, false);
   }
   elementalRolls.forEach(extra => {
-    applied += applyDamageToUnit(
+    const elemApplied = applyDamageToUnit(
       attacker,
       target,
       extra.roll.total,
@@ -7966,11 +8067,15 @@ export async function resolveSingleAttack(attacker, target, spec, forceAdv = fal
       isCrit,
       `《${skillOrName(spec)}／裝備附傷》`
     );
+    if (elemApplied > 0) recordExtraDmgType(extra.dmgType);
+    applied += elemApplied;
     const elemNote = formatDamageModifierNote(battleState.lastDamageInfo);
     if (elemNote) attackResistNotes.push(`${extra.dmgType}${elemNote}`);
   });
   if (hexDamage > 0 && target.hp > 0 && !target.isDead) {
-    applied += applyDamageToUnit(attacker, target, hexDamage, '死靈', false, '《妖火詛咒》');
+    const hexApplied = applyDamageToUnit(attacker, target, hexDamage, '死靈', false, '《妖火詛咒》');
+    if (hexApplied > 0) recordExtraDmgType('暗蝕');
+    applied += hexApplied;
     const hexNote = formatDamageModifierNote(battleState.lastDamageInfo);
     if (hexNote) attackResistNotes.push(`暗蝕${hexNote}`);
   }
@@ -8389,23 +8494,27 @@ export async function resolveSingleAttack(attacker, target, spec, forceAdv = fal
   }
 
   const resistSummaryText = attackResistNotes.join(' ');
+  const baseDmgLabel = normalizeDamageType(effectiveDmgType || spec.dmgType || '物理');
+  const combinedDmgLabel = extraDamageTypes.length > 0
+    ? `合計傷害（${[baseDmgLabel, ...extraDamageTypes].join('＋')}）`
+    : `${baseDmgLabel}傷害`;
   updateD20Display(
     isPlayerAttacker ? chosenDie : totalAtk,
     `${attacker.name} · ${spec.name}`,
     isPlayerAttacker ? `${bonusBreakdown} = ${totalAtk} vs AC ${effectiveAC}` : `最終命中檢定：${totalAtk} vs AC ${effectiveAC}`,
-    `${isCrit ? '自然暴擊！' : '命中！'}造成 ${applied} 點${spec.dmgType || '物理'}傷害${resistSummaryText}`,
+    `${isCrit ? '自然暴擊！' : '命中！'}造成 ${applied} 點${combinedDmgLabel}${resistSummaryText}`,
     true,
     false
   );
 
   if (isPlayerAttacker) {
     addCombatLog(
-      `<span class="text-amber-300 font-bold">⚔️【${attacker.name}】</span>《${spec.name}》${isCrit ? '<span class="text-amber-300 font-black">暴擊</span>' : '命中'}【${target.name}】！命中：<code class="text-sky-200">${bonusBreakdown}</code> = <b>${totalAtk}</b>（vs AC ${effectiveAC}）；傷害：<code class="text-amber-200">${dmgParts.join('')}</code> = <b>${applied}</b> 點${spec.dmgType || ''}傷害${resistSummaryText}！`,
+      `<span class="text-amber-300 font-bold">⚔️【${attacker.name}】</span>《${spec.name}》${isCrit ? '<span class="text-amber-300 font-black">暴擊</span>' : '命中'}【${target.name}】！命中：<code class="text-sky-200">${bonusBreakdown}</code> = <b>${totalAtk}</b>（vs AC ${effectiveAC}）；傷害：<code class="text-amber-200">${dmgParts.join('')}</code> = <b>${applied}</b> 點${combinedDmgLabel}${resistSummaryText}！`,
       'border-amber-400 bg-slate-900/80'
     );
   } else {
     addCombatLog(
-      `<span class="text-rose-400 font-bold">⚔️【${attacker.name}】</span>《${spec.name}》${isCrit ? '<span class="text-amber-300 font-black">暴擊</span>' : '命中'}【${target.name}】（檢定結果 <b>${totalAtk}</b> vs AC ${effectiveAC}），造成 <b>${applied}</b> 點${spec.dmgType || ''}傷害${resistSummaryText}！`,
+      `<span class="text-rose-400 font-bold">⚔️【${attacker.name}】</span>《${spec.name}》${isCrit ? '<span class="text-amber-300 font-black">暴擊</span>' : '命中'}【${target.name}】（檢定結果 <b>${totalAtk}</b> vs AC ${effectiveAC}），造成 <b>${applied}</b> 點${combinedDmgLabel}${resistSummaryText}！`,
       'border-rose-500 bg-rose-950/25'
     );
   }
@@ -8772,6 +8881,15 @@ export async function applySavingEffectOnTarget(caster, target, skill, coverBonu
         ]
       };
       renderAllBattleUI({ popD20Die: popDie });
+      if (battleState.autoResolveSimpleRolls && actions.length === 0) {
+        const pendingRef = battleState.pendingRollResolution;
+        const autoSession = battleState.sessionId;
+        setTimeout(() => {
+          if (battleState.active && battleState.sessionId === autoSession && battleState.pendingRollResolution === pendingRef) {
+            finish(true);
+          }
+        }, 450);
+      }
     };
 
     buildSavePendingView(true);
@@ -9825,12 +9943,15 @@ export async function executePlayerAbilityOnTile(unit, tx, ty) {
     } else if (skill.type === 'monk_flurry') {
       await resolveSingleAttack(unit, target2, { ...skill, name: `${skill.name} (第2拳)` }, false, false);
     } else if (skill.type === 'multi_attack' || skill.type === 'eldritch_blast') {
-      await resolveSingleAttack(unit, target2, { ...skill, name: `${skill.name}（射線）` }, false, false);
+      const rayIdx = multiSelectState.rayIndex || 2;
+      const rayUnit = multiSelectState.rayUnitLabel || (skill.type === 'eldritch_blast' ? '道光束' : '道射線');
+      await resolveSingleAttack(unit, target2, { ...skill, name: `${skill.name}（第 ${rayIdx} ${rayUnit}）` }, false, false);
       multiSelectState.remaining -= 1;
+      multiSelectState.rayIndex = rayIdx + 1;
       if (multiSelectState.remaining > 0 && !checkBattleOutcome()) {
         battleState.multiSelectState = multiSelectState;
         battleState.validTargetTiles = computeValidTargetTiles(unit, mode);
-        document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-burst text-amber-300"></i> <b>${skill.name}</b>：請選擇下一道射線目標（剩餘 ${multiSelectState.remaining} 道）。`;
+        document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-burst text-amber-300"></i> <b>${skill.name}</b>：請選擇第 ${multiSelectState.rayIndex} ${rayUnit}目標（剩餘 ${multiSelectState.remaining} 道）。`;
         renderAllBattleUI();
         return;
       }
@@ -10680,7 +10801,7 @@ export async function executePlayerAbilityOnTile(unit, tx, ty) {
     }, false, false);
     const remaining = beamCount - 1;
     if (remaining > 0 && !checkBattleOutcome()) {
-      battleState.multiSelectState = { skillId: skill.id, remaining };
+      battleState.multiSelectState = { skillId: skill.id, remaining, rayIndex: 2, rayUnitLabel: '道光束' };
       battleState.validTargetTiles = computeValidTargetTiles(unit, mode);
       document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-bolt-lightning text-fuchsia-300"></i> <b>${skill.name}</b>：Lv.5 第 2 道力場光束，請點選目標！`;
       renderAllBattleUI();
@@ -10715,7 +10836,7 @@ export async function executePlayerAbilityOnTile(unit, tx, ty) {
     await resolveSingleAttack(unit, target, { ...skill, name: `${skill.name}（第 1 道射線）` }, false, false);
     const remaining = (skill.rays || 3) - 1;
     if (remaining > 0 && !checkBattleOutcome()) {
-      battleState.multiSelectState = { skillId: skill.id, remaining };
+      battleState.multiSelectState = { skillId: skill.id, remaining, rayIndex: 2, rayUnitLabel: '道射線' };
       battleState.validTargetTiles = computeValidTargetTiles(unit, mode);
       document.getElementById('board-hint').innerHTML = `<i class="fa-solid fa-burst text-amber-300"></i> <b>${skill.name}</b>：請選擇下一道射線目標（剩餘 ${remaining} 道）。`;
       renderAllBattleUI();

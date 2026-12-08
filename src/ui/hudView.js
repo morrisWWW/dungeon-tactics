@@ -13,20 +13,22 @@ import {
   hasSharpshooterFeat,
   hasUndoableAction,
   isQuickenedSpellCast,
+  requestEndCurrentUnitTurn,
   selectActionMode,
   skipExtraAttack,
   toggleGreatWeaponMasterMode,
   toggleSharpshooterMode,
   toggleSorcererMetamagic,
+  undoPlayerMove,
   useCampaignConsumable
 } from '../core/combat.js';
 import { campaignState } from '../core/campaignState.js';
-import { getEffectiveMaxHp, getEffectiveSpeed, getUnitConditions, isIncapacitated, isMovementDisabled } from '../core/conditions.js';
-import { evaluateLineAndCoverBetweenUnits, formatMove, getAffectedTilesForAoe, getAoeRotationLabel, getAoeShapeLabel, isRotatableAoeShape } from '../core/geometry.js';
+import { getEffectiveMaxHp, getEffectiveSpeed, getUnitConditions, hasCondition, isIncapacitated, isMovementDisabled } from '../core/conditions.js';
+import { evaluateLineAndCoverBetweenUnits, formatMove, getAffectedTilesForAoe, getAoeRotationLabel, getAoeShapeLabel, getPathOpportunityEvents, getUnitDistance, isRotatableAoeShape } from '../core/geometry.js';
 import { battleState, getCurrentUnit, getOccupyingUnitAt, getPillarAt, getUnitAt } from '../core/state.js';
 import { CONSUMABLES } from '../data/items.js';
 import { SORCERER_METAMAGICS, sortSkillsBySpellLevel } from '../data/classRules.js';
-import { cancelLockedAoePreview, confirmLockedAoeCast, getSelectedAoeSkill, isDirectionalSelfAoeShape, renderBoard, rotateAoeDirection } from './boardView.js';
+import { cancelLockedAoePreview, cancelLockedMovePreview, confirmLockedAoeCast, confirmLockedMove, getSelectedAoeSkill, isDirectionalSelfAoeShape, renderBoard, rotateAoeDirection } from './boardView.js';
 import { bindLongPress, openSkillDetailModal } from './modals.js';
 import { renderDifficultyButtons, renderPrepCards } from './prepView.js';
 
@@ -40,9 +42,16 @@ export function showToast(msg) {
 
 export function formatStatusDuration(s) {
   if (!s || typeof s.duration !== 'number') return '';
+  if (s.id === 'prone' || s.prone) return '消耗半速起身';
   if (s.duration >= 150) return '持續至整場戰鬥 (延時翻倍)';
   if (s.duration >= 50) return '持續至整場戰鬥';
   return `剩 ${s.duration} 輪`;
+}
+
+function formatResponsiveSkillLabel(name = '') {
+  const match = String(name).match(/^(.+?)\s*(\([^)]*[A-Za-z][^)]*\))$/);
+  if (!match) return name;
+  return `${match[1]}<span class="hidden sm:inline"> ${match[2]}</span>`;
 }
 
 export function updateD20Display(dieVal, title, formula, outcome, isPositive = false, isNegative = false) {
@@ -303,6 +312,68 @@ export function renderD20ResolutionPanel(popDie = false) {
     return;
   }
 
+  const lockedMove = battleState.active &&
+    currUnit?.faction === 'player' &&
+    battleState.lockedMoveTarget &&
+    battleState.lockedMoveTarget.mode === battleState.selectedActionMode
+    ? battleState.lockedMoveTarget
+    : null;
+  if (lockedMove) {
+    const moveOption = battleState.reachableTiles.find(t => t.x === lockedMove.x && t.y === lockedMove.y);
+    if (moveOption) {
+      const isManeuverAllyMove = battleState.selectedActionMode === 'maneuver_ally_move';
+      const movingUnit = isManeuverAllyMove
+        ? battleState.units.find(u => u.uid === battleState.multiSelectState?.allyUid)
+        : currUnit;
+      const ignoreAttackerUid = isManeuverAllyMove ? battleState.multiSelectState?.targetUid : null;
+      const { attackers } = movingUnit
+        ? getPathOpportunityEvents(movingUnit, moveOption.path || [], { ignoreAttackerUid })
+        : { attackers: [] };
+      const hasOa = attackers.length > 0;
+      panel.className = `fantasy-panel rounded-2xl border-2 ${hasOa ? 'border-rose-400 ring-2 ring-rose-400/45' : 'border-sky-400 ring-2 ring-sky-400/40'} bg-slate-950/95 px-3 py-2.5 shadow-lg transition`;
+      if (badgeEl) {
+        badgeEl.textContent = hasOa ? '⚠️ 路徑含借機警告' : '🚶 移動路徑鎖定';
+        badgeEl.className = hasOa
+          ? 'text-[10px] font-black px-2 py-0.5 rounded bg-rose-500/25 border border-rose-400 text-rose-200 animate-pulse'
+          : 'text-[10px] font-black px-2 py-0.5 rounded bg-sky-500/25 border border-sky-400 text-sky-200';
+      }
+      if (dieLabelEl) dieLabelEl.textContent = 'MOVE';
+      numEl.textContent = `${formatMove(moveOption.dist)}格`;
+      numEl.className = `font-fantasy text-base font-black leading-none ${hasOa ? 'text-rose-300' : 'text-sky-300'}`;
+      titleEl.textContent = `${(movingUnit || currUnit).name} · 移動至 (${lockedMove.x + 1}, ${lockedMove.y + 1})`;
+      formEl.innerHTML = hasOa
+        ? `消耗 <b>${formatMove(moveOption.dist)}</b> 格 · <span class="text-rose-300 font-black">⚠️ 將觸發 ${attackers.map(a => `【${a.name.split(' · ')[0]}】`).join('、')} 借機攻擊！</span>`
+        : `消耗 <b>${formatMove(moveOption.dist)}</b> 格 · <span class="text-emerald-300 font-bold">安全路徑（無借機攻擊）</span>`;
+      outEl.textContent = '再點一次黃色目標格，或按下「✅ 確認移動」執行；點其他藍格可改選路徑。';
+      outEl.className = `text-[11px] font-bold ${hasOa ? 'text-rose-200' : 'text-sky-200'}`;
+
+      if (actionsWrap) {
+        actionsWrap.classList.add('hidden');
+        actionsWrap.innerHTML = '';
+      }
+      if (confirmRow) {
+        confirmRow.innerHTML = '';
+        confirmRow.classList.remove('hidden');
+        const confirmBtn = document.createElement('button');
+        confirmBtn.type = 'button';
+        confirmBtn.className = hasOa
+          ? 'px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs sm:text-sm shadow transition active:scale-95'
+          : 'px-4 py-1.5 rounded-xl bg-gradient-to-r from-sky-400 to-cyan-400 hover:from-sky-300 hover:to-cyan-300 text-slate-950 font-black text-xs sm:text-sm shadow-lg transition active:scale-95';
+        confirmBtn.textContent = hasOa ? '⚠️ 仍要確認移動' : '✅ 確認移動';
+        confirmBtn.addEventListener('click', () => confirmLockedMove());
+        confirmRow.appendChild(confirmBtn);
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-xs transition active:scale-95';
+        cancelBtn.textContent = '↩️ 取消';
+        cancelBtn.addEventListener('click', () => cancelLockedMovePreview());
+        confirmRow.appendChild(cancelBtn);
+      }
+      return;
+    }
+  }
+
   panel.className = 'fantasy-panel rounded-2xl border border-amber-400/35 bg-slate-950/90 px-3 py-2.5 transition';
   if (actionsWrap) {
     actionsWrap.classList.add('hidden');
@@ -367,12 +438,15 @@ export function addCombatLog(htmlContent, borderClass = 'border-slate-700 bg-sla
   list.scrollTop = list.scrollHeight;
 }
 
+let lastScrolledInitiativeKey = null;
+
 export function renderInitiativeBar() {
   const bar = document.getElementById('initiative-bar');
   if (!bar) return;
   const curr = getCurrentUnit();
   const prevScrollLeft = bar.scrollLeft || 0;
   const fragment = document.createDocumentFragment();
+  let activePillEl = null;
 
   battleState.units.forEach(u => {
     if (u.isDead) return;
@@ -397,10 +471,128 @@ export function renderInitiativeBar() {
       ${pillSizeBadge}
       <span class="text-[10px] opacity-75">(${u.hp}/${getEffectiveMaxHp(u)})</span>
     `;
+    if (isCurrent) activePillEl = pill;
     fragment.appendChild(pill);
   });
   bar.replaceChildren(fragment);
   bar.scrollLeft = prevScrollLeft;
+
+  const turnKey = curr ? `${battleState.sessionId}:${battleState.round}:${curr.uid}` : null;
+  if (activePillEl && turnKey && turnKey !== lastScrolledInitiativeKey) {
+    lastScrolledInitiativeKey = turnKey;
+    const targetLeft = Math.max(0, activePillEl.offsetLeft - (bar.clientWidth - activePillEl.clientWidth) / 2);
+    if (typeof bar.scrollTo === 'function') {
+      bar.scrollTo({ left: targetLeft, behavior: 'smooth' });
+    } else {
+      bar.scrollLeft = targetLeft;
+    }
+  }
+}
+
+function getPreviewSpecForMode(currUnit) {
+  if (!currUnit || currUnit.faction !== 'player') return null;
+  const mode = battleState.selectedActionMode;
+  if (!mode || mode === 'move' || mode === 'maneuver_ally_move') return null;
+  if (mode === 'basic' || mode === 'extra_attack' || mode === 'gwm_bonus_attack') return currUnit.basicAttack || null;
+  if (mode === 'thrown_attack') return currUnit.thrownAttack || null;
+  if (mode === 'monk_unarmed') return currUnit.unarmedAttack || null;
+  if (mode === 'offhand_attack') return currUnit.offhandAttack || null;
+  if (mode.startsWith('skill:')) {
+    const id = mode.slice(6);
+    return (currUnit.skills || []).find(sk => sk.id === id) || null;
+  }
+  return null;
+}
+
+function buildCombatPreviewHtml(currUnit, target, cov) {
+  if (!currUnit || !target || currUnit.faction !== 'player' || target.faction === currUnit.faction || target.hp <= 0 || target.isDead) {
+    return '';
+  }
+  const spec = getPreviewSpecForMode(currUnit);
+  if (!spec) return '';
+
+  const dist = getUnitDistance(currUnit, target);
+  const isRanged = Boolean(spec.isRangedWeapon || spec.isRangedSpell || spec.isThrownAttack || (spec.range || 1) > 2);
+  const ignoresCover = Boolean(spec.ignoreCover || (spec.isRangedWeapon && hasSharpshooterFeat(currUnit)));
+  const coverBonus = ignoresCover ? 0 : (cov?.coverBonus || 0);
+
+  /* 1. 豁免類法術／能力 */
+  if (spec.saveStat && Number.isFinite(spec.saveDc)) {
+    const statKey = spec.saveStat;
+    const targetMod = (target.stats?.[statKey] || 0) +
+      (Array.isArray(target.savingThrows) && target.savingThrows.includes(statKey) ? (target.profBonus || 2) : 0) +
+      (statKey === 'dex' ? coverBonus : 0);
+    const needRoll = Math.max(1, Math.min(21, spec.saveDc - targetMod));
+    const failPct = Math.round(Math.max(0, Math.min(1, (needRoll - 1) / 20)) * 100);
+    const count = spec.diceCount || 0;
+    const sides = spec.diceSides || 0;
+    const mod = spec.dmgMod || 0;
+    const dmgText = count > 0 && sides > 0
+      ? ` · 傷害 <b>${Math.max(1, count + mod)}–${Math.max(1, count * sides + mod)}</b>${spec.halfOnSave ? ' (過半)' : ''}`
+      : '';
+    return `<div class="text-[11px] text-amber-200 font-bold"><i class="fa-solid fa-wand-sparkles text-amber-300 mr-1"></i>${statKey.toUpperCase()} 豁免 DC ${spec.saveDc} · 預估命中(未過) <b>${failPct}%</b>${dmgText}</div>`;
+  }
+
+  /* 2. 必中（如魔法飛彈） */
+  if (spec.type === 'auto_hit') {
+    const count = spec.diceCount || 1;
+    const sides = spec.diceSides || 4;
+    const mod = spec.dmgMod ?? 1;
+    const missiles = spec.missiles || 3;
+    return `<div class="text-[11px] text-emerald-300 font-bold"><i class="fa-solid fa-bullseye mr-1"></i>必中（100%） · 單彈 ${count + mod}–${count * sides + mod}（${missiles} 彈共 ${missiles * (count + mod)}–${missiles * (count * sides + mod)}）</div>`;
+  }
+
+  /* 3. 攻擊檢定（武器／法術攻擊） */
+  if (!Number.isFinite(spec.atkMod)) return '';
+  const gwmOn = Boolean(currUnit.greatWeaponMasterMode && spec.heavyWeapon && !spec.isRangedWeapon && !spec.isSpell);
+  const ssOn = Boolean(currUnit.sharpshooterMode && spec.isRangedWeapon && !spec.isSpell);
+  const effAtkMod = spec.atkMod - (gwmOn || ssOn ? 5 : 0);
+  const effectiveAC = getEffectiveAC(target) + coverBonus;
+
+  let hasAdv = spec.type === 'reckless_attack' ||
+    currUnit.statuses?.some(s => s.hidden || s.invisible || s.nextAttackAdvantage) ||
+    target.statuses?.some(s => s.incomingAdvantage || s.paralyzed || s.stunned || s.restrained || s.blinded || s.faerieFire || s.guidingBolt) ||
+    (!isRanged && dist <= 1 && hasCondition(target, 'prone'));
+  const adjacentThreat = isRanged && battleState.units.some(u =>
+    u.faction !== currUnit.faction && !u.isDead && u.hp > 0 && !isIncapacitated(u) && getUnitDistance(currUnit, u) <= 1
+  );
+  let hasDisadv = currUnit.statuses?.some(s => s.attackDisadvantage || s.blinded || s.poisoned || s.prone || s.frightened) ||
+    target.statuses?.some(s => s.incomingDisadvantage || s.dodging || s.invisible) ||
+    (isRanged && hasCondition(target, 'prone')) ||
+    adjacentThreat;
+
+  if (hasAdv && hasDisadv) {
+    hasAdv = false;
+    hasDisadv = false;
+  }
+
+  const critMin = (!spec.isSpell && !spec.isSpellAttack) ? (currUnit.critMin || 20) : 20;
+  let needRoll = Math.max(2, Math.min(20, effectiveAC - effAtkMod));
+  if (critMin < needRoll) needRoll = critMin;
+  const baseP = (21 - needRoll) / 20;
+  const hitP = hasAdv ? (1 - Math.pow(1 - baseP, 2)) : hasDisadv ? (baseP * baseP) : baseP;
+  const hitPct = Math.round(hitP * 100);
+
+  const count = spec.diceCount || 0;
+  const sides = spec.diceSides || 0;
+  const rageBonus = (!isRanged && !spec.isSpell && currUnit.statuses?.some(s => s.id === 'raging' || s.raging)) ? 2 : 0;
+  const dmgMod = (spec.dmgMod || 0) + rageBonus + (gwmOn || ssOn ? 10 : 0);
+  const minDmg = count > 0 ? Math.max(1, count + dmgMod) : 0;
+  const maxDmg = count > 0 ? Math.max(1, count * sides + dmgMod) : 0;
+
+  let extraTag = '';
+  if (spec.type === 'sneak_attack' && !currUnit.sneakAttackUsedThisTurn && !hasDisadv) {
+    const allyAdjacent = battleState.units.some(a =>
+      a.faction === currUnit.faction && a.uid !== currUnit.uid && !a.isDead && a.hp > 0 && !isIncapacitated(a) && getUnitDistance(a, target) <= 1
+    );
+    if (hasAdv || allyAdjacent) {
+      const sDice = currUnit.sneakDiceCount || 2;
+      extraTag = ` <span class="text-sky-300">(+偷襲 ${sDice}d6)</span>`;
+    }
+  }
+  const advTag = hasAdv ? ' · <span class="text-emerald-300">優勢</span>' : hasDisadv ? ' · <span class="text-rose-300">劣勢</span>' : '';
+  const dmgPart = count > 0 ? ` · 預估傷害 <b>${minDmg}–${maxDmg}</b>${extraTag}` : '';
+  return `<div class="text-[11px] text-amber-200 font-bold"><i class="fa-solid fa-crosshairs text-rose-300 mr-1"></i>預估命中 <b>${hitPct}%</b>（需擲 ${needRoll}+ vs AC ${effectiveAC}${advTag}）${dmgPart}</div>`;
 }
 
 export function updateInspector(x, y) {
@@ -464,12 +656,14 @@ export function updateInspector(x, y) {
   }
 
   let coverText = '';
+  let covInfo = null;
   if (currUnit && currUnit.uid !== target.uid) {
-    const cov = evaluateLineAndCoverBetweenUnits(currUnit, target);
-    if (cov.coverBonus > 0) {
-      coverText = ` · <span class="text-amber-300 font-bold">${cov.coverName} (+${cov.coverBonus} AC)</span>`;
+    covInfo = evaluateLineAndCoverBetweenUnits(currUnit, target);
+    if (covInfo.coverBonus > 0) {
+      coverText = ` · <span class="text-amber-300 font-bold">${covInfo.coverName} (+${covInfo.coverBonus} AC)</span>`;
     }
   }
+  const combatPreviewHtml = buildCombatPreviewHtml(currUnit, target, covInfo);
 
   const sizeLabel = target.size === 'huge'
     ? ' <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-[10px] text-amber-200">巨型 7 格</span>'
@@ -498,6 +692,7 @@ export function updateInspector(x, y) {
           HP <b>${target.hp}/${getEffectiveMaxHp(target)}</b>${target.tempHp ? ` (+${target.tempHp} 暫時 HP)` : ''} · AC <b>${getEffectiveAC(target)}</b>${coverText}${deathText}
         </span>
       </div>
+      ${combatPreviewHtml}
       <div class="flex flex-wrap items-center gap-1">${statusBadges}</div>
       ${zoneTag}
     </div>
@@ -649,6 +844,18 @@ export function renderActiveUnitPanel({ popD20Die = false } = {}) {
     endBtn.classList.add('opacity-40', 'cursor-not-allowed');
     endLabel.textContent = '敵軍行動中';
     if (stepStatus) stepStatus.textContent = '';
+    ['mq-move', 'mq-basic', 'mq-undo', 'mq-end'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.disabled = true;
+    });
+    const autoBtnEnemy = document.getElementById('btn-auto-resolve-toggle');
+    if (autoBtnEnemy) {
+      const autoOn = Boolean(battleState.autoResolveSimpleRolls);
+      autoBtnEnemy.innerHTML = `<i class="fa-solid fa-bolt mr-1 ${autoOn ? 'text-amber-300' : ''}"></i>自動結算：${autoOn ? '開' : '關'}`;
+      autoBtnEnemy.className = autoOn
+        ? 'px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400 text-amber-200 text-xs font-black shrink-0 transition whitespace-nowrap'
+        : 'px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-bold shrink-0 transition whitespace-nowrap';
+    }
     renderD20ResolutionPanel(popD20Die);
     return;
   }
@@ -938,8 +1145,8 @@ export function renderActiveUnitPanel({ popD20Die = false } = {}) {
       ? `額外×${unit.extraAttackPending}`
       : usingHasteOnly
         ? '[加速額外動作]'
-        : '投擲';
-    thrownBtn.innerHTML = `<span class="truncate"><i class="fa-solid fa-bullseye mr-1.5"></i>${unit.thrownAttack.name}</span><span class="text-[10px] opacity-90 shrink-0 ${usingExtraForThrown ? 'text-amber-300 font-black' : usingHasteOnly ? 'text-cyan-300 font-black' : ''}">${thrownTag}</span>`;
+        : (unit.thrownAttack.isBackupRanged ? '遠程' : '投擲');
+    thrownBtn.innerHTML = `<span class="truncate"><i class="fa-solid fa-bullseye mr-1.5"></i>${formatResponsiveSkillLabel(unit.thrownAttack.name)}</span><span class="text-[10px] opacity-90 shrink-0 ${usingExtraForThrown ? 'text-amber-300 font-black' : usingHasteOnly ? 'text-cyan-300 font-black' : ''}">${thrownTag}</span>`;
     bindLongPress(
       thrownBtn,
       () => selectActionMode('thrown_attack'),
@@ -1072,6 +1279,7 @@ export function renderActiveUnitPanel({ popD20Die = false } = {}) {
 
     const skBtn = document.createElement('button');
     skBtn.type = 'button';
+    if (!usable) skBtn.setAttribute('aria-disabled', 'true');
     skBtn.className = `px-2.5 py-2 rounded-xl border text-left text-xs transition flex items-center justify-between gap-1 ${
       !usable
         ? 'bg-slate-950/60 border-slate-800 text-slate-600'
@@ -1079,7 +1287,7 @@ export function renderActiveUnitPanel({ popD20Die = false } = {}) {
           ? themeStyles.active
           : themeStyles.idle
     }`;
-    skBtn.innerHTML = `<span class="truncate"><i class="fa-solid ${sk.icon} mr-1.5 ${usable ? themeStyles.icon : 'text-slate-600'}"></i>${sk.name}</span><span class="text-[10px] px-1 rounded bg-slate-950/80 shrink-0 ${quickened && usable ? 'text-rose-300 font-black' : ''}">${tag}</span>`;
+    skBtn.innerHTML = `<span class="truncate"><i class="fa-solid ${sk.icon} mr-1.5 ${usable ? themeStyles.icon : 'text-slate-600'}"></i>${formatResponsiveSkillLabel(sk.name)}</span><span class="text-[10px] px-1 rounded bg-slate-950/80 shrink-0 ${quickened && usable ? 'text-rose-300 font-black' : ''}">${tag}</span>`;
     bindLongPress(
       skBtn,
       () => selectActionMode(modeKey),
@@ -1358,8 +1566,9 @@ export function renderActiveUnitPanel({ popD20Die = false } = {}) {
     itemAndStdItems.push(btn);
   });
 
-  const availableConsumables = Object.values(CONSUMABLES)
-    .filter(item => (campaignState.consumables[item.id] || 0) > 0);
+  const availableConsumables = unit.isSummon
+    ? []
+    : Object.values(CONSUMABLES).filter(item => (campaignState.consumables[item.id] || 0) > 0);
   availableConsumables.forEach(item => {
     const stock = campaignState.consumables[item.id] || 0;
     const mode = `consumable:${item.id}`;
@@ -1384,11 +1593,12 @@ export function renderActiveUnitPanel({ popD20Die = false } = {}) {
     itemAndStdItems.push(consumableBtn);
   });
 
+  const existingSkillTypes = new Set((unit.skills || []).map(sk => sk.type));
   const stdActions = [
-    { key: 'std_dodge', name: '閃避 (Dodge)', icon: 'fa-shield', durationText: '持續 1 輪', desc: '【標準主要動作 · 持續 1 輪】直到你下回合開始前，任何敵人對你的攻擊檢定皆承受「劣勢」。' },
-    { key: 'std_dash', name: '疾走 (Dash)', icon: 'fa-person-running', durationText: '持續本回合', desc: '【標準主要動作 · 持續本回合】本回合獲得額外移動力（移動力翻倍）。' },
-    { key: 'std_disengage', name: '撤離 (Disengage)', icon: 'fa-door-open', durationText: '持續本回合', desc: '【標準主要動作 · 持續本回合】本回合你的移動不會觸發任何敵人的借機攻擊。' }
-  ];
+    { key: 'std_dodge', skillType: 'dodge', name: '閃避 (Dodge)', icon: 'fa-shield', durationText: '持續 1 輪', desc: '【標準主要動作 · 持續 1 輪】直到你下回合開始前，任何敵人對你的攻擊檢定皆承受「劣勢」。' },
+    { key: 'std_dash', skillType: 'dash', name: '疾走 (Dash)', icon: 'fa-person-running', durationText: '持續本回合', desc: '【標準主要動作 · 持續本回合】本回合獲得額外移動力（移動力翻倍）。' },
+    { key: 'std_disengage', skillType: 'disengage', name: '撤離 (Disengage)', icon: 'fa-door-open', durationText: '持續本回合', desc: '【標準主要動作 · 持續本回合】本回合你的移動不會觸發任何敵人的借機攻擊。' }
+  ].filter(sa => !(unit.isSummon && existingSkillTypes.has(sa.skillType)));
   const adjacentSleepyAllies = getAdjacentSleepyAllies(unit);
   if (adjacentSleepyAllies.length > 0 && !isIncapacitated(unit)) {
     const names = adjacentSleepyAllies.map(a => a.name.split(' · ')[0]).join('、');
@@ -1407,6 +1617,7 @@ export function renderActiveUnitPanel({ popD20Die = false } = {}) {
     const supportsHaste = sa.key === 'std_dash' || sa.key === 'std_disengage';
     const hasteUnlocked = supportsHaste && !unit.hasAction && Boolean(unit.hasHasteAction);
     const disabled = needsAction && !unit.hasAction && !hasteUnlocked;
+    if (disabled) saBtn.setAttribute('aria-disabled', 'true');
     saBtn.className = `px-2.5 py-1.5 rounded-xl border text-left text-[11px] transition flex items-center justify-between gap-1 ${
       disabled
         ? 'bg-slate-950/60 border-slate-800 text-slate-600'
@@ -1414,7 +1625,7 @@ export function renderActiveUnitPanel({ popD20Die = false } = {}) {
           ? 'bg-cyan-950/45 hover:bg-cyan-900/55 border-cyan-400 text-cyan-100 font-bold ring-1 ring-cyan-400/50'
           : 'bg-slate-900/90 hover:bg-slate-800 border-slate-700 text-slate-300'
     }`;
-    saBtn.innerHTML = `<span class="truncate"><i class="fa-solid ${sa.icon} mr-1 ${hasteUnlocked ? 'text-cyan-300' : 'text-slate-400'}"></i>${sa.name}</span><span class="text-[9px] ${hasteUnlocked ? 'text-cyan-300 font-black' : 'text-slate-500'} shrink-0">${hasteUnlocked ? '[加速額外動作]' : '通用'}</span>`;
+    saBtn.innerHTML = `<span class="truncate"><i class="fa-solid ${sa.icon} mr-1 ${hasteUnlocked ? 'text-cyan-300' : 'text-slate-400'}"></i>${formatResponsiveSkillLabel(sa.name)}</span><span class="text-[9px] ${hasteUnlocked ? 'text-cyan-300 font-black' : 'text-slate-500'} shrink-0">${hasteUnlocked ? '[加速額外動作]' : '通用'}</span>`;
     bindLongPress(
       saBtn,
       () => selectActionMode(sa.key),
@@ -1446,16 +1657,68 @@ export function renderActiveUnitPanel({ popD20Die = false } = {}) {
     Boolean(unit.gwmBonusAttackAvailable && unit.hasBonusAction);
   const hasOffhandAttack = unit.mainHandLightAttackUsedThisTurn && unit.offhandAttackPending && unit.hasBonusAction;
   const hasUsableMagicItem = activeMagicItems.some(a => a.usable);
-  if (!unit.hasAction && !unit.hasHasteAction && !hasAnyBonus && !hasOffhandAttack && !unit.extraAttackPending && !hasUsableMagicItem) {
+  const allActionsSpent = !unit.hasAction && !unit.hasHasteAction && !hasAnyBonus && !hasOffhandAttack && !unit.extraAttackPending && !hasUsableMagicItem;
+  const isEndArmed = battleState.endTurnConfirmArmedUid === unit.uid && battleState.endTurnConfirmArmedUntil > Date.now();
+
+  if (isEndArmed) {
+    endLabel.textContent = '⚠️ 尚有動作，再按一次結束';
+    endBtn.className = 'w-full lg:w-auto px-5 py-3 rounded-xl bg-gradient-to-r from-rose-500 to-amber-500 hover:from-rose-400 hover:to-amber-400 text-slate-950 text-xs sm:text-sm font-black shadow-lg ring-2 ring-rose-300 animate-pulse flex items-center justify-center gap-2 transition active:scale-95 whitespace-nowrap';
+    if (stepStatus) stepStatus.textContent = '防誤觸提醒：再次點擊「結束本回合」將直接跳過剩餘動作';
+  } else if (allActionsSpent) {
     endLabel.textContent = '結束本回合（行動已完成）';
-    endBtn.classList.add('ring-2', 'ring-amber-300');
-    if (stepStatus) stepStatus.textContent = '主要、加速與附贈動作已用完，請手動結束回合';
+    endBtn.className = 'w-full lg:w-auto px-5 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 text-xs sm:text-sm font-black shadow-lg ring-2 ring-amber-300 flex items-center justify-center gap-2 transition active:scale-95 whitespace-nowrap';
+    if (stepStatus) {
+      stepStatus.textContent = unit.hasBonusAction
+        ? '本回合已無可用技能（附贈動作受 5e 法術規則限制或無可用附贈技能），請手動結束回合'
+        : '主要、加速與附贈動作已用完，請手動結束回合';
+    }
   } else {
     endLabel.textContent = '結束本回合';
-    endBtn.classList.remove('ring-2', 'ring-amber-300');
+    endBtn.className = 'w-full lg:w-auto px-5 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/45 text-amber-200 text-xs sm:text-sm font-bold shadow flex items-center justify-center gap-2 transition active:scale-95 whitespace-nowrap';
     if (stepStatus) stepStatus.textContent = unit.hasHasteAction && !unit.hasAction
       ? '⚡ 尚有 [加速額外動作] 可執行武器攻擊、疾走或撤離'
-      : '長按技能可查 5e 範圍與輪數';
+      : '長按技能可查 5e 範圍與輪數 · 快捷鍵 1-9 / M / Z / E / Space';
+  }
+  endBtn.classList.toggle('opacity-40', awaitingRoll);
+  endBtn.classList.toggle('cursor-not-allowed', awaitingRoll);
+
+  /* 同步頂部自動結算按鈕與手機版精簡快捷動作列 */
+  const autoBtn = document.getElementById('btn-auto-resolve-toggle');
+  if (autoBtn) {
+    const autoOn = Boolean(battleState.autoResolveSimpleRolls);
+    autoBtn.innerHTML = `<i class="fa-solid fa-bolt mr-1 ${autoOn ? 'text-amber-300' : ''}"></i>自動結算：${autoOn ? '開' : '關'}`;
+    autoBtn.className = autoOn
+      ? 'px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400 text-amber-200 text-xs font-black shrink-0 transition whitespace-nowrap'
+      : 'px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-bold shrink-0 transition whitespace-nowrap';
+  }
+  const mqMove = document.getElementById('mq-move');
+  const mqMoveLabel = document.getElementById('mq-move-label');
+  const mqBasic = document.getElementById('mq-basic');
+  const mqUndo = document.getElementById('mq-undo');
+  const mqEnd = document.getElementById('mq-end');
+  const mqEndLabel = document.getElementById('mq-end-label');
+  if (mqMove && mqMoveLabel) {
+    const canMoveNow = isPlayer && unit.remainingMove >= 1 && !isMovementDisabled(unit) && !awaitingRoll;
+    mqMove.disabled = !canMoveNow;
+    mqMoveLabel.textContent = `移動(${formatMove(unit.remainingMove)})`;
+    mqMove.classList.toggle('ring-2', battleState.selectedActionMode === 'move');
+    mqMove.classList.toggle('ring-sky-400', battleState.selectedActionMode === 'move');
+  }
+  if (mqBasic) {
+    const canBasicNow = isPlayer && Boolean(unit.basicAttack) && (unit.hasAction || unit.hasHasteAction || (unit.extraAttackPending || 0) > 0) && !awaitingRoll;
+    mqBasic.disabled = !canBasicNow;
+    mqBasic.classList.toggle('ring-2', battleState.selectedActionMode === 'basic');
+    mqBasic.classList.toggle('ring-rose-400', battleState.selectedActionMode === 'basic');
+  }
+  if (mqUndo) mqUndo.disabled = !canUndo;
+  if (mqEnd && mqEndLabel) {
+    mqEnd.disabled = !isPlayer || awaitingRoll;
+    mqEndLabel.textContent = isEndArmed ? '確認結束' : (allActionsSpent ? '完成回合' : '結束');
+    mqEnd.className = isEndArmed
+      ? 'px-1.5 py-2 rounded-xl bg-rose-500 text-slate-950 text-[11px] font-black flex flex-col items-center justify-center gap-0.5 active:scale-95 transition animate-pulse'
+      : allActionsSpent
+        ? 'px-1.5 py-2 rounded-xl bg-amber-500 text-slate-950 text-[11px] font-black flex flex-col items-center justify-center gap-0.5 active:scale-95 transition'
+        : 'px-1.5 py-2 rounded-xl bg-slate-800 border border-amber-500/50 text-amber-200 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 active:scale-95 transition disabled:opacity-40';
   }
   renderD20ResolutionPanel(popD20Die);
 }
@@ -1481,16 +1744,96 @@ export function initGameUI() {
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       const tag = event.target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || event.target?.isContentEditable) return;
-      if (event.key === 'r' || event.key === 'R') {
+      if (!battleState.active) return;
+      const hasOpenModal = [
+        'rules-modal', 'skill-detail-modal', 'class-compendium-modal',
+        'character-builder-modal', 'campaign-camp-modal', 'campaign-inventory-modal',
+        'campaign-shop-modal', 'level-up-modal'
+      ].some(id => {
+        const el = document.getElementById(id);
+        return el && !el.classList.contains('hidden');
+      });
+      if (hasOpenModal) return;
+
+      const key = event.key;
+      if (key === 'r' || key === 'R') {
         const curr = getCurrentUnit();
         const sk = curr?.faction === 'player' ? getSelectedAoeSkill(curr) : null;
         const canRotate = sk && (
           isRotatableAoeShape(sk.aoeShape) ||
           (isDirectionalSelfAoeShape(sk.aoeShape) && battleState.lockedAoeTarget)
         );
-        if (battleState.active && canRotate) {
+        if (canRotate) {
           event.preventDefault();
           rotateAoeDirection();
+        }
+        return;
+      }
+
+      if (key === ' ' || key === 'Enter') {
+        if (battleState.pendingRollResolution) {
+          const confirmBtn = document.querySelector('#d20-confirm-row button');
+          if (confirmBtn) {
+            event.preventDefault();
+            confirmBtn.click();
+          }
+          return;
+        }
+        if (battleState.lockedAoeTarget) {
+          event.preventDefault();
+          confirmLockedAoeCast();
+          return;
+        }
+        if (battleState.lockedMoveTarget) {
+          event.preventDefault();
+          confirmLockedMove();
+          return;
+        }
+        return;
+      }
+
+      if (key === 'Escape') {
+        if (battleState.lockedAoeTarget) {
+          event.preventDefault();
+          cancelLockedAoePreview();
+          return;
+        }
+        if (battleState.lockedMoveTarget) {
+          event.preventDefault();
+          cancelLockedMovePreview();
+          return;
+        }
+        return;
+      }
+
+      if (battleState.pendingRollResolution || battleState.isAnimating) return;
+      const curr = getCurrentUnit();
+      if (!curr || curr.faction !== 'player') return;
+
+      if (key === 'e' || key === 'E') {
+        event.preventDefault();
+        requestEndCurrentUnitTurn();
+        return;
+      }
+      if (key === 'z' || key === 'Z') {
+        if (hasUndoableAction()) {
+          event.preventDefault();
+          undoPlayerMove();
+        }
+        return;
+      }
+      if (key === 'm' || key === 'M') {
+        event.preventDefault();
+        selectActionMode('move');
+        return;
+      }
+      if (/^[1-9]$/.test(key)) {
+        const idx = Number(key) - 1;
+        const candidates = Array.from(document.querySelectorAll('#action-buttons-grid button'))
+          .filter(btn => !btn.disabled && btn.getAttribute('aria-disabled') !== 'true');
+        if (candidates[idx]) {
+          event.preventDefault();
+          candidates[idx].click();
         }
       }
     });

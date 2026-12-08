@@ -1,9 +1,9 @@
 import './style.css'
 import { toggleSound } from './ui/audio.js'
-import { confirmAcidSplashSingle, confirmMultiBuffSelection, endCurrentUnitTurn, undoPlayerMove } from './core/combat.js'
+import { confirmAcidSplashSingle, confirmMultiBuffSelection, endCurrentUnitTurn, requestEndCurrentUnitTurn, selectActionMode, toggleAutoResolveSimpleRolls, undoPlayerMove } from './core/combat.js'
 import { runRosterDiagnostics } from './core/diagnostics.js'
 import { initGameUI, showToast } from './ui/hudView.js'
-import { rotateAoeDirection } from './ui/boardView.js'
+import { rotateAoeDirection, toggleBoardZoom } from './ui/boardView.js'
 import { closeSkillDetailModal, toggleRulesModal } from './ui/modals.js'
 import { toggleClassCompendiumModal } from './ui/classCompendiumModal.js'
 import {
@@ -53,7 +53,15 @@ window.startBattle = startCampaign
 window.returnToPrep = returnToPrep
 window.undoPlayerMove = undoPlayerMove
 window.rotateAoeDirection = rotateAoeDirection
+window.toggleBoardZoom = toggleBoardZoom
+window.selectActionMode = selectActionMode
 window.endCurrentUnitTurn = endCurrentUnitTurn
+window.requestEndCurrentUnitTurn = requestEndCurrentUnitTurn
+window.toggleAutoResolveSimpleRolls = toggleAutoResolveSimpleRolls
+window.scrollToBattleSection = (elId) => {
+  const target = document.getElementById(elId)
+  if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 window.confirmMultiBuffSelection = confirmMultiBuffSelection
 window.confirmAcidSplashSingle = confirmAcidSplashSingle
 window.closeSkillDetailModal = closeSkillDetailModal

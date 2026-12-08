@@ -65,6 +65,71 @@ const ZONE_VISUALS = {
 
 let savedBoardHintBeforeHover = null;
 
+export function isTouchOrNarrowViewport() {
+  if (typeof window === 'undefined') return false;
+  return Boolean(window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 1024);
+}
+
+export function toggleBoardZoom() {
+  battleState.boardZoomed = !battleState.boardZoomed;
+  playSfx('click');
+  syncBoardZoomUI(true);
+}
+
+export function syncBoardZoomUI(centerOnActive = false) {
+  const board = document.getElementById('battle-board');
+  const scrollWrap = document.getElementById('battle-board-scroll');
+  const btn = document.getElementById('btn-toggle-board-zoom');
+  const zoomed = Boolean(battleState.boardZoomed);
+  if (board) {
+    board.classList.toggle('hex-board-zoomed', zoomed);
+  }
+  if (btn) {
+    btn.innerHTML = zoomed
+      ? '<i class="fa-solid fa-magnifying-glass-minus mr-1"></i>還原 1×'
+      : '<i class="fa-solid fa-magnifying-glass-plus mr-1"></i>放大 1.5×';
+    btn.classList.toggle('bg-amber-500/25', zoomed);
+    btn.classList.toggle('border-amber-400', zoomed);
+    btn.classList.toggle('text-amber-200', zoomed);
+  }
+  if (centerOnActive && zoomed && scrollWrap) {
+    const curr = getCurrentUnit();
+    const tile = curr ? document.getElementById(`tile-${curr.x}-${curr.y}`) : null;
+    if (tile) {
+      const targetLeft = tile.offsetLeft - (scrollWrap.clientWidth - tile.clientWidth) / 2;
+      scrollWrap.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+    }
+  }
+}
+
+export function cancelLockedMovePreview() {
+  if (!battleState.lockedMoveTarget) return;
+  battleState.lockedMoveTarget = null;
+  playSfx('click');
+  const currUnit = getCurrentUnit();
+  const hintEl = document.getElementById('board-hint');
+  if (hintEl && currUnit) {
+    hintEl.innerHTML = `<i class="fa-solid fa-shoe-prints text-sky-400"></i> <b>${currUnit.name}</b>：點擊藍色高亮格子預覽路徑（剩餘 ${formatMove(currUnit.remainingMove)} 格）`;
+    savedBoardHintBeforeHover = null;
+  }
+  renderAllBattleUI();
+}
+
+export async function confirmLockedMove() {
+  if (!battleState.active || battleState.isAnimating || battleState.pendingRollResolution) return;
+  const locked = battleState.lockedMoveTarget;
+  const unit = getCurrentUnit();
+  if (!locked || !unit || unit.faction !== 'player') return;
+  if (locked.mode !== battleState.selectedActionMode) {
+    battleState.lockedMoveTarget = null;
+    renderAllBattleUI();
+    return;
+  }
+  const { x, y } = locked;
+  battleState.lockedMoveTarget = null;
+  await executeConfirmedMoveToTile(unit, x, y);
+}
+
 export function isDirectionalSelfAoeShape(shape) {
   return ['cone15', 'cone30', 'cube15_self', 'line30', 'line60', 'line100'].includes(shape);
 }
@@ -182,8 +247,15 @@ export async function confirmLockedAoeCast() {
   }
 
   const { x, y } = locked;
+  const selectedAoe = getSelectedAoeSkill(unit);
   battleState.lockedAoeTarget = null;
   playSfx('click');
+  const hintEl = document.getElementById('board-hint');
+  if (hintEl) {
+    const label = selectedAoe?.name || '範圍法術';
+    hintEl.innerHTML = `<i class="fa-solid fa-wand-sparkles text-amber-300"></i> 正在結算《<b>${label}</b>》效果，請於頂部結算區確認...`;
+    savedBoardHintBeforeHover = null;
+  }
 
   const prevUndoLen = battleState.undoHistory.length;
   const undoDiceCount = beginActionUndoCapture();
@@ -268,6 +340,107 @@ function getAttackRangeTiles(unit) {
   return tiles;
 }
 
+async function executeConfirmedMoveToTile(unit, x, y) {
+  const isManeuverAllyMove = battleState.selectedActionMode === 'maneuver_ally_move';
+  const maneuverSelection = isManeuverAllyMove ? battleState.multiSelectState : null;
+  const movingUnit = isManeuverAllyMove
+    ? battleState.units.find(candidate => candidate.uid === maneuverSelection?.allyUid)
+    : unit;
+  if (!movingUnit) return;
+  const moveOption = battleState.reachableTiles.find(t => t.x === x && t.y === y);
+  if (!moveOption) return;
+
+  if (movingUnit.statuses.some(s => s.rooted)) {
+    showToast(`${movingUnit.name} 目前被束縛，無法移動！`);
+    return;
+  }
+
+  battleState.lockedMoveTarget = null;
+  const sessionId = battleState.sessionId;
+  const undoDiceCount = beginActionUndoCapture();
+  battleState.isAnimating = true;
+  try {
+    const oaAttackers = getPathOpportunityAttackers(movingUnit, moveOption.path)
+      .filter(defender => !isManeuverAllyMove || defender.uid !== maneuverSelection.targetUid);
+    movingUnit.x = moveOption.x;
+    movingUnit.y = moveOption.y;
+    if (!isManeuverAllyMove) {
+      movingUnit.remainingMove = Math.max(0, Math.round((movingUnit.remainingMove - moveOption.dist) * 10) / 10);
+      movingUnit.movedTilesThisTurn = (movingUnit.movedTilesThisTurn || 0) + Math.max(0, (moveOption.path?.length || 1) - 1);
+      /* 靈體衛士光環隨施法者移動 */
+      battleState.activeZones.forEach(z => {
+        if (z.type === 'spirit_guardians' && z.casterUid === movingUnit.uid) {
+          z.tiles = getAffectedTilesForAoe(movingUnit, { aoeShape: 'radius3' }, movingUnit.x, movingUnit.y);
+        }
+      });
+      battleState.units.forEach(candidate => {
+        const gaze = candidate.statuses?.find(status =>
+          status.id === 'hypnotic_gaze' && status.sourceUid === movingUnit.uid
+        );
+        if (gaze && getUnitDistance(movingUnit, candidate) > 1) {
+          candidate.statuses = candidate.statuses.filter(status => status !== gaze);
+          addCombatLog(
+            `<span class="text-purple-300">👁️【${movingUnit.name}】</span>移動離開 5 呎範圍，【${candidate.name}】身上的《催眠凝視》結束。`,
+            'border-slate-700 bg-slate-900/60'
+          );
+        }
+      });
+    }
+    playSfx('click');
+    renderAllBattleUI();
+
+    for (const defender of oaAttackers) {
+      if (!battleState.active || battleState.sessionId !== sessionId || movingUnit.hp <= 0 || movingUnit.isDead) break;
+      if (!defender.hasReaction || defender.hp <= 0 || defender.isDead) continue;
+
+      defender.hasReaction = false;
+      const oaSpec = defender.attack || defender.basicAttack || {
+        name: '近戰借機攻擊', range: 1, atkMod: 4, diceCount: 1, diceSides: 6, dmgMod: 2, dmgType: '揮砍'
+      };
+      addCombatLog(
+        `<span class="text-rose-400 font-bold">⚡ 觸發借機攻擊！</span>【${movingUnit.name}】離開【${defender.name}】的近戰觸及範圍，【${defender.name}】消耗反應揮刀攔截！`,
+        'border-rose-500 bg-rose-950/35'
+      );
+      await resolveSingleAttack(defender, movingUnit, { ...oaSpec, name: `${oaSpec.name} (借機)`, isOpportunityAttack: true }, false, false);
+      if (!battleState.active || battleState.sessionId !== sessionId) return;
+      renderAllBattleUI();
+      await sleep(320);
+      if (!battleState.active || battleState.sessionId !== sessionId) return;
+      if (checkBattleOutcome()) return;
+      if (movingUnit.hp <= 0 || movingUnit.isDead) {
+        setTimeout(() => {
+          if (battleState.active && battleState.sessionId === sessionId && getCurrentUnit()?.uid === unit.uid) endCurrentUnitTurn();
+        }, 0);
+        return;
+      }
+    }
+
+    await triggerZoneEffectsOnUnit(movingUnit, '移動踏入領域', moveOption.path);
+    if (!battleState.active || battleState.sessionId !== sessionId) return;
+    if (checkBattleOutcome()) return;
+    if (isManeuverAllyMove) {
+      movingUnit.hasReaction = false;
+      battleState.multiSelectState = null;
+      battleState.reachableTiles = [];
+      battleState.selectedActionMode = 'move';
+      addCombatLog(
+        `<span class="text-amber-300 font-bold">🏃【${movingUnit.name}】</span>消耗反應移動 ${moveOption.dist} 格；【${maneuverSelection.targetName}】無法對這次移動發動借機攻擊。`,
+        'border-amber-400 bg-amber-950/25'
+      );
+      finishPlayerStep(unit);
+    } else {
+      selectActionMode('move', true);
+    }
+  } finally {
+    movingUnit.statuses = movingUnit.statuses.filter(status => status.id !== 'evasive_footwork');
+    if (battleState.sessionId === sessionId) {
+      battleState.isAnimating = false;
+      finishActionUndoCapture(undoDiceCount);
+      if (battleState.active) renderAllBattleUI();
+    }
+  }
+}
+
 export async function handleTileClick(x, y) {
   /* 手機／觸控友善：任何時候點擊棋盤格子皆同步更新右側頂部檢視器 */
   if (battleState.active) {
@@ -286,96 +459,36 @@ export async function handleTileClick(x, y) {
       : unit;
     if (!movingUnit) return;
     const moveOption = battleState.reachableTiles.find(t => t.x === x && t.y === y);
-    if (!moveOption) return;
+    if (!moveOption) {
+      if (battleState.lockedMoveTarget) {
+        battleState.lockedMoveTarget = null;
+        renderAllBattleUI();
+      }
+      return;
+    }
 
     if (movingUnit.statuses.some(s => s.rooted)) {
       showToast(`${movingUnit.name} 目前被束縛，無法移動！`);
       return;
     }
 
-    const sessionId = battleState.sessionId;
-    const undoDiceCount = beginActionUndoCapture();
-    battleState.isAnimating = true;
-    try {
-      const oaAttackers = getPathOpportunityAttackers(movingUnit, moveOption.path)
-        .filter(defender => !isManeuverAllyMove || defender.uid !== maneuverSelection.targetUid);
-      movingUnit.x = moveOption.x;
-      movingUnit.y = moveOption.y;
-      if (!isManeuverAllyMove) {
-        movingUnit.remainingMove = Math.max(0, Math.round((movingUnit.remainingMove - moveOption.dist) * 10) / 10);
-        movingUnit.movedTilesThisTurn = (movingUnit.movedTilesThisTurn || 0) + Math.max(0, (moveOption.path?.length || 1) - 1);
-        /* 靈體衛士光環隨施法者移動 */
-        battleState.activeZones.forEach(z => {
-          if (z.type === 'spirit_guardians' && z.casterUid === movingUnit.uid) {
-            z.tiles = getAffectedTilesForAoe(movingUnit, { aoeShape: 'radius3' }, movingUnit.x, movingUnit.y);
-          }
-        });
-        battleState.units.forEach(candidate => {
-          const gaze = candidate.statuses?.find(status =>
-            status.id === 'hypnotic_gaze' && status.sourceUid === movingUnit.uid
-          );
-          if (gaze && getUnitDistance(movingUnit, candidate) > 1) {
-            candidate.statuses = candidate.statuses.filter(status => status !== gaze);
-            addCombatLog(
-              `<span class="text-purple-300">👁️【${movingUnit.name}】</span>移動離開 5 呎範圍，【${candidate.name}】身上的《催眠凝視》結束。`,
-              'border-slate-700 bg-slate-900/60'
-            );
-          }
-        });
-      }
-      playSfx('click');
-      renderAllBattleUI();
-
-      for (const defender of oaAttackers) {
-        if (!battleState.active || battleState.sessionId !== sessionId || movingUnit.hp <= 0 || movingUnit.isDead) break;
-        if (!defender.hasReaction || defender.hp <= 0 || defender.isDead) continue;
-
-        defender.hasReaction = false;
-        const oaSpec = defender.attack || defender.basicAttack || {
-          name: '近戰借機攻擊', range: 1, atkMod: 4, diceCount: 1, diceSides: 6, dmgMod: 2, dmgType: '揮砍'
-        };
-        addCombatLog(
-          `<span class="text-rose-400 font-bold">⚡ 觸發借機攻擊！</span>【${movingUnit.name}】離開【${defender.name}】的近戰觸及範圍，【${defender.name}】消耗反應揮刀攔截！`,
-          'border-rose-500 bg-rose-950/35'
-        );
-        await resolveSingleAttack(defender, movingUnit, { ...oaSpec, name: `${oaSpec.name} (借機)`, isOpportunityAttack: true }, false, false);
-        if (!battleState.active || battleState.sessionId !== sessionId) return;
+    /* 手機／觸控與窄屏友善：移動採兩段式預覽（第 1 下顯示路徑與借機警告，再點同格或按確認鍵才執行移動） */
+    if (isTouchOrNarrowViewport()) {
+      const prevLocked = battleState.lockedMoveTarget;
+      const isSameLocked = prevLocked &&
+        prevLocked.mode === battleState.selectedActionMode &&
+        prevLocked.x === x &&
+        prevLocked.y === y;
+      if (!isSameLocked) {
+        battleState.lockedMoveTarget = { x, y, mode: battleState.selectedActionMode };
+        playSfx('click');
+        savedBoardHintBeforeHover = null;
         renderAllBattleUI();
-        await sleep(320);
-        if (!battleState.active || battleState.sessionId !== sessionId) return;
-        if (checkBattleOutcome()) return;
-        if (movingUnit.hp <= 0 || movingUnit.isDead) {
-          setTimeout(() => {
-            if (battleState.active && battleState.sessionId === sessionId && getCurrentUnit()?.uid === unit.uid) endCurrentUnitTurn();
-          }, 0);
-          return;
-        }
-      }
-
-      await triggerZoneEffectsOnUnit(movingUnit, '移動踏入領域', moveOption.path);
-      if (!battleState.active || battleState.sessionId !== sessionId) return;
-      if (checkBattleOutcome()) return;
-      if (isManeuverAllyMove) {
-        movingUnit.hasReaction = false;
-        battleState.multiSelectState = null;
-        battleState.reachableTiles = [];
-        battleState.selectedActionMode = 'move';
-        addCombatLog(
-          `<span class="text-amber-300 font-bold">🏃【${movingUnit.name}】</span>消耗反應移動 ${moveOption.dist} 格；【${maneuverSelection.targetName}】無法對這次移動發動借機攻擊。`,
-          'border-amber-400 bg-amber-950/25'
-        );
-        finishPlayerStep(unit);
-      } else {
-        selectActionMode('move', true);
-      }
-    } finally {
-      movingUnit.statuses = movingUnit.statuses.filter(status => status.id !== 'evasive_footwork');
-      if (battleState.sessionId === sessionId) {
-        battleState.isAnimating = false;
-        finishActionUndoCapture(undoDiceCount);
-        if (battleState.active) renderAllBattleUI();
+        return;
       }
     }
+
+    await executeConfirmedMoveToTile(unit, x, y);
     return;
   }
 
@@ -525,7 +638,7 @@ export function renderBoard() {
         if (selectedAoeSkill) {
           tile.classList.add('tile-aoe-aimable');
         } else {
-          const occupant = getUnitAt(x, y);
+          const occupant = getOccupyingUnitAt(x, y);
           const isFriendlyPlacement = battleState.selectedActionMode === 'skill:w_minor_conjuration' ||
             battleState.selectedActionMode === 'skill:conjure_animals' ||
             battleState.selectedActionMode === 'skill:flaming_sphere';
@@ -703,6 +816,7 @@ export function renderBoard() {
     updateAoeHoverPreview();
   };
 
+  syncBoardZoomUI(false);
   updateAoeHoverPreview();
 }
 
@@ -737,12 +851,16 @@ export function updateAoeHoverPreview() {
   const currUnit = getCurrentUnit();
   if (!battleState.active || !currUnit || currUnit.faction !== 'player') return;
 
-  /* 1. 移動模式：懸停可達藍格時顯示完整最短六角路徑 ＋ 借機攻擊紅閃警告 */
+  /* 1. 移動模式：懸停或觸控鎖定可達藍格時顯示完整最短六角路徑 ＋ 借機攻擊紅閃警告 */
   const isManeuverAllyMove = battleState.selectedActionMode === 'maneuver_ally_move';
   if (battleState.selectedActionMode === 'move' || isManeuverAllyMove) {
-    if (!battleState.hoverTile) return;
+    const lockedMove = battleState.lockedMoveTarget && battleState.lockedMoveTarget.mode === battleState.selectedActionMode
+      ? battleState.lockedMoveTarget
+      : null;
+    const previewPt = lockedMove || battleState.hoverTile;
+    if (!previewPt) return;
     const moveOption = battleState.reachableTiles.find(
-      t => t.x === battleState.hoverTile.x && t.y === battleState.hoverTile.y
+      t => t.x === previewPt.x && t.y === previewPt.y
     );
     if (!moveOption || !Array.isArray(moveOption.path) || moveOption.path.length < 2) return;
 
@@ -782,15 +900,17 @@ export function updateAoeHoverPreview() {
 
       const hintEl = document.getElementById('board-hint');
       if (hintEl) {
-        if (savedBoardHintBeforeHover === null) savedBoardHintBeforeHover = hintEl.innerHTML;
+        if (!lockedMove && savedBoardHintBeforeHover === null) savedBoardHintBeforeHover = hintEl.innerHTML;
         const names = attackers.map(a => `【${a.name}】`).join('、');
-        hintEl.innerHTML = `<span class="text-rose-400 font-black animate-pulse">⚠️ 借機警告：此路徑（耗 ${formatMove(moveOption.dist)} 格）將觸發 ${names} 的借機攻擊！可嘗試繞路或先執行「撤離 (Disengage)」</span>`;
+        const confirmSuffix = lockedMove ? '（再點該格或按頂部「✅ 確認移動」執行）' : '可嘗試繞路或先執行「撤離 (Disengage)」';
+        hintEl.innerHTML = `<span class="text-rose-400 font-black animate-pulse">⚠️ 借機警告：此路徑（耗 ${formatMove(moveOption.dist)} 格）將觸發 ${names} 的借機攻擊！${confirmSuffix}</span>`;
       }
     } else {
       const hintEl = document.getElementById('board-hint');
       if (hintEl) {
-        if (savedBoardHintBeforeHover === null) savedBoardHintBeforeHover = hintEl.innerHTML;
-        hintEl.innerHTML = `<i class="fa-solid fa-route text-sky-300"></i> <b>移動路徑預覽</b>：消耗 <b>${formatMove(moveOption.dist)}</b> 格（安全無借機攻擊）`;
+        if (!lockedMove && savedBoardHintBeforeHover === null) savedBoardHintBeforeHover = hintEl.innerHTML;
+        const confirmSuffix = lockedMove ? ' · 再點該格或按頂部「✅ 確認移動」執行' : '（安全無借機攻擊）';
+        hintEl.innerHTML = `<i class="fa-solid fa-route text-sky-300"></i> <b>移動路徑預覽</b>：消耗 <b>${formatMove(moveOption.dist)}</b> 格${confirmSuffix}`;
       }
     }
     return;

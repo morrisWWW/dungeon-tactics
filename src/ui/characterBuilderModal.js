@@ -65,9 +65,18 @@ const RECOMMENDED_SCORE_ORDER = {
 };
 const SCORES_FOR_RECOMMENDATION = [15, 14, 13, 12, 10, 8];
 const AVATARS = [
-  'fa-shield-halved', 'fa-hat-wizard', 'fa-sun', 'fa-mask',
-  'fa-fire-flame-curved', 'fa-eye', 'fa-music', 'fa-compass',
-  'fa-leaf', 'fa-yin-yang', 'fa-cross', 'fa-dragon'
+  { id: 'fa-shield-halved', label: '盾徽（重甲前衛）' },
+  { id: 'fa-hat-wizard', label: '法師尖帽（奧術施法）' },
+  { id: 'fa-sun', label: '旭日聖徽（神術治癒）' },
+  { id: 'fa-mask', label: '暗影面具（潛行遊蕩）' },
+  { id: 'fa-fire-flame-curved', label: '烈焰怒火（狂戰猛攻）' },
+  { id: 'fa-eye', label: '奧術之眼（魔契秘術）' },
+  { id: 'fa-music', label: '吟遊樂符（激勵控場）' },
+  { id: 'fa-compass', label: '荒野羅盤（遊俠獵手）' },
+  { id: 'fa-leaf', label: '自然之葉（德魯伊變身）' },
+  { id: 'fa-yin-yang', label: '太極氣韻（武僧拳宗）' },
+  { id: 'fa-cross', label: '聖光十字（聖武士誓言）' },
+  { id: 'fa-dragon', label: '龍脈印記（術士血脈）' }
 ];
 
 let builderScores = { ...DEFAULT_SCORES };
@@ -495,7 +504,7 @@ function renderModalMarkup() {
     .map(anc => `<option value="${anc.id}">${escapeHtml(anc.name)} · ${escapeHtml(anc.dmgType)} · ${escapeHtml(anc.shapeLabel)} (${escapeHtml(anc.saveLabel)})</option>`)
     .join('');
   const abilityOptions = ABILITIES.map(ability => `<option value="${ability.key}">${ability.label}</option>`).join('');
-  const avatarOptions = AVATARS.map(icon => `<option value="${icon}">${icon.replace('fa-', '')}</option>`).join('');
+  const avatarOptions = AVATARS.map(av => `<option value="${av.id}">${av.label}</option>`).join('');
 
   modal.innerHTML = `
     <div class="fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-sm p-2 sm:p-5 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="builder-title">

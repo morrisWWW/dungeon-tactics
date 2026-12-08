@@ -27,6 +27,13 @@ body {
   box-shadow: inset 0 0 35px rgba(0, 0, 0, 0.9), 0 12px 32px rgba(0, 0, 0, 0.8);
   overflow: visible;
 }
+.hex-board.hex-board-zoomed {
+  min-width: 580px;
+}
+#battle-board-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
 .hex-row {
   display: flex;
   width: 100%;
@@ -238,6 +245,15 @@ body,
   overscroll-behavior: contain;
 }
 
+#action-buttons-grid button[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+@media (max-width: 639px) {
+  #action-buttons-grid button {
+    min-height: 40px;
+  }
+}
 /* 移動路徑高亮預覽與借機攻擊紅閃警告 */
 .tile-move-path .hex-shape {
   background-color: #38bdf8;

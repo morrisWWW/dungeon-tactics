@@ -340,7 +340,7 @@ function renderCampaignInventory() {
       ${consumableHtml}
     </div>
     <p class="rounded-lg border border-emerald-500/20 bg-emerald-950/20 px-3 py-2 text-[10px] text-emerald-100">
-      治療藥水可在戰鬥右側「戰鬥消耗品」區以附贈動作飲用；也可在路線圖背包中選擇隊員直接使用。
+      治療藥水可在戰鬥「隨身道具與通用動作」區以附贈動作飲用；也可在路線圖背包中選擇隊員直接使用。
     </p>
     <section class="space-y-2"><h3 class="text-xs font-black text-indigo-200">隊員裝備與即時屬性預覽</h3>${partyHtml}</section>
     <section class="space-y-2"><h3 class="text-xs font-black text-amber-200">未裝備背包物品</h3><div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${bagHtml}</div></section>
