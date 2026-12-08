@@ -291,7 +291,7 @@ export function getDefaultWeaponLoadout(classId) {
     monk: 'quarterstaff',
     paladin: 'longsword',
     ranger: 'longbow',
-    rogue: 'rapier',
+    rogue: 'dagger',
     sorcerer: 'dagger',
     warlock: 'quarterstaff',
     wizard: 'quarterstaff'

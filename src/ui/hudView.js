@@ -1145,7 +1145,7 @@ export function renderActiveUnitPanel({ popD20Die = false } = {}) {
       ? `額外×${unit.extraAttackPending}`
       : usingHasteOnly
         ? '[加速額外動作]'
-        : (unit.thrownAttack.isBackupRanged ? '遠程' : '投擲');
+        : '投擲';
     thrownBtn.innerHTML = `<span class="truncate"><i class="fa-solid fa-bullseye mr-1.5"></i>${formatResponsiveSkillLabel(unit.thrownAttack.name)}</span><span class="text-[10px] opacity-90 shrink-0 ${usingExtraForThrown ? 'text-amber-300 font-black' : usingHasteOnly ? 'text-cyan-300 font-black' : ''}">${thrownTag}</span>`;
     bindLongPress(
       thrownBtn,

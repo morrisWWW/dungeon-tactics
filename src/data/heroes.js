@@ -151,9 +151,9 @@ export const HERO_TEMPLATES = [
     stats: { str: 0, dex: 3, con: 2, int: 2, wis: 1, cha: 0 },
     abilityScores: { str: 10, dex: 16, con: 14, int: 14, wis: 12, cha: 10 },
     basicAttack: {
-      id: 'r_rapier', name: '細劍刺擊 (偷襲)', type: 'sneak_attack', range: 1,
-      atkMod: 5, diceCount: 1, diceSides: 8, dmgMod: 3, dmgType: '穿刺',
-      desc: '近戰靈巧武器：觸及 5 呎，+5 命中，1d8+3 穿刺傷；目標相鄰我方隊友或你有優勢且無劣勢時，每回合一次額外附加 2d6（Lv.5 升 3d6）偷襲傷害！'
+      id: 'r_dagger', name: '匕首刺擊 (偷襲)', type: 'sneak_attack', range: 1,
+      atkMod: 5, diceCount: 1, diceSides: 4, dmgMod: 3, dmgType: '穿刺',
+      desc: '近戰靈巧輕型武器（兼可投擲 20/60 呎）：+5 命中，1d4+3 穿刺傷；目標相鄰我方隊友或你有優勢且無劣勢時，每回合一次額外附加 2d6（Lv.5 升 3d6）偷襲傷害！'
     },
     skills: [],
     classFeatures: [

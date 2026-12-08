@@ -3324,19 +3324,7 @@ export function startBattle() {
           mainWeapon, classId, levelStats, levelBonuses.proficiencyBonus,
           'main', offhandWeapon, Boolean(weaponLoadout.offHand), fighterStyle, level, true
         )
-      : (classId === 'rogue' && (!mainWeapon || !mainWeapon.ranged)
-          ? (() => {
-              const shortbow = STARTING_WEAPONS.find(w => w.id === 'shortbow');
-              if (!shortbow) return null;
-              const bowSpec = createWeaponAttack(
-                shortbow, classId, levelStats, levelBonuses.proficiencyBonus,
-                'main', null, false, fighterStyle, level, false
-              );
-              bowSpec.name = '短弓射擊 (16格)';
-              bowSpec.isBackupRanged = true;
-              return bowSpec;
-            })()
-          : null);
+      : null;
     const offhandAttack = offhandWeapon
       ? createWeaponAttack(
           offhandWeapon, classId, levelStats, levelBonuses.proficiencyBonus,
@@ -3909,7 +3897,7 @@ export function toggleGreatWeaponMasterMode() {
 
 export function toggleSharpshooterMode() {
   const unit = getCurrentUnit();
-  const hasRangedWeapon = Boolean(unit?.basicAttack?.isRangedWeapon || unit?.offhandAttack?.isRangedWeapon || unit?.thrownAttack?.isRangedWeapon);
+  const hasRangedWeapon = Boolean(unit?.basicAttack?.isRangedWeapon || unit?.offhandAttack?.isRangedWeapon);
   if (!unit || unit.faction !== 'player' || !hasSharpshooterFeat(unit) || !hasRangedWeapon) {
     showToast('神射手需要持用熟練的遠程武器。');
     return;
