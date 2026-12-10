@@ -2,6 +2,7 @@ html,
 body {
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   margin: 0;
   padding: 0;
   overflow: hidden;
@@ -15,6 +16,7 @@ body {
 .game-screen {
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
 }
 .font-fantasy {
@@ -33,9 +35,10 @@ body {
   scrollbar-width: none;
 }
 .fantasy-panel {
-  background: linear-gradient(145deg, rgba(22, 27, 40, 0.96), rgba(13, 16, 25, 0.98));
-  border: 1px solid rgba(212, 175, 55, 0.28);
-  box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.75);
+  background: linear-gradient(145deg, #161c2c, #0d111c);
+  background-color: #111726;
+  border: 1px solid rgba(212, 175, 55, 0.34);
+  box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.85);
 }
 
 /* Odd-R 交錯蜂巢六角形棋盤（14 列 × 12 行，尖頂 Pointy-Top Hex） */
@@ -541,13 +544,14 @@ body,
 }
 
 .dungeon-event-card {
-  background:
+  background-color: #171310 !important;
+  background-image:
     radial-gradient(circle at top right, rgba(217, 160, 74, 0.14), transparent 55%),
-    linear-gradient(160deg, rgba(31, 25, 20, 0.98), rgba(15, 17, 26, 0.99));
-  border: 2px solid rgba(217, 170, 72, 0.58);
+    linear-gradient(160deg, #211a14 0%, #111420 100%) !important;
+  border: 2px solid #d9aa48;
   box-shadow:
     inset 0 0 28px rgba(180, 130, 50, 0.12),
-    0 20px 50px rgba(0, 0, 0, 0.85);
+    0 20px 50px rgba(0, 0, 0, 0.92);
 }
 
 @keyframes partyTokenPulse {
@@ -938,17 +942,36 @@ body,
 }
 
 .retro-panel-navy {
-  background: linear-gradient(180deg, rgba(20, 34, 66, 0.96) 0%, rgba(12, 21, 44, 0.98) 100%);
+  background-color: #101b36;
+  background-image: linear-gradient(180deg, #162547 0%, #0b1429 100%);
 }
 
 .retro-panel-parchment {
-  background: linear-gradient(180deg, rgba(35, 28, 21, 0.97) 0%, rgba(20, 17, 14, 0.99) 100%);
+  background-color: #1b1612;
+  background-image: linear-gradient(180deg, #261e17 0%, #15120e 100%);
   border-color: #c89b3c;
 }
 
 .retro-panel-log {
-  background: linear-gradient(180deg, rgba(13, 21, 40, 0.88) 0%, rgba(8, 13, 26, 0.93) 100%);
-  border-color: rgba(203, 213, 225, 0.52);
+  background-color: #0b1324;
+  background-image: linear-gradient(180deg, #101b33 0%, #09101f 100%);
+  border-color: rgba(203, 213, 225, 0.58);
+}
+
+/* 彈出視窗專用 100% 不透明背景與高對比遮罩（徹底消除背景透字問題） */
+.retro-modal-backdrop {
+  background-color: rgba(4, 7, 15, 0.92) !important;
+}
+
+.retro-modal-card {
+  background-color: #0e1830 !important;
+  background-image: linear-gradient(180deg, #162547 0%, #0b1326 100%) !important;
+  color: #f1f5f9;
+}
+
+#toast-msg {
+  background-color: #0f1a33 !important;
+  background-image: linear-gradient(180deg, #18284d 0%, #0c1428 100%) !important;
 }
 
 .retro-subbar {
@@ -1166,9 +1189,9 @@ body,
 }
 
 .retro-hint-strip {
-  background: rgba(11, 18, 36, 0.88);
-  border: 1.5px solid rgba(212, 175, 55, 0.55);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.7);
+  background: #0c1428;
+  border: 1.5px solid rgba(212, 175, 55, 0.65);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.78);
   border-radius: 2px;
 }
 
@@ -1955,5 +1978,321 @@ body,
   .builder-portrait-preview {
     width: 144px;
     height: 192px;
+  }
+}
+
+.mobile-only-btn {
+  display: none !important;
+}
+
+/* =====================================================================
+   手機網頁版專屬響應式介面（<= 900px · 支援直屏與橫屏觸控完整遊玩）
+   桌面 1280×800 / 1440×900 維持原本零捲軸全螢幕 PC HUD，不受影響
+   ===================================================================== */
+@media (max-width: 900px) {
+  .mobile-only-btn {
+    display: inline-flex !important;
+  }
+
+  /* 1. 主標題畫面：允許小螢幕內部流暢滾動，隱藏可能重疊的兩側火把 */
+  #screen-title {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    justify-content: flex-start;
+    padding: 20px 14px calc(24px + env(safe-area-inset-bottom, 0px)) 14px;
+  }
+  .title-torch {
+    display: none;
+  }
+
+  /* 2. 小隊編組畫面（Hero Dossier 轉為單欄觸控流暢捲動佈局） */
+  .prep-topbar {
+    height: auto !important;
+    flex-wrap: wrap;
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .prep-topbar > div:first-child {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+  .prep-topbar > div:last-child {
+    width: 100%;
+    justify-content: space-between;
+  }
+  #btn-prep-diff-vault {
+    padding-left: 6px !important;
+    padding-right: 6px !important;
+  }
+  #prep-vault-diff-badge {
+    display: none;
+  }
+  #prep-dossier-main {
+    display: flex !important;
+    flex-direction: column;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px;
+    gap: 8px;
+  }
+  #prep-left-col,
+  #prep-right-col {
+    flex: none !important;
+    overflow: visible !important;
+    height: auto !important;
+  }
+  #prep-hero-stage {
+    min-height: 224px;
+    padding-top: 26px;
+    padding-bottom: 18px;
+  }
+  #prep-block-equipment .grid-cols-3 {
+    grid-template-columns: 1fr !important;
+    gap: 6px;
+  }
+  #prep-block-skills {
+    flex: none !important;
+    overflow: visible !important;
+  }
+  #prep-skills-grid-inner {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+  #prep-detail-inspector {
+    height: auto !important;
+    min-height: 76px !important;
+    max-height: none !important;
+  }
+  .prep-footer {
+    height: auto !important;
+    flex-wrap: wrap;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)) 8px;
+    gap: 6px;
+  }
+  #prep-role-balance {
+    flex-wrap: wrap;
+  }
+
+  /* 3. 地城羊皮紙地圖畫面：觸控橫向滑動更流暢 */
+  #screen-map .retro-subbar {
+    padding: 8px 10px;
+  }
+  #campaign-map-layers {
+    height: 310px !important;
+  }
+
+  /* 4. 戰鬥畫面（#screen-battle）：切換為縱向 Flexbox 觸控戰棋佈局，絕不重疊裁切 */
+  #screen-battle {
+    display: flex !important;
+    flex-direction: column;
+    height: 100dvh;
+    overflow: hidden;
+  }
+  #screen-battle.hidden {
+    display: none !important;
+  }
+
+  /* 頂部先攻條與提示列 */
+  #hud-top-center {
+    order: 1;
+    position: static !important;
+    transform: none !important;
+    width: 100%;
+    padding: 4px 6px 2px 6px;
+    gap: 3px;
+    pointer-events: auto;
+    flex-shrink: 0;
+  }
+  #hud-top-center > div:first-child {
+    width: 100%;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    padding: 3px 6px;
+  }
+  #board-hint-container {
+    width: 100%;
+    max-width: 100% !important;
+    padding: 2px 8px;
+  }
+  #board-hint {
+    font-size: 10.5px;
+  }
+
+  /* 頂部工具列（緊湊單行置中，含手機放大切換鈕） */
+  #hud-top-tools {
+    order: 2;
+    position: static !important;
+    width: 100%;
+    padding: 2px 6px 4px 6px;
+    justify-content: space-between;
+    flex-shrink: 0;
+    gap: 4px;
+  }
+  #hud-top-tools .retro-icon-btn {
+    height: 28px;
+    min-width: 28px;
+    font-size: 11px;
+  }
+  #btn-reset-view {
+    display: none !important;
+  }
+
+  /* 中央六角棋盤可視區（填滿剩餘高度；放大時支援單指平滑捲動） */
+  #battle-board-viewport {
+    order: 3;
+    position: relative !important;
+    inset: auto !important;
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    padding: 4px !important;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #battle-board-viewport.mobile-board-zoomed {
+    overflow: auto !important;
+    -webkit-overflow-scrolling: touch;
+    align-items: flex-start !important;
+    justify-content: flex-start !important;
+    touch-action: pan-x pan-y;
+  }
+  #battle-board-viewport.mobile-board-zoomed #battle-board-scroll {
+    display: block;
+    overflow: visible;
+  }
+
+  /* 目標檢視條：單行緊湊條，絕不壓住棋盤 */
+  #inspector-panel {
+    order: 4;
+    position: static !important;
+    width: calc(100% - 12px) !important;
+    margin: 0 6px 3px 6px;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: 52px !important;
+    padding: 4px 8px !important;
+    font-size: 10.5px;
+    flex-shrink: 0;
+  }
+
+  /* 底部控制停靠區（堆疊：行動者精簡列 ＋ 快捷技能欄 ＋ 結束回合列） */
+  #hud-bottom-dock {
+    order: 5;
+    position: static !important;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    width: 100%;
+    max-width: 100%;
+    height: auto !important;
+    display: flex !important;
+    flex-direction: column;
+    align-items: stretch !important;
+    box-sizing: border-box;
+    gap: 4px;
+    padding: 0 6px calc(6px + env(safe-area-inset-bottom, 0px)) 6px;
+    flex-shrink: 0;
+    pointer-events: auto;
+  }
+  #active-unit-card,
+  #hotbar-panel,
+  #hud-bottom-right {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box;
+  }
+  #active-unit-card {
+    height: auto !important;
+    padding: 5px 8px !important;
+    gap: 4px !important;
+  }
+  #active-unit-badge {
+    width: 34px !important;
+    height: 34px !important;
+  }
+  #active-resources-bar {
+    min-height: 0;
+  }
+  #hotbar-panel {
+    height: 98px !important;
+    padding: 4px 6px !important;
+    gap: 4px !important;
+    overflow: hidden;
+  }
+  #hotbar-tabs {
+    overflow-x: auto;
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+  #action-buttons-grid {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .hotbar-tab {
+    padding: 2px 7px;
+    font-size: 10.5px;
+  }
+  .hotbar-slot {
+    flex: 0 0 64px !important;
+    width: 64px !important;
+    padding: 12px 3px 3px 3px;
+  }
+  .hotbar-key {
+    display: none;
+  }
+  .hotbar-tooltip {
+    display: none !important;
+  }
+
+  /* 右下角回合控制列 + 手機戰鬥日誌抽屜 */
+  #hud-bottom-right {
+    height: auto !important;
+  }
+  #combat-log-shell.combat-log-collapsed {
+    display: none !important;
+  }
+  #combat-log-shell.combat-log-expanded {
+    position: fixed !important;
+    left: 8px !important;
+    right: 8px !important;
+    bottom: calc(52px + env(safe-area-inset-bottom, 0px)) !important;
+    height: 44dvh !important;
+    z-index: 56 !important;
+  }
+  #btn-end-turn span.font-mono-retro {
+    display: none;
+  }
+  #btn-undo-move #undo-move-label {
+    font-size: 10.5px;
+  }
+
+  /* 手機版 D20 結算與反應彈窗：滿寬置中不透明浮層，按鈕好點擊 */
+  #d20-resolution-panel {
+    position: fixed !important;
+    left: 8px !important;
+    right: 8px !important;
+    bottom: calc(54px + env(safe-area-inset-bottom, 0px)) !important;
+    width: auto !important;
+    transform: none !important;
+    max-height: 52dvh;
+    overflow-y: auto;
+    z-index: 58 !important;
+  }
+}
+
+/* 針對極窄手機（<= 420px）的額外細節微調 */
+@media (max-width: 420px) {
+  .prep-party-tab {
+    padding: 0 6px;
+    height: 36px;
+  }
+  .prep-stat-cell-3col {
+    padding: 3px 4px;
   }
 }

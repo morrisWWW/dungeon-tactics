@@ -627,9 +627,9 @@ function renderModalMarkup() {
   const avatarOptions = AVATARS.map(av => `<option value="${av.id}">${av.label}</option>`).join('');
 
   modal.innerHTML = `
-    <div class="fixed inset-0 z-[60] bg-black/82 backdrop-blur-sm p-2.5 sm:p-4 flex items-center justify-center overflow-hidden" role="dialog" aria-modal="true" aria-labelledby="builder-title">
-      <form id="character-builder-form" class="retro-box retro-panel-navy max-w-[1220px] w-full max-h-[92vh] flex flex-col overflow-hidden">
-        <div class="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-amber-500/40 shrink-0 bg-slate-950/60">
+    <div class="fixed inset-0 z-[60] retro-modal-backdrop p-2 sm:p-4 flex items-center justify-center overflow-hidden" role="dialog" aria-modal="true" aria-labelledby="builder-title">
+      <form id="character-builder-form" class="retro-box retro-modal-card max-w-[1220px] w-full max-h-[94dvh] flex flex-col overflow-hidden">
+        <div class="flex items-center justify-between gap-3 px-3 sm:px-4 py-2.5 border-b border-amber-500/40 shrink-0 bg-[#0b1326]">
           <div class="flex items-center gap-3 min-w-0">
             <h2 id="builder-title" class="font-fantasy text-base sm:text-lg font-black text-amber-200 truncate">✨ 創建自訂冒險者 · 48×64 像素畫像工坊</h2>
             <span class="hidden md:inline text-[11px] text-slate-400">Lv.3 建角 · 27 點購點制 · 實時紙娃娃立繪</span>
@@ -637,9 +637,9 @@ function renderModalMarkup() {
           <button type="button" data-builder-close class="retro-icon-btn" title="關閉 (ESC)">✕</button>
         </div>
 
-        <div class="flex-1 min-h-0 overflow-hidden grid grid-cols-1 lg:grid-cols-[316px_minmax(0,1fr)] gap-3 p-3">
+        <div class="builder-modal-body flex-1 min-h-0 overflow-y-auto lg:overflow-hidden grid grid-cols-1 lg:grid-cols-[316px_minmax(0,1fr)] gap-3 p-3">
           <!-- 左側：48×64 像素立繪大預覽 ＋ 外觀自訂器 ＋ 戰力摘要 -->
-          <aside class="flex flex-col gap-2 min-h-0 overflow-y-auto pr-1">
+          <aside class="flex flex-col gap-2 lg:min-h-0 lg:overflow-y-auto pr-0 lg:pr-1">
             <div class="prep-hero-stage !flex-none py-2 px-2 flex flex-col items-center justify-center relative">
               <div class="prep-stage-torch" style="left:12%;"></div>
               <div class="prep-stage-torch" style="right:12%;animation-delay:0.25s;"></div>
@@ -668,7 +668,7 @@ function renderModalMarkup() {
           </aside>
 
           <!-- 右側：建角表單（內部捲動，絕不撐出外層視窗捲軸） -->
-          <div class="min-h-0 overflow-y-auto pr-1 space-y-3">
+          <div class="lg:min-h-0 lg:overflow-y-auto pr-0 lg:pr-1 space-y-3">
             <section class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <label class="text-[11px] font-bold text-slate-300">角色名稱
                 <input name="heroName" maxlength="28" required class="mt-1 prep-retro-select !py-1.5" placeholder="輸入角色名稱">

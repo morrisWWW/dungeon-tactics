@@ -74,24 +74,65 @@ export function isTouchOrNarrowViewport() {
   return Boolean(window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 1024);
 }
 
-/** 自動等比例縮放 14×12 棋盤，確保在 1440×900、1280×800 與任何桌面視窗完美置中且無外部捲軸 */
+/** 自動等比例縮放 14×12 棋盤，確保在桌面（1440×900 / 1280×800）與手機螢幕皆完整可見且支援觸控縮放 */
 export function fitBattleBoardToViewport() {
   if (typeof document === 'undefined') return;
   const viewport = document.getElementById('battle-board-viewport');
+  const scrollWrap = document.getElementById('battle-board-scroll');
   const stage = document.getElementById('battle-board-stage');
   const board = document.getElementById('battle-board');
   if (!viewport || !stage || !board) return;
 
+  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 900;
   const cs = window.getComputedStyle(viewport);
   const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
   const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
   const vpW = viewport.clientWidth - padX;
   const vpH = viewport.clientHeight - padY;
-  const natW = stage.offsetWidth || 760;
+  const natW = 760;
+  stage.style.width = '760px';
+  stage.style.minWidth = '760px';
+  stage.style.flexShrink = '0';
   const natH = board.offsetHeight || 560;
   if (vpW <= 0 || vpH <= 0 || natW <= 0 || natH <= 0) return;
 
-  // 依可視內容區淨高寬等比例縮放，確保 14×12 整張六角棋盤含外框 100% 完整可見不裁切
+  if (isMobile) {
+    const mobileZoomed = Boolean(battleState.boardZoomed);
+    viewport.classList.toggle('mobile-board-zoomed', mobileZoomed);
+    const zoomLabel = document.getElementById('mobile-zoom-label');
+    if (zoomLabel) zoomLabel.textContent = mobileZoomed ? '全景' : '放大';
+
+    if (mobileZoomed) {
+      // 手機放大模式：讓六角格放大至方便單指精準點擊（寬約 640px），並可於視口內四向捲動
+      const zoomScale = Math.max(0.76, Math.min(1.05, (vpW * 1.72) / natW));
+      stage.style.transform = `scale(${zoomScale.toFixed(4)})`;
+      stage.style.transformOrigin = 'top left';
+      if (scrollWrap) {
+        scrollWrap.style.width = `${Math.ceil(natW * zoomScale)}px`;
+        scrollWrap.style.height = `${Math.ceil(natH * zoomScale)}px`;
+      }
+    } else {
+      // 手機全景模式：完整置中適配手機螢幕寬高，整張 14×12 戰場一眼盡收
+      const availW = Math.max(240, vpW - 4);
+      const availH = Math.max(180, vpH - 4);
+      const fitScale = Math.max(0.36, Math.min(availW / natW, availH / natH, 1.0));
+      if (scrollWrap) {
+        scrollWrap.style.width = '';
+        scrollWrap.style.height = '';
+      }
+      stage.style.transform = `scale(${fitScale.toFixed(4)})`;
+      stage.style.transformOrigin = 'center center';
+    }
+    syncCanvasSize();
+    return;
+  }
+
+  // 桌面模式（> 900px）：清除手機放大樣式，精準置中縮放
+  viewport.classList.remove('mobile-board-zoomed');
+  if (scrollWrap) {
+    scrollWrap.style.width = '';
+    scrollWrap.style.height = '';
+  }
   const availW = Math.max(360, vpW - 12);
   const availH = Math.max(260, vpH - 12);
   const baseFit = Math.min(availW / natW, availH / natH, 1.32);
@@ -126,8 +167,14 @@ export function initBattleViewportControls() {
 }
 
 export function toggleBoardZoom() {
-  boardUserZoomFactor = boardUserZoomFactor > 1.05 ? 1 : 1.25;
-  battleState.boardZoomed = boardUserZoomFactor > 1.05;
+  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 900;
+  if (isMobile) {
+    battleState.boardZoomed = !battleState.boardZoomed;
+    boardUserZoomFactor = battleState.boardZoomed ? 1.5 : 1;
+  } else {
+    boardUserZoomFactor = boardUserZoomFactor > 1.05 ? 1 : 1.25;
+    battleState.boardZoomed = boardUserZoomFactor > 1.05;
+  }
   playSfx('click');
   fitBattleBoardToViewport();
 }

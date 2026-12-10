@@ -13,8 +13,8 @@
 <body class="desktop-game-root overflow-hidden w-screen h-screen bg-[#0a0f1d] text-slate-100">
 
   <!-- 全域 Toast 提示框 -->
-  <div id="toast-box" class="fixed top-14 left-1/2 -translate-x-1/2 z-[80] pointer-events-none opacity-0 transition-opacity duration-200">
-    <div id="toast-msg" class="retro-box px-4 py-2 text-amber-200 text-xs sm:text-sm font-bold shadow-2xl"></div>
+  <div id="toast-box" class="fixed top-14 left-1/2 -translate-x-1/2 z-[80] pointer-events-none opacity-0 transition-opacity duration-200 max-w-[92vw]">
+    <div id="toast-msg" class="retro-box retro-panel-navy px-4 py-2 text-amber-200 text-xs sm:text-sm font-bold shadow-2xl text-center"></div>
   </div>
 
   <!-- =========================================================
@@ -184,8 +184,8 @@
   <div id="character-builder-modal" class="hidden"></div>
 
   <!-- 難度與公會傳承寶庫彈窗 -->
-  <div id="prep-difficulty-vault-modal" class="hidden fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="closePrepDifficultyVaultModal()">
-    <div class="retro-box retro-panel-navy max-w-3xl w-full max-h-[82vh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">
+  <div id="prep-difficulty-vault-modal" class="hidden fixed inset-0 z-[60] retro-modal-backdrop flex items-center justify-center p-2.5 sm:p-4" onclick="closePrepDifficultyVaultModal()">
+    <div class="retro-box retro-modal-card max-w-3xl w-full max-h-[88dvh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">
       <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-amber-500/35 shrink-0">
         <div>
           <span class="font-mono-retro text-[10px] font-bold tracking-widest text-amber-300">EXPEDITION CONFIG &amp; LEGACY VAULT</span>
@@ -227,8 +227,8 @@
   </div>
 
   <!-- 復古法術書挑選視窗（Spell Picker Modal） -->
-  <div id="prep-spell-picker-modal" class="hidden fixed inset-0 z-[62] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="closePrepSpellPickerModal()">
-    <div class="retro-box retro-panel-navy max-w-4xl w-full max-h-[84vh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">
+  <div id="prep-spell-picker-modal" class="hidden fixed inset-0 z-[62] retro-modal-backdrop flex items-center justify-center p-2.5 sm:p-4" onclick="closePrepSpellPickerModal()">
+    <div class="retro-box retro-modal-card max-w-4xl w-full max-h-[90dvh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">
       <div class="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-amber-500/40 shrink-0">
         <div class="min-w-0">
           <span class="font-mono-retro text-[10px] font-bold tracking-widest text-indigo-300">GRIMOIRE · SPELLBOOK SELECTION</span>
@@ -374,6 +374,10 @@
       <button id="btn-auto-resolve-toggle" type="button" onclick="toggleAutoResolveSimpleRolls()" title="無可介入反應時自動結算擲骰，加快戰鬥節奏" class="retro-icon-btn retro-icon-btn-wide gap-1 text-[11px] font-bold">
         <i class="fa-solid fa-bolt"></i>
         <span>自動</span>
+      </button>
+      <button id="btn-mobile-zoom" type="button" onclick="toggleBoardZoom()" title="切換戰場放大／全景模式" class="retro-icon-btn retro-icon-btn-wide gap-1 text-[11px] font-bold mobile-only-btn">
+        <i class="fa-solid fa-magnifying-glass-plus"></i>
+        <span id="mobile-zoom-label">放大</span>
       </button>
       <button id="btn-reset-view" type="button" onclick="resetBoardView()" title="重設戰場縮放視角（亦可用滑鼠滾輪縮放）" class="retro-icon-btn">
         <i class="fa-solid fa-maximize"></i>
@@ -523,6 +527,9 @@
 
         <!-- 底部回合控制列 -->
         <div class="flex items-center gap-1.5 shrink-0">
+          <button id="btn-mobile-log" type="button" onclick="toggleCombatLogExpand()" title="展開／收摺戰鬥日誌" class="mobile-only-btn retro-ctrl-btn px-2 py-2 text-amber-200 border-amber-400/60">
+            <span>📜</span>
+          </button>
           <button id="btn-undo-move" type="button" onclick="undoPlayerMove()" disabled title="悔棋：還原未擲骰前的移動 (Z)" class="retro-ctrl-btn px-2.5 py-2 text-sky-200 disabled:opacity-35 disabled:cursor-not-allowed">
             <i class="fa-solid fa-rotate-left"></i>
             <span id="undo-move-label" class="font-mono-retro text-[11px]">悔棋(Z)</span>
@@ -544,8 +551,8 @@
   <!-- =========================================================
        ESC 系統暫停選單（Pause / System Modal）
        ========================================================= -->
-  <div id="pause-menu-modal" class="hidden fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onclick="togglePauseMenu(false)">
-    <div class="retro-box retro-panel-navy w-full max-w-sm p-5 flex flex-col gap-2.5" onclick="event.stopPropagation()">
+  <div id="pause-menu-modal" class="hidden fixed inset-0 z-[70] retro-modal-backdrop flex items-center justify-center p-3 sm:p-4" onclick="togglePauseMenu(false)">
+    <div class="retro-box retro-modal-card w-full max-w-sm p-5 flex flex-col gap-2.5" onclick="event.stopPropagation()">
       <div class="text-center pb-2.5 mb-1 border-b border-amber-500/35">
         <span class="font-pixel text-[9px] text-amber-300/90 tracking-widest">SYSTEM MENU</span>
         <h3 class="font-fantasy text-xl font-black text-white mt-1">系統暫停選單</h3>
@@ -590,8 +597,8 @@
   <!-- =========================================================
        系統設定彈窗（System Settings Modal）
        ========================================================= -->
-  <div id="system-settings-modal" class="hidden fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onclick="toggleSystemSettingsModal(false)">
-    <div class="retro-box retro-panel-navy w-full max-w-md p-5 flex flex-col gap-3" onclick="event.stopPropagation()">
+  <div id="system-settings-modal" class="hidden fixed inset-0 z-[70] retro-modal-backdrop flex items-center justify-center p-3 sm:p-4" onclick="toggleSystemSettingsModal(false)">
+    <div class="retro-box retro-modal-card w-full max-w-md p-5 flex flex-col gap-3" onclick="event.stopPropagation()">
       <div class="flex items-center justify-between pb-2.5 border-b border-amber-500/35">
         <div>
           <span class="font-pixel text-[9px] text-amber-300 tracking-widest">OPTIONS</span>
@@ -643,8 +650,8 @@
   <!-- =========================================================
        勝負結算彈窗
        ========================================================= -->
-  <div id="result-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="retro-box retro-panel-navy max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 text-center">
+  <div id="result-modal" class="hidden fixed inset-0 z-50 retro-modal-backdrop flex items-center justify-center p-3 sm:p-4">
+    <div class="retro-box retro-modal-card max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 text-center">
       <div id="result-icon" class="w-16 h-16 mx-auto bg-amber-500/20 border-2 border-amber-400 flex items-center justify-center text-3xl text-amber-300 mb-3">
         <i class="fa-solid fa-trophy"></i>
       </div>
@@ -666,8 +673,8 @@
   <!-- =========================================================
        黑市商人彈窗
        ========================================================= -->
-  <div id="campaign-shop-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4" onclick="leaveCampaignShop()">
-    <div class="retro-box retro-panel-navy max-w-4xl w-full max-h-[90vh] overflow-y-auto p-4 sm:p-5" onclick="event.stopPropagation()">
+  <div id="campaign-shop-modal" class="hidden fixed inset-0 z-50 retro-modal-backdrop flex items-center justify-center p-2.5 sm:p-4" onclick="leaveCampaignShop()">
+    <div class="retro-box retro-modal-card max-w-4xl w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-5" onclick="event.stopPropagation()">
       <div class="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-slate-700">
         <div>
           <span id="shop-act-badge" class="font-mono-retro text-[11px] font-bold text-emerald-300">BLACK MARKET · ACT 1</span>
@@ -683,8 +690,8 @@
   <!-- =========================================================
        十二職業 Lv.1–5 成長典籍全螢幕彈窗
        ========================================================= -->
-  <div id="class-compendium-modal" class="hidden fixed inset-0 z-[65] bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onclick="toggleClassCompendiumModal(false)">
-    <div class="retro-box retro-panel-navy max-w-6xl w-full max-h-[92vh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">
+  <div id="class-compendium-modal" class="hidden fixed inset-0 z-[65] retro-modal-backdrop flex items-center justify-center p-2 sm:p-4" onclick="toggleClassCompendiumModal(false)">
+    <div class="retro-box retro-modal-card max-w-6xl w-full max-h-[92dvh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">
       <div class="flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-slate-700 bg-slate-950/90 shrink-0">
         <div>
           <span class="font-mono-retro text-[11px] font-bold tracking-widest text-indigo-300">D&amp;D 5e (2014) · 07_ROSTER_DECISIONS VERIFIED</span>
@@ -701,8 +708,8 @@
   <!-- =========================================================
        隊伍通關升級結算頁面（Lv.3 ➔ Lv.4 / Lv.4 ➔ Lv.5）
        ========================================================= -->
-  <div id="level-up-modal" class="hidden fixed inset-0 z-[65] bg-black/90 backdrop-blur-md flex items-center justify-center p-2 sm:p-4">
-    <div class="retro-box retro-panel-navy max-w-6xl w-full max-h-[94vh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">
+  <div id="level-up-modal" class="hidden fixed inset-0 z-[65] retro-modal-backdrop flex items-center justify-center p-2 sm:p-4">
+    <div class="retro-box retro-modal-card max-w-6xl w-full max-h-[94dvh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">
       <div class="flex items-start justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-slate-700 bg-slate-950/95 shrink-0">
         <div>
           <span id="level-up-badge" class="font-mono-retro text-[11px] font-black tracking-widest text-amber-300">LEVEL UP · MILESTONE</span>
@@ -719,8 +726,8 @@
   <!-- =========================================================
        羊皮紙 DM 地城事件／戰前偵察／頭目大廳彈窗
        ========================================================= -->
-  <div id="dungeon-event-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-    <div class="dungeon-event-card retro-box max-w-2xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-6 shadow-2xl" onclick="event.stopPropagation()">
+  <div id="dungeon-event-modal" class="hidden fixed inset-0 z-50 retro-modal-backdrop flex items-center justify-center p-2.5 sm:p-4">
+    <div class="dungeon-event-card retro-box max-w-2xl w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 shadow-2xl" onclick="event.stopPropagation()">
       <div id="dungeon-event-content"></div>
     </div>
   </div>
@@ -728,8 +735,8 @@
   <!-- =========================================================
        營地短休與整備彈窗（生命骰 / 職業資源 / 整備施法）
        ========================================================= -->
-  <div id="campaign-camp-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-    <div class="retro-box retro-panel-navy max-w-5xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-5" onclick="event.stopPropagation()">
+  <div id="campaign-camp-modal" class="hidden fixed inset-0 z-50 retro-modal-backdrop flex items-center justify-center p-2.5 sm:p-4">
+    <div class="retro-box retro-modal-card max-w-5xl w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-5" onclick="event.stopPropagation()">
       <div class="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-slate-700">
         <div>
           <span class="font-mono-retro text-[11px] font-bold tracking-wider text-orange-300">CAMP SHORT REST &amp; PREPARATION · PHB p.186</span>
@@ -745,8 +752,8 @@
   <!-- =========================================================
        遠征裝備與背包彈窗
        ========================================================= -->
-  <div id="campaign-inventory-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="closeCampaignInventory()">
-    <div class="retro-box retro-panel-navy max-w-4xl w-full max-h-[88vh] overflow-y-auto p-5" onclick="event.stopPropagation()">
+  <div id="campaign-inventory-modal" class="hidden fixed inset-0 z-50 retro-modal-backdrop flex items-center justify-center p-2.5 sm:p-4" onclick="closeCampaignInventory()">
+    <div class="retro-box retro-modal-card max-w-4xl w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-5" onclick="event.stopPropagation()">
       <div class="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-slate-700">
         <div>
           <span class="font-mono-retro text-[11px] font-bold text-indigo-300">EXPEDITION INVENTORY</span>
@@ -761,8 +768,8 @@
   <!-- =========================================================
        長按／右鍵技能典籍詳情彈窗
        ========================================================= -->
-  <div id="skill-detail-modal" class="hidden fixed inset-0 z-[65] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onclick="closeSkillDetailModal()">
-    <div class="retro-box retro-panel-navy max-w-md w-full p-5" onclick="event.stopPropagation()">
+  <div id="skill-detail-modal" class="hidden fixed inset-0 z-[65] retro-modal-backdrop flex items-center justify-center p-3 sm:p-4" onclick="closeSkillDetailModal()">
+    <div class="retro-box retro-modal-card max-w-md w-full max-h-[88dvh] overflow-y-auto p-4 sm:p-5" onclick="event.stopPropagation()">
       <div class="flex items-start justify-between gap-2 pb-3 mb-3 border-b border-slate-700">
         <div>
           <span id="sd-tag" class="text-[11px] font-bold px-2 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-500/50">技能典籍</span>
@@ -780,8 +787,8 @@
   <!-- =========================================================
        D&D 5e (2014) 規則說明書彈窗
        ========================================================= -->
-  <div id="rules-modal" class="hidden fixed inset-0 z-[65] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="toggleRulesModal(false)">
-    <div class="retro-box retro-panel-navy max-w-2xl w-full max-h-[85vh] overflow-y-auto p-5 sm:p-6" onclick="event.stopPropagation()">
+  <div id="rules-modal" class="hidden fixed inset-0 z-[65] retro-modal-backdrop flex items-center justify-center p-2.5 sm:p-4" onclick="toggleRulesModal(false)">
+    <div class="retro-box retro-modal-card max-w-2xl w-full max-h-[88dvh] overflow-y-auto p-4 sm:p-6" onclick="event.stopPropagation()">
       <div class="flex items-center justify-between pb-3 mb-4 border-b border-slate-700">
         <h3 class="font-fantasy text-xl font-bold text-amber-300">D&amp;D 5e (2014) 戰鬥規則摘要與棋盤抽象</h3>
         <button onclick="toggleRulesModal(false)" class="retro-icon-btn">
