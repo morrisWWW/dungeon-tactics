@@ -28,6 +28,7 @@ import {
   openDungeonEventModal,
   openPreCombatModal
 } from './eventModal.js';
+import { openPreBattlePrepModal } from './preBattlePrepModal.js';
 import { openLevelUpModal } from './levelUpModal.js';
 import { closeShopAndReset, openShopForNode, resetShopState } from './shopModal.js';
 import { battleState, prepState } from '../core/state.js';
@@ -259,6 +260,9 @@ function renderPartyCards() {
     const campBadges = [
       member.campBuffs?.mageArmor ? '<span class="text-sky-300">🛡️法師護甲</span>' : '',
       member.campBuffs?.armorOfAgathys ? `<span class="text-cyan-300">❄️艾嘉西斯(${member.campBuffs.armorOfAgathys.amount})</span>` : '',
+      member.campBuffs?.longstrider ? '<span class="text-emerald-300">💨大步奔行</span>' : '',
+      member.campBuffs?.aid > 0 ? `<span class="text-rose-300">❤️援助(+${member.campBuffs.aid})</span>` : '',
+      member.campBuffs?.protectionFromPoison ? '<span class="text-lime-300">🧪防護毒素</span>' : '',
       member.campFamiliarId ? '<span class="text-purple-300">🦉魔寵待命</span>' : ''
     ].filter(Boolean).join(' ');
     return `
@@ -624,13 +628,22 @@ function renderMapHeader() {
   renderAlertnessBar();
 }
 
-function launchBattleForRoom(room) {
+function startBattleImmediatelyForRoom(room) {
   if (!room) return;
   campaignState.currentRoomId = room.id;
   campaignState.currentNodeId = room.id;
   campaignState.pendingReward = null;
   prepState.difficulty = room.type === 'combat' ? 'normal' : room.type;
   startBattle();
+}
+
+function launchBattleForRoom(room) {
+  if (!room) return;
+  openPreBattlePrepModal(
+    room,
+    () => startBattleImmediatelyForRoom(room),
+    () => renderCampaignMap()
+  );
 }
 
 function triggerRoomInteraction(room) {

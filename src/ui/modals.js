@@ -11,15 +11,34 @@ export function toggleRulesModal(show) {
 export function bindLongPress(el, onShortClick, onLongPress) {
   let timer = null;
   let triggeredLong = false;
+  let startX = 0;
+  let startY = 0;
 
   const start = (e) => {
     if (e.type === 'mousedown' && e.button !== 0) return;
+    if (e.touches && e.touches[0]) {
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+    } else if (typeof e.clientX === 'number') {
+      startX = e.clientX;
+      startY = e.clientY;
+    }
     triggeredLong = false;
+    cancel();
     timer = setTimeout(() => {
       triggeredLong = true;
+      timer = null;
       playSfx('click');
       onLongPress();
-    }, 460);
+    }, 420);
+  };
+
+  const handleMove = (e) => {
+    if (!timer) return;
+    const pt = e.touches?.[0] || e;
+    if (Math.hypot((pt.clientX || 0) - startX, (pt.clientY || 0) - startY) > 10) {
+      cancel();
+    }
   };
 
   const cancel = () => {
@@ -31,10 +50,16 @@ export function bindLongPress(el, onShortClick, onLongPress) {
 
   el.addEventListener('mousedown', start);
   el.addEventListener('touchstart', start, { passive: true });
+  el.addEventListener('touchmove', handleMove, { passive: true });
   el.addEventListener('mouseup', cancel);
   el.addEventListener('mouseleave', cancel);
   el.addEventListener('touchend', cancel);
   el.addEventListener('touchcancel', cancel);
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    cancel();
+    onLongPress();
+  });
   el.addEventListener('click', (e) => {
     if (triggeredLong) {
       e.preventDefault();
@@ -42,7 +67,9 @@ export function bindLongPress(el, onShortClick, onLongPress) {
       triggeredLong = false;
       return;
     }
-    onShortClick(e);
+    if (typeof onShortClick === 'function') {
+      onShortClick(e);
+    }
   });
 }
 

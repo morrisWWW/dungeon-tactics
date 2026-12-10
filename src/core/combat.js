@@ -3681,6 +3681,15 @@ export function startBattle() {
               thornsDmg: campaignMember.campBuffs.armorOfAgathys.amount,
               sourceUid: `hero_${tpl.id}_${idx}`
             }]
+          : []),
+        ...(campaignMember?.campBuffs?.longstrider
+          ? [{ id: 'longstrider', name: '大步奔行 (+2 格速度)', duration: 99, moveBonus: 2, sourceUid: `hero_${tpl.id}_${idx}` }]
+          : []),
+        ...(campaignMember?.campBuffs?.aid > 0
+          ? [{ id: 'aid', name: `援助術 (HP上限+${campaignMember.campBuffs.aid})`, duration: 99, maxHpBonus: campaignMember.campBuffs.aid, sourceUid: `hero_${tpl.id}_${idx}` }]
+          : []),
+        ...(campaignMember?.campBuffs?.protectionFromPoison
+          ? [{ id: 'prot_poison', name: '防護毒素 (毒素抗性)', duration: 99, poisonResist: true, sourceUid: `hero_${tpl.id}_${idx}` }]
           : [])
       ],
       deathSaves: { success: 0, failure: 0 },

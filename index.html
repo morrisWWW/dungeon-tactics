@@ -242,7 +242,7 @@
       <div id="spell-picker-validation" class="hidden px-4 py-1.5 bg-rose-950/70 border-b border-rose-500/50 text-xs font-bold text-rose-200 shrink-0"></div>
       <div id="spell-picker-body" class="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3"></div>
       <div class="px-4 py-2.5 border-t border-amber-500/35 bg-slate-950/85 shrink-0 flex items-center justify-between gap-3">
-        <div id="spell-picker-preview" class="min-w-0 flex-1 text-xs text-slate-300 truncate">點擊法術卡片切換已選狀態；滑鼠移過可檢視詳細規則。</div>
+        <div id="spell-picker-preview" class="min-w-0 flex-1 text-xs text-slate-300 truncate">短按切換法術；長按（或右鍵）可開啟完整 5e 法術規則典籍。</div>
         <button type="button" onclick="closePrepSpellPickerModal()" class="retro-menu-btn-primary px-5 py-1.5 text-xs font-black shrink-0">✔ 確認法術配搭</button>
       </div>
     </div>
@@ -724,6 +724,26 @@
   </div>
 
   <!-- =========================================================
+       進入關卡前：戰前準備階段彈窗（法師護甲 / 尋獲魔寵 / 長效增益 / 藥水）
+       ========================================================= -->
+  <div id="pre-battle-prep-modal" class="hidden fixed inset-0 z-[58] retro-modal-backdrop flex items-center justify-center p-2.5 sm:p-4">
+    <div class="retro-box retro-modal-card max-w-4xl w-full max-h-[92dvh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">
+      <div class="flex items-start justify-between gap-3 px-4 py-3 border-b border-amber-500/40 bg-[#0b1326] shrink-0">
+        <div class="min-w-0">
+          <span id="pre-battle-prep-badge" class="font-mono-retro text-[10px] font-black tracking-wider text-sky-300">PRE-BATTLE PREP · 戰前準備階段</span>
+          <h2 id="pre-battle-prep-title" class="font-fantasy text-lg sm:text-xl font-black text-amber-200 truncate mt-0.5">⚔️ 戰前準備階段</h2>
+        </div>
+        <button type="button" onclick="cancelPreBattlePrep()" class="retro-icon-btn shrink-0" title="返回地圖 (ESC)">✕</button>
+      </div>
+      <div id="pre-battle-prep-content" class="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-4 space-y-3"></div>
+      <div class="px-4 py-3 border-t border-amber-500/40 bg-[#0b1326] shrink-0 flex flex-wrap items-center justify-between gap-2.5">
+        <button type="button" onclick="cancelPreBattlePrep()" class="retro-btn-sm !py-2 !px-4 text-xs">← 返回地城地圖</button>
+        <button id="btn-pre-battle-start" type="button" onclick="confirmPreBattlePrepAndStart()" class="retro-menu-btn-primary px-5 py-2 font-black text-xs sm:text-sm">⚔️ 完成準備，立即開戰！</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
        羊皮紙 DM 地城事件／戰前偵察／頭目大廳彈窗
        ========================================================= -->
   <div id="dungeon-event-modal" class="hidden fixed inset-0 z-50 retro-modal-backdrop flex items-center justify-center p-2.5 sm:p-4">
@@ -768,7 +788,7 @@
   <!-- =========================================================
        長按／右鍵技能典籍詳情彈窗
        ========================================================= -->
-  <div id="skill-detail-modal" class="hidden fixed inset-0 z-[65] retro-modal-backdrop flex items-center justify-center p-3 sm:p-4" onclick="closeSkillDetailModal()">
+  <div id="skill-detail-modal" class="hidden fixed inset-0 z-[75] retro-modal-backdrop flex items-center justify-center p-3 sm:p-4" onclick="closeSkillDetailModal()">
     <div class="retro-box retro-modal-card max-w-md w-full max-h-[88dvh] overflow-y-auto p-4 sm:p-5" onclick="event.stopPropagation()">
       <div class="flex items-start justify-between gap-2 pb-3 mb-3 border-b border-slate-700">
         <div>

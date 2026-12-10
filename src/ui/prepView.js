@@ -42,7 +42,7 @@ import { formatItemBonuses } from '../data/items.js';
 import { loadVaultItems, removeVaultItem } from '../core/legacyVault.js';
 import { playSfx } from './audio.js';
 import { showToast } from './hudView.js';
-import { openSkillDetailModal } from './modals.js';
+import { bindLongPress, openSkillDetailModal } from './modals.js';
 import { buildPixelSpriteImgHtml } from './pixelSprites.js';
 import { buildLayeredPortraitImgHtml } from './pixelPortraits.js';
 
@@ -1544,6 +1544,7 @@ function renderRightAllInOneColumn(analysis) {
       label: cleanName,
       icon: sk.icon,
       kind: sk.isRacial ? 'racial' : sk.subclassId ? 'sub' : 'core',
+      ability: sk,
       inspector: {
         title: sk.name,
         badges: [getSkillLevelBadge(sk), getSkillActionCostText(sk), formatSkillRangeText(sk)].filter(Boolean),
@@ -1561,6 +1562,13 @@ function renderRightAllInOneColumn(analysis) {
       label: shortLabel,
       icon: 'fa-sparkles',
       kind: 'racial',
+      ability: {
+        name: `種族特性：${shortLabel}`,
+        type: 'passive',
+        range: 0,
+        durationText: '常駐被動',
+        desc: String(featText)
+      },
       inspector: {
         title: `種族特性：${shortLabel}`,
         badges: [analysis.displayedRaceName.split(' (')[0] || '種族被動'],
@@ -1625,7 +1633,7 @@ function renderRightAllInOneColumn(analysis) {
       </div>
       ${selectionValidation
         ? `<span class="text-[10.5px] font-bold text-rose-300 truncate max-w-[360px]">⚠ ${escapeHtml(selectionValidation)}</span>`
-        : `<span class="text-[10px] text-slate-400">懸停徽章於底部檢視規則</span>`}
+        : `<span class="text-[10px] text-slate-400">懸停預覽 · 長按／右鍵看詳情</span>`}
     </div>
     ${singleSelectsHtml}
     ${multiChoiceHtml}
@@ -1647,19 +1655,33 @@ function renderRightAllInOneColumn(analysis) {
   });
   blockFeat.querySelectorAll('[data-multi-toggle]').forEach(btn => {
     const sk = selectableSkills.find(s => s.id === btn.dataset.multiToggle);
-    btn.addEventListener('click', () => toggleSkillSelection(slotId, btn.dataset.multiToggle));
     if (sk) {
+      bindLongPress(
+        btn,
+        () => toggleSkillSelection(slotId, btn.dataset.multiToggle),
+        () => openSkillDetailModal(tpl.name, sk)
+      );
       bindInspectorHover(btn, {
         title: sk.name,
         badges: [getSkillLevelBadge(sk), getSkillActionCostText(sk), formatSkillRangeText(sk)].filter(Boolean),
         subtitle: formatSkillDamageOrSave(sk),
         desc: sk.desc || ''
       });
+    } else {
+      btn.addEventListener('click', () => toggleSkillSelection(slotId, btn.dataset.multiToggle));
     }
   });
   blockFeat.querySelectorAll('[data-chip-idx]').forEach(el => {
     const ch = chipList[Number(el.dataset.chipIdx)];
-    if (ch) bindInspectorHover(el, ch.inspector);
+    if (!ch) return;
+    bindInspectorHover(el, ch.inspector);
+    if (ch.ability) {
+      bindLongPress(
+        el,
+        () => setDetailInspector(ch.inspector),
+        () => openSkillDetailModal(tpl.name, ch.ability)
+      );
+    }
   });
 
   /* ---------- 區塊 C：已配搭技能／法術圖示格（與戰鬥 Hotbar 統一） ---------- */
@@ -1717,7 +1739,7 @@ function renderRightAllInOneColumn(analysis) {
         <button type="button" id="btn-open-spell-picker" class="retro-btn-sm !py-1 !px-2.5 text-[11px] font-black border-amber-400/75 text-amber-200 hover:text-white shrink-0">
           ✎ 更換法術 (已選 ${totalSpellPicked}/${totalSpellQuota})
         </button>
-      ` : `<span class="text-[10px] text-slate-400 shrink-0">共 ${gridTiles.length} 項核心戰鬥技能</span>`}
+      ` : `<span class="text-[10px] text-slate-400 shrink-0">共 ${gridTiles.length} 項 · 長按看詳情</span>`}
     </div>
     <div id="prep-skills-grid-inner" class="prep-skills-grid flex-1 min-h-0 overflow-y-auto pr-0.5">
       ${gridTiles.map((entry, idx) => {
@@ -1764,13 +1786,17 @@ function renderRightAllInOneColumn(analysis) {
       subtitle: formatSkillDamageOrSave(sk),
       desc: sk.desc || ''
     });
-    btn.addEventListener('click', () => {
-      if (entry.isEditableSpell && hasSpellcastingPicker) {
-        openPrepSpellPickerModal(analysis.slotIndex);
-      } else {
-        openSkillDetailModal(tpl.name, sk);
-      }
-    });
+    bindLongPress(
+      btn,
+      () => {
+        if (entry.isEditableSpell && hasSpellcastingPicker) {
+          openPrepSpellPickerModal(analysis.slotIndex);
+        } else {
+          openSkillDetailModal(tpl.name, sk);
+        }
+      },
+      () => openSkillDetailModal(tpl.name, sk)
+    );
   });
 
   /* ---------- 區塊 D：底部固定高度「規則詳情檢視框」 ---------- */
@@ -1892,9 +1918,17 @@ function renderSpellPickerModalContent() {
         previewEl.innerHTML = `<b class="text-amber-200">${escapeHtml(sk.name)}</b> <span class="font-mono-retro text-sky-300 text-[10.5px]">[${escapeHtml(meta)}]</span> — ${escapeHtml(sk.desc || '')}`;
       }
     });
-    if (!(sk.minLevel > 3)) {
-      btn.addEventListener('click', () => toggleSkillSelection(slotId, sk.id));
-    }
+    bindLongPress(
+      btn,
+      () => {
+        if (!(sk.minLevel > 3)) {
+          toggleSkillSelection(slotId, sk.id);
+        } else {
+          openSkillDetailModal(tpl.name, sk);
+        }
+      },
+      () => openSkillDetailModal(tpl.name, sk)
+    );
   });
 }
 

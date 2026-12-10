@@ -41,6 +41,7 @@ import {
 } from '../data/characterOptions.js';
 import { playSfx } from './audio.js';
 import { showToast } from './hudView.js';
+import { bindLongPress, openSkillDetailModal } from './modals.js';
 import { addHeroToFirstOpenSlot, renderPrepCards } from './prepView.js';
 import {
   ACCENT_SWATCHES,
@@ -269,7 +270,7 @@ function renderClassSkills(reset = false) {
                     ? `${skill.spellLevel} 環法術`
                     : '職業能力';
     return `
-      <label class="flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-950/70 p-2 text-xs">
+      <label data-builder-skill-card="${escapeHtml(skill.id)}" class="flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-950/70 p-2 text-xs cursor-pointer hover:border-amber-400/50">
         <input type="checkbox" name="builder-skill" value="${escapeHtml(skill.id)}" ${checked ? 'checked' : ''} ${locked ? 'disabled' : ''} class="mt-0.5 accent-amber-400">
         <span class="min-w-0 flex-1">
           <span class="block font-bold text-white">${escapeHtml(skill.name)}</span>
@@ -278,6 +279,11 @@ function renderClassSkills(reset = false) {
       </label>
     `;
   }).join('');
+  form.querySelectorAll('[data-builder-skill-card]').forEach(card => {
+    const sk = sortedClassSkills.find(s => s.id === card.dataset.builderSkillCard);
+    if (!sk) return;
+    bindLongPress(card, null, () => openSkillDetailModal(hero.className.split(' Lv.')[0], sk));
+  });
   lastClassId = hero.id;
   updatePreview();
 }
@@ -733,7 +739,7 @@ function renderModalMarkup() {
             <section class="border border-slate-700/80 bg-slate-950/55 p-2.5">
               <div class="flex items-center justify-between gap-2 mb-2"><h3 class="text-xs font-black text-amber-200">職業能力與可用法術</h3><span id="builder-skill-count" class="text-[10.5px] font-mono-retro text-amber-300"></span></div>
               <div id="builder-skill-options" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-52 overflow-y-auto pr-1"></div>
-              <p class="mt-1 text-[10px] text-slate-500">能力不設三項上限；法術依職業 Lv.3 已知／準備數量限制，Lv.5 法術會在升級時解鎖。</p>
+              <p class="mt-1 text-[10px] text-slate-500">短按勾選；長按（或右鍵）可開啟完整 5e 技能／法術規則典籍。Lv.5 法術會在升級時解鎖。</p>
             </section>
           </div>
         </div>

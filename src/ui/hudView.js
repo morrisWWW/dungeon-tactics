@@ -42,6 +42,7 @@ import {
   renderPrepCards,
   stepPrepSlot
 } from './prepView.js';
+import { closePreBattlePrepModal } from './preBattlePrepModal.js';
 import { spawnPixelFloatingText } from './vfxEngine.js';
 
 const HOTBAR_TAB_ORDER = ['basic', 'class', 'spells', 'items'];
@@ -1724,9 +1725,10 @@ export function initGameUI() {
       if (key === 'Escape') {
         event.preventDefault();
         const closeableModals = [
+          { id: 'skill-detail-modal', close: () => closeSkillDetailModal() },
           { id: 'prep-spell-picker-modal', close: () => closePrepSpellPickerModal() },
           { id: 'prep-difficulty-vault-modal', close: () => closePrepDifficultyVaultModal() },
-          { id: 'skill-detail-modal', close: () => closeSkillDetailModal() },
+          { id: 'pre-battle-prep-modal', close: () => closePreBattlePrepModal({ notifyCancel: true }) },
           { id: 'rules-modal', close: () => toggleRulesModal(false) },
           { id: 'class-compendium-modal', close: () => toggleClassCompendiumModal(false) },
           { id: 'system-settings-modal', close: () => toggleSystemSettingsModal(false) }

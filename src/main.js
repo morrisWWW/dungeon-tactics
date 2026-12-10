@@ -49,6 +49,10 @@ import {
   openCharacterBuilder
 } from './ui/characterBuilderModal.js'
 import {
+  closePreBattlePrepModal,
+  confirmPreBattlePrepAndStart
+} from './ui/preBattlePrepModal.js'
+import {
   claimCampaignLoot,
   claimCampaignReward,
   closeCampaignInventory,
@@ -86,6 +90,8 @@ window.openPrepDifficultyVaultModal = openPrepDifficultyVaultModal
 window.closePrepDifficultyVaultModal = closePrepDifficultyVaultModal
 window.openPrepSpellPickerModal = openPrepSpellPickerModal
 window.closePrepSpellPickerModal = closePrepSpellPickerModal
+window.confirmPreBattlePrepAndStart = confirmPreBattlePrepAndStart
+window.cancelPreBattlePrep = () => closePreBattlePrepModal({ notifyCancel: true })
 window.openCharacterBuilder = openCharacterBuilder
 window.deleteCustomHeroFromRoster = deleteCustomHeroFromRoster
 window.selectLegacyVaultItem = selectLegacyVaultItem

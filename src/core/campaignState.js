@@ -485,21 +485,41 @@ function consumeLowestSpellSlot(member, minLevel = 1) {
 }
 
 export function getHeroCampSpellCapabilities(member) {
-  if (!member) return { canMageArmor: false, freeMageArmorSelf: false, canArmorOfAgathys: false, canFindFamiliar: false, isChainWarlock: false };
+  if (!member) {
+    return {
+      canMageArmor: false,
+      freeMageArmorSelf: false,
+      canArmorOfAgathys: false,
+      canFindFamiliar: false,
+      isChainWarlock: false,
+      canLongstrider: false,
+      canAid: false,
+      canProtectionFromPoison: false,
+      hasAnySlot: false
+    };
+  }
   const classId = member.classId || member.id;
   const skills = member.selectedSkills || [];
-  const hasAnySlot = Object.entries(member.spellSlots || {}).some(([lvl, count]) => Number(lvl) >= 1 && count > 0);
+  const hasSlotLevel = minLvl => Object.entries(member.spellSlots || {}).some(([lvl, count]) => Number(lvl) >= minLvl && count > 0);
+  const hasAnySlot = hasSlotLevel(1);
+  const hasLvl2Slot = hasSlotLevel(2);
   const freeMageArmorSelf = classId === 'warlock' && skills.includes('wl_inv_armor_of_shadows');
   const canMageArmor = (skills.includes('mage_armor') && hasAnySlot) || freeMageArmorSelf;
   const canArmorOfAgathys = skills.includes('armor_of_agathys') && hasAnySlot;
   const isChainWarlock = classId === 'warlock' && skills.includes('wl_pact_chain');
   const canFindFamiliar = (skills.includes('find_familiar') && hasAnySlot) || isChainWarlock;
+  const canLongstrider = skills.includes('longstrider') && hasAnySlot;
+  const canAid = skills.includes('aid') && hasLvl2Slot;
+  const canProtectionFromPoison = skills.includes('protection_from_poison') && hasLvl2Slot;
   return {
     canMageArmor,
     freeMageArmorSelf,
     canArmorOfAgathys,
     canFindFamiliar,
     isChainWarlock,
+    canLongstrider,
+    canAid,
+    canProtectionFromPoison,
     hasAnySlot
   };
 }
@@ -575,6 +595,72 @@ export function castCampFindFamiliar(casterId, familiarId) {
   return {
     ok: true,
     message: `${caster.name} ${usedSlot ? `消耗 ${usedSlot} 環法術位` : '以鎖鏈魔契儀式'}召喚／復活了魔寵【${familiar.name}】，將於下場戰鬥自動隨行參戰！`
+  };
+}
+
+export function castCampLongstrider(casterId, targetId) {
+  const caster = campaignState.party.find(m => m.id === casterId);
+  const target = campaignState.party.find(m => m.id === targetId);
+  if (!caster || !target) return { ok: false, reason: '找不到施法者或目標。' };
+  const cap = getHeroCampSpellCapabilities(caster);
+  if (!cap.canLongstrider) return { ok: false, reason: `${caster.name} 無法施放《大步奔行》或法術位不足。` };
+  if (target.campBuffs?.longstrider) {
+    return { ok: false, reason: `【${target.name}】已帶有《大步奔行》增益。` };
+  }
+  const usedSlot = consumeLowestSpellSlot(caster, 1);
+  if (!usedSlot) return { ok: false, reason: `${caster.name} 沒有可用法術位。` };
+  target.campBuffs ||= { mageArmor: false, armorOfAgathys: null };
+  target.campBuffs.longstrider = true;
+  return {
+    ok: true,
+    message: `${caster.name} 消耗 ${usedSlot} 環法術位對【${target.name}】施放《大步奔行》（移動速度 +2 格，帶入下場戰鬥）！`
+  };
+}
+
+export function castCampAid(casterId) {
+  const caster = campaignState.party.find(m => m.id === casterId);
+  if (!caster) return { ok: false, reason: '找不到施法者。' };
+  const cap = getHeroCampSpellCapabilities(caster);
+  if (!cap.canAid) return { ok: false, reason: `${caster.name} 無法施放《援助術》或 2 環法術位不足。` };
+  const candidates = campaignState.party
+    .filter(m => m.hp > 0 && !m.campBuffs?.aid)
+    .sort((a, b) => (a.hp / getEffectiveMaxHp(a)) - (b.hp / getEffectiveMaxHp(b)))
+    .slice(0, 3);
+  if (candidates.length === 0) {
+    return { ok: false, reason: '全隊皆已帶有《援助術》增益。' };
+  }
+  const usedSlot = consumeLowestSpellSlot(caster, 2);
+  if (!usedSlot) return { ok: false, reason: `${caster.name} 沒有可用的 2 環以上法術位。` };
+  const bonus = 5 * Math.max(1, usedSlot - 1);
+  candidates.forEach(t => {
+    t.campBuffs ||= { mageArmor: false, armorOfAgathys: null };
+    t.campBuffs.aid = bonus;
+    t.hp = Math.min(getEffectiveMaxHp(t) + bonus, t.hp + bonus);
+  });
+  return {
+    ok: true,
+    message: `${caster.name} 消耗 ${usedSlot} 環法術位施放《援助術》，【${candidates.map(c => c.name.split(' · ')[0]).join('、')}】最大與當前 HP 皆 +${bonus}（帶入下場戰鬥）！`
+  };
+}
+
+export function castCampProtectionFromPoison(casterId, targetId) {
+  const caster = campaignState.party.find(m => m.id === casterId);
+  const target = campaignState.party.find(m => m.id === targetId);
+  if (!caster || !target) return { ok: false, reason: '找不到施法者或目標。' };
+  const cap = getHeroCampSpellCapabilities(caster);
+  if (!cap.canProtectionFromPoison) {
+    return { ok: false, reason: `${caster.name} 無法施放《防護毒素》或 2 環法術位不足。` };
+  }
+  if (target.campBuffs?.protectionFromPoison) {
+    return { ok: false, reason: `【${target.name}】已帶有《防護毒素》增益。` };
+  }
+  const usedSlot = consumeLowestSpellSlot(caster, 2);
+  if (!usedSlot) return { ok: false, reason: `${caster.name} 沒有可用的 2 環以上法術位。` };
+  target.campBuffs ||= { mageArmor: false, armorOfAgathys: null };
+  target.campBuffs.protectionFromPoison = true;
+  return {
+    ok: true,
+    message: `${caster.name} 消耗 ${usedSlot} 環法術位對【${target.name}】施放《防護毒素》（毒素抗性＋抗毒豁免優勢，帶入下場戰鬥）！`
   };
 }
 
@@ -904,8 +990,12 @@ export function syncPartyFromBattle(battleUnits, goldReward = 0) {
     member.exhaustion = unit.exhaustion ?? unit.exhaustionLevel ?? 0;
     member.exhaustionLevel = member.exhaustion;
     member.arcaneWard = unit.arcaneWard ? { ...unit.arcaneWard } : null;
-    member.campBuffs ||= { mageArmor: false, armorOfAgathys: null };
+    member.campBuffs ||= { mageArmor: false, armorOfAgathys: null, longstrider: false, aid: 0, protectionFromPoison: false };
     member.campBuffs.mageArmor = unit.statuses?.some(s => s.mageArmor) || false;
+    member.campBuffs.longstrider = unit.statuses?.some(s => s.id === 'longstrider') || false;
+    const activeAid = unit.statuses?.find(s => s.id === 'aid' && s.maxHpBonus);
+    member.campBuffs.aid = activeAid ? activeAid.maxHpBonus : 0;
+    member.campBuffs.protectionFromPoison = unit.statuses?.some(s => s.id === 'prot_poison') || false;
     const activeAgathys = unit.statuses?.find(s => s.id === 'agathys' && s.thornsDmg);
     if (activeAgathys && (unit.tempHp || 0) > 0) {
       member.campBuffs.armorOfAgathys = {
@@ -990,7 +1080,7 @@ export function beginNextAct() {
     member.exhaustion = Math.max(0, (member.exhaustion ?? member.exhaustionLevel ?? 0) - 1);
     member.exhaustionLevel = member.exhaustion;
     member.arcaneWard = null;
-    member.campBuffs = { mageArmor: false, armorOfAgathys: null };
+    member.campBuffs = { mageArmor: false, armorOfAgathys: null, longstrider: false, aid: 0, protectionFromPoison: false };
     member.tempHp = 0;
     const hitDice = ensureMemberHitDice(member);
     const recoverDice = Math.max(1, Math.floor(hitDice.max / 2));
