@@ -350,6 +350,41 @@ export const MONSTER_DB = {
     multiattackCount: 2,
     attack: { name: '軍團巨劍', range: 1, atkMod: 4, diceCount: 2, diceSides: 6, dmgMod: 2, dmgType: '揮砍' }
   },
+  gnoll: {
+    templateId: 'gnoll', name: '豺狼人', role: '荒原掠奪兵 (CR 1/2)', icon: 'fa-dog',
+    cr: 0.5, size: 'medium', creatureType: 'humanoid',
+    maxHp: 22, ac: 15, move: 6, stats: { str: 2, dex: 1, con: 0, int: -2, wis: 0, cha: -2 },
+    attack: { name: '豺狼人戰矛', range: 1, atkMod: 4, diceCount: 1, diceSides: 8, dmgMod: 2, dmgType: '穿刺' },
+    rangedAttack: { name: '豺狼人長弓', range: 12, atkMod: 3, diceCount: 1, diceSides: 8, dmgMod: 1, dmgType: '穿刺', isRangedWeapon: true }
+  },
+  gnoll_pack_lord: {
+    templateId: 'gnoll_pack_lord', name: '豺狼人首領', role: '長戟狂獵者 (CR 2)', icon: 'fa-crown', isElite: true,
+    cr: 2, size: 'medium', creatureType: 'humanoid',
+    maxHp: 49, ac: 15, move: 6, stats: { str: 3, dex: 2, con: 1, int: -1, wis: 0, cha: -1 },
+    multiattackCount: 2,
+    attack: { name: '殘忍長戟 (10呎)', range: 2, reachWeapon: true, atkMod: 5, diceCount: 1, diceSides: 10, dmgMod: 3, dmgType: '揮砍' }
+  },
+  cult_fanatic: {
+    templateId: 'cult_fanatic', name: '邪教狂熱者', role: '邪能施法／治療 (CR 2)', icon: 'fa-book-skull',
+    cr: 2, size: 'medium', creatureType: 'humanoid',
+    maxHp: 33, ac: 13, move: 6, stats: { str: 0, dex: 2, con: 1, int: 0, wis: 1, cha: 2 },
+    attack: { name: '邪能暗焰箭', range: 10, atkMod: 4, diceCount: 2, diceSides: 6, dmgMod: 1, dmgType: '暗蝕', isSpellAttack: true, isRangedSpell: true },
+    healSpell: { name: '邪教療傷術', range: 6, diceCount: 1, diceSides: 8, dmgMod: 2 }
+  },
+  werewolf: {
+    templateId: 'werewolf', name: '血月狼人', role: '變形掠殺首領 (CR 3)', icon: 'fa-wolf-pack-battalion', isBoss: true,
+    cr: 3, size: 'medium', creatureType: 'humanoid',
+    maxHp: 58, ac: 12, move: 6, stats: { str: 2, dex: 1, con: 2, int: 0, wis: 0, cha: 0 },
+    multiattackCount: 2,
+    attack: { name: '狼人撕裂利爪', range: 1, atkMod: 4, diceCount: 2, diceSides: 4, dmgMod: 2, dmgType: '揮砍' }
+  },
+  gladiator: {
+    templateId: 'gladiator', name: '角鬥士冠軍', role: '三連擊戰神 (CR 5)', icon: 'fa-shield-halved', isElite: true,
+    cr: 5, size: 'medium', creatureType: 'humanoid',
+    maxHp: 112, ac: 16, move: 6, stats: { str: 4, dex: 2, con: 3, int: 0, wis: 1, cha: 2 },
+    multiattackCount: 3,
+    attack: { name: '殘暴戰矛', range: 1, atkMod: 7, diceCount: 2, diceSides: 6, dmgMod: 4, dmgType: '穿刺' }
+  },
 
   /* ==================== 不死生物（Undead · 中型 1 格） ==================== */
   skeleton: {
@@ -477,6 +512,25 @@ export const MONSTER_DB = {
     damageResistances: ['強酸', '冷凍', '火焰', '閃電', '雷鳴'],
     attack: { name: '吸取生命', range: 1, atkMod: 6, diceCount: 4, diceSides: 8, dmgMod: 3, dmgType: '暗蝕' }
   },
+  bone_naga: {
+    templateId: 'bone_naga', name: '骸骨娜迦', role: '大型秘法亡靈 (CR 4 · 3格)', icon: 'fa-staff-snake', isElite: true,
+    cr: 4, size: 'large', creatureType: 'undead',
+    maxHp: 58, ac: 15, move: 6, stats: { str: 2, dex: 3, con: 1, int: 2, wis: 2, cha: 3 },
+    poisonImmune: true,
+    damageImmunities: ['毒素'],
+    mageSpellcaster: {
+      saveDc: 12,
+      atkMod: 5,
+      fireballUses: 0,
+      iceStormUses: 1,
+      magicMissileUses: 3,
+      shieldUses: 2
+    },
+    attack: {
+      name: '骸骨劇毒啃咬', range: 1, atkMod: 5, diceCount: 2, diceSides: 6, dmgMod: 3, dmgType: '穿刺',
+      extraDice: { count: 3, sides: 6 }, extraDmgType: '毒素'
+    }
+  },
 
   /* ==================== 野獸與怪獸（含大型 3 格／巨型 7 格） ==================== */
   wolf: {
@@ -575,6 +629,87 @@ export const MONSTER_DB = {
     multiattackCount: 3,
     attack: { name: '巨魔利爪', range: 1, atkMod: 7, diceCount: 2, diceSides: 6, dmgMod: 4, dmgType: '揮砍' }
   },
+  harpy: {
+    templateId: 'harpy', name: '鷹身女妖', role: '飛翼魔歌獵手 (CR 1)', icon: 'fa-crow',
+    cr: 1, size: 'medium', creatureType: 'monstrosity',
+    maxHp: 38, ac: 11, move: 8, stats: { str: 1, dex: 1, con: 1, int: -2, wis: 0, cha: 1 },
+    multiattackCount: 2,
+    attack: {
+      name: '女妖利爪', range: 1, atkMod: 3, diceCount: 1, diceSides: 6, dmgMod: 1, dmgType: '揮砍',
+      onHitSave: {
+        name: '誘惑魔歌', saveStat: 'wis', saveDc: 11,
+        applyStatus: { id: 'frightened', name: '🎵迷亂魔歌 (劣勢)', duration: 2, frightened: true, repeatSave: 'wis', saveDc: 11 }
+      }
+    }
+  },
+  ogre: {
+    templateId: 'ogre', name: '食人魔', role: '大型重棒巨人 (CR 2 · 3格)', icon: 'fa-gavel', isElite: true,
+    cr: 2, size: 'large', creatureType: 'giant',
+    maxHp: 59, ac: 11, move: 8, stats: { str: 4, dex: -1, con: 3, int: -3, wis: -2, cha: -2 },
+    attack: { name: '巨木重棒', range: 1, atkMod: 6, diceCount: 2, diceSides: 8, dmgMod: 4, dmgType: '鈍擊' }
+  },
+  ankheg: {
+    templateId: 'ankheg', name: '掘地蟲', role: '大型強酸甲蟲 (CR 2 · 3格)', icon: 'fa-bug', isElite: true,
+    cr: 2, size: 'large', creatureType: 'monstrosity',
+    maxHp: 39, ac: 14, move: 6, stats: { str: 3, dex: 0, con: 1, int: -5, wis: 1, cha: -2 },
+    breathWeapon: {
+      name: '強酸噴射', aoeShape: 'line30', range: 6, saveStat: 'dex', saveDc: 13,
+      diceCount: 3, diceSides: 6, dmgType: '強酸', halfOnSave: true, rechargeMin: 6
+    },
+    attack: {
+      name: '酸顎啃咬', range: 1, atkMod: 5, diceCount: 2, diceSides: 6, dmgMod: 3, dmgType: '揮砍',
+      extraDice: { count: 1, sides: 6 }, extraDmgType: '強酸'
+    }
+  },
+  phase_spider: {
+    templateId: 'phase_spider', name: '相位蜘蛛', role: '大型靈界毒蛛 (CR 3 · 3格)', icon: 'fa-spider', isElite: true,
+    cr: 3, size: 'large', creatureType: 'monstrosity',
+    maxHp: 32, ac: 13, move: 6, stats: { str: 2, dex: 2, con: 1, int: -2, wis: 0, cha: -2 },
+    attack: {
+      name: '靈界劇毒啃咬', range: 1, atkMod: 4, diceCount: 1, diceSides: 10, dmgMod: 2, dmgType: '穿刺',
+      saveStat: 'con', saveDc: 11, saveExtraDamage: { diceCount: 4, diceSides: 8, dmgType: '毒素', halfOnSave: true }
+    }
+  },
+  minotaur: {
+    templateId: 'minotaur', name: '牛頭人', role: '大型迷宮霸主 (CR 3 · 3格)', icon: 'fa-helmet-battle', isBoss: true,
+    cr: 3, size: 'large', creatureType: 'monstrosity',
+    maxHp: 76, ac: 14, move: 8, stats: { str: 4, dex: 0, con: 3, int: -2, wis: 3, cha: -1 },
+    attack: { name: '迷宮雙手巨斧', range: 1, atkMod: 6, diceCount: 2, diceSides: 12, dmgMod: 4, dmgType: '揮砍' }
+  },
+  displacer_beast: {
+    templateId: 'displacer_beast', name: '移位獸', role: '大型幻影觸手獸 (CR 3 · 3格)', icon: 'fa-cat', isElite: true,
+    cr: 3, size: 'large', creatureType: 'monstrosity',
+    maxHp: 85, ac: 13, move: 8, stats: { str: 4, dex: 2, con: 3, int: -2, wis: 1, cha: -1 },
+    multiattackCount: 2,
+    attack: {
+      name: '帶刺觸手鞭擊 (10呎)', range: 2, reachWeapon: true, atkMod: 6, diceCount: 1, diceSides: 6, dmgMod: 4, dmgType: '鈍擊',
+      extraDice: { count: 1, sides: 6 }, extraDmgType: '穿刺'
+    }
+  },
+  bulette: {
+    templateId: 'bulette', name: '鯊蜥獸', role: '大型裝甲地行鯊 (CR 5 · 3格)', icon: 'fa-teeth-open', isBoss: true,
+    cr: 5, size: 'large', creatureType: 'monstrosity',
+    maxHp: 94, ac: 17, move: 8, stats: { str: 4, dex: 0, con: 5, int: -4, wis: 0, cha: -3 },
+    attack: { name: '破甲巨顎啃咬', range: 1, atkMod: 7, diceCount: 4, diceSides: 12, dmgMod: 4, dmgType: '穿刺' }
+  },
+  chimera: {
+    templateId: 'chimera', name: '奇美拉', role: '大型三首魔獸 (CR 6 · 3格)', icon: 'fa-dragon', isBoss: true,
+    cr: 6, size: 'large', creatureType: 'monstrosity',
+    maxHp: 114, ac: 14, move: 10, stats: { str: 4, dex: 0, con: 4, int: -4, wis: 2, cha: 0 },
+    breathWeapon: {
+      name: '龍首烈焰吐息', aoeShape: 'cone15', range: 3, saveStat: 'dex', saveDc: 15,
+      diceCount: 7, diceSides: 8, dmgType: '火焰', halfOnSave: true, rechargeMin: 5
+    },
+    multiattackCount: 3,
+    attack: { name: '三首爪角連擊', range: 1, atkMod: 7, diceCount: 2, diceSides: 6, dmgMod: 4, dmgType: '揮砍' }
+  },
+  cyclops: {
+    templateId: 'cyclops', name: '獨眼巨人', role: '巨型遠古泰坦 (CR 6 · 7格)', icon: 'fa-eye', isBoss: true,
+    cr: 6, size: 'huge', creatureType: 'giant',
+    maxHp: 138, ac: 14, move: 6, stats: { str: 6, dex: 0, con: 5, int: -1, wis: -2, cha: 0 },
+    multiattackCount: 2,
+    attack: { name: '泰坦石柱巨棒 (10呎)', range: 2, reachWeapon: true, atkMod: 9, diceCount: 3, diceSides: 8, dmgMod: 6, dmgType: '鈍擊' }
+  },
 
   /* ==================== 異怪、泥怪、元素與邪魔 ==================== */
   gargoyle: {
@@ -616,6 +751,85 @@ export const MONSTER_DB = {
     magicResistance: true,
     multiattackCount: 2,
     attack: { name: '投擲烈焰', range: 12, atkMod: 5, diceCount: 3, diceSides: 6, dmgMod: 0, dmgType: '火焰', isSpellAttack: true, isRangedSpell: true }
+  },
+  animated_armor: {
+    templateId: 'animated_armor', name: '活化鎧甲', role: '重裝秘法構裝體 (CR 1)', icon: 'fa-shield-halved',
+    cr: 1, size: 'medium', creatureType: 'construct',
+    maxHp: 33, ac: 18, move: 5, stats: { str: 2, dex: 0, con: 1, int: -5, wis: -4, cha: -5 },
+    poisonImmune: true,
+    damageImmunities: ['毒素', '心靈'],
+    multiattackCount: 2,
+    attack: { name: '鐵拳猛擊', range: 1, atkMod: 4, diceCount: 1, diceSides: 6, dmgMod: 2, dmgType: '鈍擊' }
+  },
+  hell_hound: {
+    templateId: 'hell_hound', name: '地獄犬', role: '煉獄吐息獵犬 (CR 3)', icon: 'fa-fire', isElite: true,
+    cr: 3, size: 'medium', creatureType: 'fiend',
+    maxHp: 45, ac: 15, move: 10, stats: { str: 3, dex: 1, con: 2, int: -2, wis: 1, cha: -2 },
+    fireImmune: true,
+    packTactics: true,
+    breathWeapon: {
+      name: '煉獄火焰吐息', aoeShape: 'cone15', range: 3, saveStat: 'dex', saveDc: 12,
+      diceCount: 6, diceSides: 6, dmgType: '火焰', halfOnSave: true, rechargeMin: 5
+    },
+    attack: {
+      name: '烈焰撕咬', range: 1, atkMod: 5, diceCount: 1, diceSides: 8, dmgMod: 3, dmgType: '穿刺',
+      extraDice: { count: 2, sides: 6 }, extraDmgType: '火焰'
+    }
+  },
+  helmed_horror: {
+    templateId: 'helmed_horror', name: '恐懼魔盔', role: '抗魔鐵壁構裝體 (CR 4)', icon: 'fa-chess-knight', isElite: true,
+    cr: 4, size: 'medium', creatureType: 'construct',
+    maxHp: 60, ac: 20, move: 6, stats: { str: 4, dex: 1, con: 3, int: 0, wis: 0, cha: 0 },
+    magicResistance: true,
+    poisonImmune: true,
+    damageImmunities: ['力場', '暗蝕', '死靈', '毒素'],
+    multiattackCount: 2,
+    attack: { name: '魔盔長劍', range: 1, atkMod: 6, diceCount: 1, diceSides: 8, dmgMod: 4, dmgType: '揮砍' }
+  },
+  black_pudding: {
+    templateId: 'black_pudding', name: '黑布丁怪', role: '大型強酸黑泥 (CR 4 · 3格)', icon: 'fa-cube', isElite: true,
+    cr: 4, size: 'large', creatureType: 'ooze',
+    maxHp: 85, ac: 7, move: 4, stats: { str: 3, dex: -3, con: 3, int: -5, wis: -2, cha: -5 },
+    damageImmunities: ['強酸', '酸蝕', '冷凍', '閃電', '揮砍'],
+    attack: {
+      name: '蝕骨黑酸偽足', range: 1, atkMod: 5, diceCount: 1, diceSides: 6, dmgMod: 3, dmgType: '鈍擊',
+      extraDice: { count: 4, sides: 8 }, extraDmgType: '強酸'
+    }
+  },
+  flesh_golem: {
+    templateId: 'flesh_golem', name: '血肉魔像', role: '鍊金巨力首領 (CR 5)', icon: 'fa-biohazard', isBoss: true,
+    cr: 5, size: 'medium', creatureType: 'construct',
+    maxHp: 93, ac: 9, move: 6, stats: { str: 4, dex: -1, con: 4, int: -2, wis: 0, cha: -3 },
+    magicResistance: true,
+    poisonImmune: true,
+    damageImmunities: ['閃電', '毒素'],
+    multiattackCount: 2,
+    attack: { name: '魔像重拳砸擊', range: 1, atkMod: 7, diceCount: 2, diceSides: 8, dmgMod: 4, dmgType: '鈍擊' }
+  },
+  earth_elemental: {
+    templateId: 'earth_elemental', name: '土元素', role: '大型磐石巨靈 (CR 5 · 3格)', icon: 'fa-mountain', isElite: true,
+    cr: 5, size: 'large', creatureType: 'elemental',
+    maxHp: 126, ac: 17, move: 6, stats: { str: 5, dex: -1, con: 5, int: -3, wis: 0, cha: -3 },
+    poisonImmune: true,
+    damageImmunities: ['毒素'],
+    damageVulnerabilities: ['雷鳴'],
+    multiattackCount: 2,
+    attack: { name: '震地岩拳 (10呎)', range: 2, reachWeapon: true, atkMod: 8, diceCount: 2, diceSides: 8, dmgMod: 5, dmgType: '鈍擊' }
+  },
+  vrock: {
+    templateId: 'vrock', name: '弗洛魔', role: '大型深淵毒羽惡魔 (CR 6 · 3格)', icon: 'fa-crow', isElite: true,
+    cr: 6, size: 'large', creatureType: 'fiend',
+    maxHp: 104, ac: 15, move: 8, stats: { str: 3, dex: 2, con: 4, int: -1, wis: 1, cha: -1 },
+    magicResistance: true,
+    poisonImmune: true,
+    damageImmunities: ['毒素'],
+    damageResistances: ['冷凍', '火焰', '閃電'],
+    breathWeapon: {
+      name: '深淵劇毒孢子', aoeShape: 'radius1', range: 1, saveStat: 'con', saveDc: 14,
+      diceCount: 2, diceSides: 10, dmgType: '毒素', halfOnSave: true, rechargeMin: 6
+    },
+    multiattackCount: 2,
+    attack: { name: '惡魔巨爪撕裂', range: 1, atkMod: 6, diceCount: 2, diceSides: 8, dmgMod: 3, dmgType: '揮砍' }
   },
 
   /* ==================== 高階法師、元素與巨龍頭目（CR 4–6） ==================== */
@@ -677,6 +891,21 @@ export const MONSTER_DB = {
     },
     multiattackCount: 2,
     attack: { name: '巨龍利爪重擊', range: 2, reachWeapon: true, atkMod: 7, diceCount: 2, diceSides: 6, dmgMod: 5, dmgType: '揮砍' }
+  },
+  young_white_dragon: {
+    templateId: 'young_white_dragon', name: '幼年白龍', role: '大型永凍龍首領 (CR 6 · 3格)', icon: 'fa-snowflake', isBoss: true,
+    cr: 6, size: 'large', creatureType: 'dragon',
+    maxHp: 133, ac: 17, move: 10, stats: { str: 4, dex: 0, con: 4, int: -2, wis: 0, cha: 1 },
+    damageImmunities: ['冷凍'],
+    breathWeapon: {
+      name: '極寒冰霜吐息', aoeShape: 'cone15', range: 3, saveStat: 'con', saveDc: 15,
+      diceCount: 10, diceSides: 8, dmgType: '冷凍', halfOnSave: true, rechargeMin: 5
+    },
+    multiattackCount: 3,
+    attack: {
+      name: '白龍霜爪啃咬', range: 1, atkMod: 7, diceCount: 2, diceSides: 6, dmgMod: 4, dmgType: '揮砍',
+      extraDice: { count: 1, sides: 4 }, extraDmgType: '冷凍'
+    }
   }
 };
 
@@ -702,88 +931,125 @@ export const ENEMY_ROSTER = [
 export const ACT_ENCOUNTER_THEMES = {
   1: {
     combat: [
-      { theme: '哥布林伏擊哨隊', enemies: ['goblin', 'hobgoblin', 'goblin_archer', 'wolf'] },
-      { theme: '狗頭人坑道游擊群', enemies: ['kobold', 'kobold', 'kobold', 'goblin_archer', 'goblin_shaman'] },
-      { theme: '大地精軍陣前鋒', enemies: ['hobgoblin', 'hobgoblin', 'goblin_archer', 'goblin'] },
-      { theme: '獸人突擊先遣隊', enemies: ['orc', 'orc', 'wolf', 'goblin_archer'] },
-      { theme: '幽暗卓爾巡邏組', enemies: ['drow', 'drow', 'giant_spider'] }
+      { theme: '哥布林伏擊哨隊', enemies: ['goblin', 'hobgoblin', 'goblin_archer', 'wolf', 'goblin_shaman'] },
+      { theme: '狗頭人坑道游擊群', enemies: ['kobold', 'kobold', 'hobgoblin', 'goblin_archer', 'goblin_shaman'] },
+      { theme: '大地精軍陣前鋒', enemies: ['hobgoblin', 'hobgoblin', 'hobgoblin_archer', 'goblin'] },
+      { theme: '獸人突擊先遣隊', enemies: ['orc', 'orc', 'wolf', 'hobgoblin_archer'] },
+      { theme: '幽暗卓爾巡邏組', enemies: ['drow', 'drow', 'giant_spider', 'goblin_archer'] },
+      { theme: '豺狼人荒原獵殺群', enemies: ['gnoll', 'gnoll', 'gnoll', 'wolf'] },
+      { theme: '古代秘室活化衛兵', enemies: ['animated_armor', 'skeleton_archer', 'skeleton_archer', 'skeleton'] },
+      { theme: '鷹身女妖懸崖伏擊隊', enemies: ['harpy', 'harpy', 'goblin_archer', 'goblin'] },
+      { theme: '暗影邪教祈禱小組', enemies: ['cult_fanatic', 'hobgoblin', 'goblin_archer', 'goblin'] }
     ],
     elite: [
-      { theme: '熊地精伏擊小隊', enemies: ['bugbear', 'hobgoblin', 'goblin_archer', 'goblin_shaman'] },
-      { theme: '沼澤蜥蜴人獵殺隊', enemies: ['lizardfolk', 'lizardfolk', 'dire_wolf', 'goblin_archer'] },
-      { theme: '地精重裝督戰營', enemies: ['hobgoblin', 'hobgoblin_archer', 'bugbear', 'goblin_shaman'] },
-      { theme: '獸人血斧突擊隊', enemies: ['orc', 'orc', 'orc', 'dire_wolf'] },
-      { theme: '幽暗蛛穴獵捕隊', enemies: ['giant_spider', 'drow', 'drow', 'goblin_shaman'] }
+      { theme: '熊地精伏擊小隊', enemies: ['bugbear', 'hobgoblin', 'hobgoblin_archer', 'goblin_shaman', 'wolf'] },
+      { theme: '沼澤蜥蜴人獵殺隊', enemies: ['lizardfolk', 'lizardfolk', 'dire_wolf', 'hobgoblin_archer'] },
+      { theme: '地精重裝督戰營', enemies: ['hobgoblin', 'hobgoblin', 'hobgoblin_archer', 'bugbear', 'goblin_shaman'] },
+      { theme: '獸人血斧突擊隊', enemies: ['orc', 'orc', 'orc', 'dire_wolf', 'goblin_shaman'] },
+      { theme: '幽暗蛛穴獵捕隊', enemies: ['giant_spider', 'drow', 'drow', 'bugbear', 'goblin_shaman'] },
+      { theme: '食人魔蠻力破陣組', enemies: ['ogre', 'goblin_archer', 'goblin_archer', 'goblin_shaman'] },
+      { theme: '掘地蟲強酸坑道隊', enemies: ['ankheg', 'giant_spider', 'kobold', 'kobold'] },
+      { theme: '豺狼人首領血獵隊', enemies: ['gnoll_pack_lord', 'gnoll', 'gnoll', 'dire_wolf'] },
+      { theme: '秘壇活化鎧甲護衛隊', enemies: ['animated_armor', 'animated_armor', 'cult_fanatic', 'skeleton_archer'] }
     ],
     boss: [
-      { theme: '格魯克哥布林督軍本營', enemies: ['goblin_boss', 'bugbear', 'hobgoblin_archer', 'goblin_shaman', 'wolf'] },
-      { theme: '大地精軍團隊長要塞', enemies: ['hobgoblin_captain', 'hobgoblin', 'hobgoblin_archer', 'goblin_shaman'] },
-      { theme: '血刃強盜首領伏擊陣', enemies: ['bandit_captain', 'drow', 'orc', 'hobgoblin_archer'] },
-      { theme: '野性梟熊領地巢穴', enemies: ['owlbear', 'dire_wolf', 'goblin_shaman'] }
+      { theme: '格魯克哥布林督軍本營', enemies: ['goblin_boss', 'bugbear', 'hobgoblin', 'hobgoblin_archer', 'goblin_shaman'] },
+      { theme: '大地精軍團隊長要塞', enemies: ['hobgoblin_captain', 'hobgoblin', 'hobgoblin', 'hobgoblin_archer', 'goblin_shaman'] },
+      { theme: '血刃強盜首領伏擊陣', enemies: ['bandit_captain', 'drow', 'orc', 'hobgoblin_archer', 'goblin_shaman'] },
+      { theme: '野性梟熊領地巢穴', enemies: ['owlbear', 'dire_wolf', 'wolf', 'goblin_shaman'] },
+      { theme: '牛頭人迷宮霸主殿', enemies: ['minotaur', 'gnoll', 'gnoll', 'goblin_shaman'] },
+      { theme: '血月狼人狩獵首領', enemies: ['werewolf', 'dire_wolf', 'wolf', 'goblin_shaman'] }
     ],
     reinforcements: {
-      combat: ['goblin', 'goblin_archer', 'wolf', 'hobgoblin'],
-      elite: ['hobgoblin', 'hobgoblin_archer', 'orc', 'drow'],
-      boss: ['hobgoblin', 'hobgoblin_archer', 'bugbear', 'wolf']
+      combat: ['hobgoblin', 'goblin_archer', 'orc', 'gnoll', 'wolf'],
+      elite: ['hobgoblin', 'hobgoblin_archer', 'orc', 'bugbear', 'gnoll', 'harpy'],
+      boss: ['hobgoblin', 'hobgoblin_archer', 'bugbear', 'orc', 'gnoll']
     }
   },
   2: {
     combat: [
-      { theme: '亡靈墓穴巡守隊', enemies: ['ghoul', 'ghoul', 'skeleton_archer', 'zombie', 'skeleton'] },
-      { theme: '暗影食屍鬼獵群', enemies: ['shadow', 'shadow', 'ghoul', 'skeleton_archer', 'skeleton_archer'] },
-      { theme: '地穴泥怪與伏箱', enemies: ['gelatinous_cube', 'mimic', 'skeleton_archer'] },
-      { theme: '食腐蟲巢道清掃隊', enemies: ['carrion_crawler', 'ghoul', 'skeleton_archer', 'zombie'] },
-      { theme: '石像鬼古墓守衛', enemies: ['gargoyle', 'ghoul', 'skeleton_archer', 'zombie'] }
+      { theme: '亡靈墓穴巡守隊', enemies: ['ghoul', 'ghoul', 'skeleton_archer', 'skeleton_archer', 'zombie'] },
+      { theme: '暗影食屍鬼獵群', enemies: ['shadow', 'shadow', 'ghoul', 'ghoul', 'skeleton_archer'] },
+      { theme: '地穴泥怪與伏箱', enemies: ['gelatinous_cube', 'mimic', 'skeleton_archer', 'ghoul'] },
+      { theme: '食腐蟲巢道清掃隊', enemies: ['carrion_crawler', 'ghoul', 'ghoul', 'skeleton_archer'] },
+      { theme: '石像鬼古墓守衛', enemies: ['gargoyle', 'ghoul', 'shadow', 'skeleton_archer'] },
+      { theme: '相位蜘蛛幽暗獵網', enemies: ['phase_spider', 'giant_spider', 'drow', 'drow'] },
+      { theme: '地獄犬烈焰巡獵群', enemies: ['hell_hound', 'gnoll', 'gnoll', 'goblin_shaman'] },
+      { theme: '食人魔與豺狼人傭兵隊', enemies: ['ogre', 'gnoll_pack_lord', 'gnoll', 'hobgoblin_archer'] },
+      { theme: '活化鎧甲密庫守備隊', enemies: ['animated_armor', 'animated_armor', 'gargoyle', 'skeleton_archer'] }
     ],
     elite: [
-      { theme: '妖鬼腐化屍群', enemies: ['ghast', 'ghoul', 'ghoul', 'skeleton_archer'] },
-      { theme: '木乃伊詛咒墓室', enemies: ['mummy', 'skeleton_archer', 'shadow', 'ghoul'] },
-      { theme: '屍妖亡靈武士團', enemies: ['wight', 'ghoul', 'skeleton_archer', 'skeleton'] },
-      { theme: '石化蜥蜴深穴', enemies: ['basilisk', 'gargoyle', 'carrion_crawler'] },
-      { theme: '蝎尾獅空中狩獵陣', enemies: ['manticore', 'gargoyle', 'hobgoblin_archer', 'orc'] }
+      { theme: '妖鬼腐化屍群', enemies: ['ghast', 'ghoul', 'ghoul', 'shadow', 'skeleton_archer'] },
+      { theme: '木乃伊詛咒墓室', enemies: ['mummy', 'skeleton_archer', 'shadow', 'ghoul', 'zombie'] },
+      { theme: '屍妖亡靈武士團', enemies: ['wight', 'ghoul', 'shadow', 'skeleton_archer', 'skeleton_archer'] },
+      { theme: '石化蜥蜴深穴', enemies: ['basilisk', 'gargoyle', 'carrion_crawler', 'skeleton_archer'] },
+      { theme: '蝎尾獅空中狩獵陣', enemies: ['manticore', 'gargoyle', 'hobgoblin_archer', 'orc', 'goblin_shaman'] },
+      { theme: '移位獸暗影伏擊廳', enemies: ['displacer_beast', 'phase_spider', 'drow', 'goblin_shaman'] },
+      { theme: '恐懼魔盔秘庫重兵', enemies: ['helmed_horror', 'animated_armor', 'gargoyle', 'skeleton_archer'] },
+      { theme: '黑布丁怪腐蝕實驗室', enemies: ['black_pudding', 'mimic', 'ghoul', 'skeleton_archer'] },
+      { theme: '骸骨娜迦秘法祭壇', enemies: ['bone_naga', 'ghast', 'skeleton_archer', 'ghoul'] }
     ],
     boss: [
-      { theme: '女妖哭嚎亡靈聖壇', enemies: ['banshee', 'wight', 'ghoul', 'skeleton_archer'] },
-      { theme: '吸血鬼衍體血宴廳', enemies: ['vampire_spawn', 'ghast', 'shadow', 'skeleton_archer'] },
-      { theme: '眼魔殭屍腐化核心', enemies: ['beholder_zombie', 'ghoul', 'skeleton_archer', 'zombie'] },
-      { theme: '巨魔沼澤再生巢穴', enemies: ['troll', 'carrion_crawler', 'goblin_shaman'] }
+      { theme: '女妖哭嚎亡靈聖壇', enemies: ['banshee', 'wight', 'ghoul', 'shadow', 'skeleton_archer'] },
+      { theme: '吸血鬼衍體血宴廳', enemies: ['vampire_spawn', 'ghast', 'shadow', 'ghoul', 'skeleton_archer'] },
+      { theme: '眼魔殭屍腐化核心', enemies: ['beholder_zombie', 'ghast', 'ghoul', 'skeleton_archer'] },
+      { theme: '巨魔沼澤再生巢穴', enemies: ['troll', 'carrion_crawler', 'hobgoblin_archer', 'goblin_shaman'] },
+      { theme: '血肉魔像鍊金祭壇', enemies: ['flesh_golem', 'cult_fanatic', 'ghoul', 'skeleton_archer'] },
+      { theme: '地底鯊蜥獸掠食巢窟', enemies: ['bulette', 'ankheg', 'giant_spider', 'hobgoblin_archer'] }
     ],
     reinforcements: {
-      combat: ['skeleton', 'skeleton_archer', 'zombie', 'shadow'],
-      elite: ['ghoul', 'skeleton_archer', 'shadow', 'gargoyle'],
-      boss: ['ghoul', 'ghast', 'skeleton_archer', 'shadow']
+      combat: ['ghoul', 'skeleton_archer', 'shadow', 'zombie', 'animated_armor'],
+      elite: ['ghoul', 'ghast', 'shadow', 'gargoyle', 'hell_hound', 'cult_fanatic'],
+      boss: ['ghast', 'wight', 'skeleton_archer', 'shadow', 'gargoyle']
     }
   },
   3: {
     combat: [
-      { theme: '元素邪魔前哨祭壇', enemies: ['barbed_devil', 'gargoyle', 'shadow'] },
-      { theme: '巨人與怪獸深淵衛隊', enemies: ['ettin', 'manticore', 'hobgoblin_archer'] },
-      { theme: '不死幽靈索命陣', enemies: ['wraith', 'wight', 'ghast'] },
-      { theme: '熔火元素先鋒隊', enemies: ['fire_elemental', 'gargoyle', 'hobgoblin_archer'] },
-      { theme: '古墓石化與詛咒衛隊', enemies: ['mummy', 'basilisk', 'gargoyle'] }
+      { theme: '元素邪魔前哨祭壇', enemies: ['barbed_devil', 'gargoyle', 'shadow', 'skeleton_archer'] },
+      { theme: '巨人與怪獸深淵衛隊', enemies: ['ettin', 'manticore', 'hobgoblin_archer', 'orc'] },
+      { theme: '不死幽靈索命陣', enemies: ['wraith', 'wight', 'ghast', 'shadow'] },
+      { theme: '熔火元素先鋒隊', enemies: ['fire_elemental', 'gargoyle', 'gargoyle', 'hobgoblin_archer'] },
+      { theme: '古墓石化與詛咒衛隊', enemies: ['mummy', 'basilisk', 'gargoyle', 'shadow'] },
+      { theme: '地獄犬與倒鉤魔煉獄哨隊', enemies: ['barbed_devil', 'hell_hound', 'goblin_shaman', 'skeleton_archer'] },
+      { theme: '角鬥士競技場死鬥班', enemies: ['gladiator', 'displacer_beast', 'hobgoblin_archer', 'goblin_shaman'] },
+      { theme: '土元素與恐懼魔盔石陣', enemies: ['earth_elemental', 'helmed_horror', 'skeleton_archer', 'skeleton_archer'] },
+      { theme: '骸骨娜迦與黑布丁怪死窟', enemies: ['bone_naga', 'black_pudding', 'ghast', 'shadow'] }
     ],
     elite: [
-      { theme: '巨魔與雙頭巨人重拳組', enemies: ['troll', 'ettin', 'hobgoblin_archer'] },
-      { theme: '倒鉤魔煉獄衛隊', enemies: ['barbed_devil', 'fire_elemental', 'shadow'] },
-      { theme: '眼魔殭屍與幽靈死陣', enemies: ['beholder_zombie', 'wight', 'shadow', 'skeleton_archer'] },
-      { theme: '紅龍幼裔火焰哨所', enemies: ['red_dragon_wyrmling', 'gargoyle', 'gargoyle', 'goblin_shaman'] },
-      { theme: '吸血鬼衍體與女妖暗庭', enemies: ['vampire_spawn', 'banshee', 'skeleton_archer'] }
+      { theme: '巨魔與雙頭巨人重拳組', enemies: ['troll', 'ettin', 'hobgoblin_archer', 'goblin_shaman'] },
+      { theme: '倒鉤魔煉獄衛隊', enemies: ['barbed_devil', 'fire_elemental', 'gargoyle', 'shadow'] },
+      { theme: '眼魔殭屍與幽靈死陣', enemies: ['beholder_zombie', 'wight', 'ghast', 'shadow'] },
+      { theme: '紅龍幼裔火焰哨所', enemies: ['red_dragon_wyrmling', 'gargoyle', 'gargoyle', 'hobgoblin_archer', 'goblin_shaman'] },
+      { theme: '吸血鬼衍體與女妖暗庭', enemies: ['vampire_spawn', 'banshee', 'ghast', 'skeleton_archer'] },
+      { theme: '弗洛魔深淵腐毒先鋒', enemies: ['vrock', 'hell_hound', 'gargoyle', 'shadow'] },
+      { theme: '角鬥士冠軍與移位獸決鬥陣', enemies: ['gladiator', 'displacer_beast', 'gargoyle', 'goblin_shaman'] },
+      { theme: '元素雙煞熔岩崩裂陣', enemies: ['earth_elemental', 'fire_elemental', 'gargoyle', 'hobgoblin_archer'] },
+      { theme: '牛頭人與鯊蜥獸裂谷獵群', enemies: ['bulette', 'minotaur', 'manticore', 'goblin_shaman'] }
     ],
     boss: [
-      { theme: '紅龍巢穴 · 雛龍與元素護衛', enemies: ['red_dragon_wyrmling', 'fire_elemental', 'gargoyle', 'kobold'] },
-      { theme: '奧術秘塔 · 法師頭目與重裝魔衛', enemies: ['mage_boss', 'barbed_devil', 'gargoyle', 'hobgoblin_archer'] },
-      { theme: '蛇髮神殿 · 美杜莎石化王座', enemies: ['medusa', 'basilisk', 'gargoyle', 'skeleton_archer'] },
-      { theme: '深淵熔炎祭壇 · 巨型終焉魔龍', enemies: ['abyssal_colossus', 'barbed_devil', 'gargoyle'] }
+      { theme: '紅龍巢穴 · 雛龍與元素護衛', enemies: ['red_dragon_wyrmling', 'fire_elemental', 'gargoyle', 'gargoyle', 'goblin_shaman'] },
+      { theme: '奧術秘塔 · 法師頭目與重裝魔衛', enemies: ['mage_boss', 'barbed_devil', 'gargoyle', 'wight', 'hobgoblin_archer'] },
+      { theme: '蛇髮神殿 · 美杜莎石化王座', enemies: ['medusa', 'basilisk', 'gargoyle', 'wight', 'skeleton_archer'] },
+      { theme: '深淵熔炎祭壇 · 巨型終焉魔龍', enemies: ['abyssal_colossus', 'barbed_devil', 'gargoyle', 'goblin_shaman'] },
+      { theme: '三首炎窟 · 奇美拉魔獸之王', enemies: ['chimera', 'hell_hound', 'manticore', 'cult_fanatic'] },
+      { theme: '永凍冰殿 · 幼年白龍寒霜王座', enemies: ['young_white_dragon', 'helmed_horror', 'gargoyle', 'cult_fanatic'] },
+      { theme: '古代巨神廟 · 獨眼巨人泰坦', enemies: ['cyclops', 'helmed_horror', 'minotaur', 'cult_fanatic'] }
     ],
     reinforcements: {
-      combat: ['gargoyle', 'ghast', 'hobgoblin_archer', 'shadow'],
-      elite: ['gargoyle', 'wight', 'ghast', 'manticore'],
-      boss: ['gargoyle', 'wight', 'manticore', 'hobgoblin_archer']
+      combat: ['gargoyle', 'ghast', 'hobgoblin_archer', 'shadow', 'hell_hound'],
+      elite: ['gargoyle', 'wight', 'ghast', 'manticore', 'helmed_horror'],
+      boss: ['gargoyle', 'wight', 'manticore', 'ghast', 'hell_hound']
     }
   }
 };
 
-export function generateEncounterForNode(act, nodeType, partySize, preferredThemeName = null) {
+const CAMPAIGN_DIFFICULTY_TUNING = {
+  easy: { extraReinforcements: 0, hpMultiplier: 1.0, atkBonus: 0, initBonus: 0, bossExtraSpellUses: 0 },
+  normal: { extraReinforcements: 1, hpMultiplier: 1.15, atkBonus: 0, initBonus: 0, bossExtraSpellUses: 0 },
+  hard: { extraReinforcements: 2, hpMultiplier: 1.3, atkBonus: 1, initBonus: 1, bossExtraSpellUses: 1 }
+};
+
+export function generateEncounterForNode(act, nodeType, partySize, preferredThemeName = null, difficulty = 'normal') {
   const actPool = ACT_ENCOUNTER_THEMES[act];
   if (!actPool || !['combat', 'elite', 'boss'].includes(nodeType)) {
     throw new RangeError(`無效的戰役遭遇：Act ${act} / ${nodeType}`);
@@ -792,6 +1058,7 @@ export function generateEncounterForNode(act, nodeType, partySize, preferredThem
     throw new RangeError('遭遇生成只支援 4 人或 6 人隊伍。');
   }
 
+  const tuning = CAMPAIGN_DIFFICULTY_TUNING[difficulty] || CAMPAIGN_DIFFICULTY_TUNING.normal;
   const themePool = actPool[nodeType];
   const matchedTheme = preferredThemeName
     ? themePool.find(entry => entry.theme === preferredThemeName)
@@ -799,15 +1066,17 @@ export function generateEncounterForNode(act, nodeType, partySize, preferredThem
   const chosenTheme = matchedTheme || themePool[Math.floor(Math.random() * themePool.length)];
   const encounterIds = [...chosenTheme.enemies];
 
-  if (partySize === 6) {
-    const rawReinforcements = actPool.reinforcements;
-    const reinforcements = Array.isArray(rawReinforcements)
-      ? rawReinforcements
-      : (rawReinforcements?.[nodeType] || rawReinforcements?.combat || ['goblin']);
-    const extraCount = 2;
-    for (let i = 0; i < extraCount && encounterIds.length < 7; i++) {
-      encounterIds.push(reinforcements[Math.floor(Math.random() * reinforcements.length)]);
-    }
+  const rawReinforcements = actPool.reinforcements;
+  const reinforcements = Array.isArray(rawReinforcements)
+    ? rawReinforcements
+    : (rawReinforcements?.[nodeType] || rawReinforcements?.combat || ['goblin']);
+
+  const partyExtra = partySize === 6 ? 2 : 0;
+  const totalExtra = partyExtra + (tuning.extraReinforcements || 0);
+  const maxEnemies = partySize === 6 ? (difficulty === 'hard' ? 9 : 8) : (difficulty === 'hard' ? 8 : 7);
+
+  for (let i = 0; i < totalExtra && encounterIds.length < maxEnemies; i++) {
+    encounterIds.push(reinforcements[Math.floor(Math.random() * reinforcements.length)]);
   }
 
   const nameCounts = new Map();
@@ -815,8 +1084,23 @@ export function generateEncounterForNode(act, nodeType, partySize, preferredThem
     const base = MONSTER_DB[id] ? structuredClone(MONSTER_DB[id]) : structuredClone(MONSTER_DB.goblin);
     const count = (nameCounts.get(base.name) || 0) + 1;
     nameCounts.set(base.name, count);
+    const scaledMaxHp = Math.max(base.maxHp, Math.round(base.maxHp * tuning.hpMultiplier));
+    const scaledAttack = base.attack
+      ? { ...base.attack, atkMod: (base.attack.atkMod || 0) + tuning.atkBonus }
+      : base.attack;
+    const scaledMage = base.mageSpellcaster && tuning.bossExtraSpellUses > 0
+      ? {
+          ...base.mageSpellcaster,
+          fireballUses: (base.mageSpellcaster.fireballUses || 0) + tuning.bossExtraSpellUses,
+          shieldUses: (base.mageSpellcaster.shieldUses || 0) + tuning.bossExtraSpellUses
+        }
+      : base.mageSpellcaster;
     return {
       ...base,
+      maxHp: scaledMaxHp,
+      attack: scaledAttack,
+      mageSpellcaster: scaledMage,
+      difficultyInitBonus: tuning.initBonus,
       size: base.size || 'medium',
       templateId: `${base.templateId}_${index}`,
       name: count > 1 ? `${base.name} ${count}` : base.name,

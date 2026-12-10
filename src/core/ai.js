@@ -98,7 +98,7 @@ async function tryMageBossSpell(mage, targets) {
 
       const spellSpec = useFireball
         ? {
-            name: '法師頭目：火球術',
+            name: `${mage.name}：火球術`,
             aoeShape: 'radius3',
             saveStat: 'dex',
             saveDc: cfg.saveDc || 14,
@@ -110,7 +110,7 @@ async function tryMageBossSpell(mage, targets) {
             spellLevel: 3
           }
         : {
-            name: '法師頭目：冰風暴',
+            name: `${mage.name}：冰風暴`,
             aoeShape: 'radius3',
             saveStat: 'dex',
             saveDc: cfg.saveDc || 14,
@@ -162,7 +162,7 @@ async function tryMageBossSpell(mage, targets) {
         total += r;
         rolls.push(r);
       }
-      const applied = applyDamageToUnit(mage, victim, total, '力場', false, '《法師頭目：魔法飛彈》', { spellLevel: 2, suppressResistLog: true });
+      const applied = applyDamageToUnit(mage, victim, total, '力場', false, `《${mage.name}：魔法飛彈》`, { spellLevel: 2, suppressResistLog: true });
       playProjectileVfx({
         fromX: mage.x,
         fromY: mage.y,
@@ -235,8 +235,10 @@ async function tryDragonBreath(dragon, targets) {
     aoeShape: bw.aoeShape || 'cone15',
     skillName: bw.name
   });
+  const shapeLabel = bw.aoeShape === 'line30' ? '30 呎直線' : bw.aoeShape === 'radius1' ? '5 呎半徑' : '15 呎錐形';
+  const saveLabel = bw.saveStat === 'con' ? '體質' : bw.saveStat === 'wis' ? '感知' : bw.saveStat === 'str' ? '力量' : '敏捷';
   addCombatLog(
-    `<span class="text-orange-400 font-black">🐉【${dragon.name}】</span>噴吐《${bw.name}》（15 呎錐形，${bw.diceCount}d${bw.diceSides} ${bw.dmgType}傷，DC ${bw.saveDc} 敏捷豁免）！`,
+    `<span class="text-orange-400 font-black">🐉【${dragon.name}】</span>發動《${bw.name}》（${shapeLabel}，${bw.diceCount}d${bw.diceSides} ${bw.dmgType}傷，DC ${bw.saveDc} ${saveLabel}豁免）！`,
     'border-orange-500 bg-rose-950/40'
   );
   for (const victim of bestVictims) {

@@ -602,7 +602,8 @@ function renderMapHeader() {
   if (title) title.textContent = `第 ${campaignState.act} 幕：${actTitle}`;
   const desc = document.getElementById('campaign-act-description');
   if (desc) {
-    desc.textContent = `隊伍 Lv.${campaignState.level} · ${campaignState.partySize} 人編制｜${actSubtitle}；循各房間的方位線索找出盤踞於地城某處的頭目。`;
+    const diffName = { easy: '簡單', normal: '普通', hard: '困難' }[campaignState.difficulty || 'normal'] || '普通';
+    desc.textContent = `隊伍 Lv.${campaignState.level} · ${campaignState.partySize} 人編制 · ${diffName}難度｜${actSubtitle}；循各房間的方位線索找出盤踞於地城某處的頭目。`;
   }
   const goldEl = document.getElementById('campaign-gold');
   if (goldEl) goldEl.textContent = String(campaignState.gold);
@@ -633,7 +634,6 @@ function startBattleImmediatelyForRoom(room) {
   campaignState.currentRoomId = room.id;
   campaignState.currentNodeId = room.id;
   campaignState.pendingReward = null;
-  prepState.difficulty = room.type === 'combat' ? 'normal' : room.type;
   startBattle();
 }
 

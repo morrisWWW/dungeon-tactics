@@ -255,7 +255,7 @@ export function renderDifficultyButtons() {
   const preset = DIFFICULTY_PRESETS[prepState.difficulty] || DIFFICULTY_PRESETS.normal;
   const badge = document.getElementById('prep-enemy-badge');
   if (badge) {
-    badge.textContent = `敵軍：${preset.enemies.length} 隻怪物`;
+    badge.textContent = preset.badge || `敵軍：${preset.enemies.length} 隻怪物`;
   }
   updateVaultDifficultyBadge();
 }
@@ -2026,7 +2026,8 @@ export function startCampaign() {
       prepState.selectedSkills,
       selectedLegacyItem,
       prepState.selectedSubclasses,
-      prepState.equipmentChoices
+      prepState.equipmentChoices,
+      prepState.difficulty
     );
   } catch (error) {
     showToast(`無法開始遠征：${error.message}`);

@@ -11,24 +11,36 @@ export const BOARD_SIZE = BOARD_COLS;
 export const DIFFICULTY_PRESETS = {
   easy: {
     label: '簡單',
-    desc: '3 隻敵軍：哥布林斥候、座狼與哥布林頭目（4 名 Lv.3 冒險者）',
+    badge: '標準編制 · 怪物 HP 100%',
+    desc: '標準戰術遭遇（約原版普通強度，適合熟悉 5e 規則與小隊配合）',
+    hpMultiplier: 1.0,
+    extraReinforcements: 0,
+    atkAndInitBonus: 0,
     enemies: [
       {
-        templateId: 'goblin_scout_a', name: '哥布林斥候 (CR 1/4)', role: '輕裝近戰', icon: 'fa-skull', size: 'medium',
-        maxHp: 10, ac: 13, move: 6, stats: { str: 0, dex: 2, con: 0, int: -1, wis: -1 },
-        attack: { name: '生鏽彎刀', range: 1, atkMod: 4, diceCount: 1, diceSides: 6, dmgMod: 2, dmgType: '揮砍' },
-        x: 10, y: 4
+        templateId: 'goblin_scout_a', name: '哥布林突襲兵 (CR 1/4)', role: '輕裝近戰', icon: 'fa-skull', size: 'medium',
+        maxHp: 10, ac: 15, move: 6, stats: { str: -1, dex: 2, con: 0, int: 0, wis: -1 },
+        attack: { name: '彎刀劈砍', range: 1, atkMod: 4, diceCount: 1, diceSides: 6, dmgMod: 2, dmgType: '揮砍' },
+        x: 10, y: 3
       },
       {
-        templateId: 'wolf_a', name: '地牢座狼 (CR 1/4)', role: '敏捷撲咬野獸', icon: 'fa-dog', creatureType: 'beast', size: 'medium',
-        maxHp: 11, ac: 13, move: 8, stats: { str: 1, dex: 2, con: 1, int: -4, wis: 1 },
-        attack: { name: '座狼撕咬', range: 1, atkMod: 4, diceCount: 2, diceSides: 4, dmgMod: 2, dmgType: '穿刺' },
-        x: 10, y: 7
+        templateId: 'hobgoblin_easy', name: '大地精前衛 (CR 1/2)', role: '重盾步兵', icon: 'fa-khanda', size: 'medium',
+        maxHp: 14, ac: 18, move: 6, stats: { str: 1, dex: 1, con: 1, int: 0, wis: 0 },
+        martialAdvantageDice: 2,
+        attack: { name: '軍陣長劍', range: 1, atkMod: 3, diceCount: 1, diceSides: 8, dmgMod: 1, dmgType: '揮砍' },
+        x: 10, y: 6
       },
       {
-        templateId: 'goblin_chief_mini', name: '斯尼克 · 哥布林頭目 (CR 1)', role: '小隊頭目', icon: 'fa-crown', isBoss: true, size: 'medium',
-        maxHp: 21, ac: 15, move: 6, stats: { str: 2, dex: 2, con: 1, int: 0, wis: 0 },
-        attack: { name: '頭目戰斧', range: 1, atkMod: 4, diceCount: 1, diceSides: 8, dmgMod: 2, dmgType: '揮砍' },
+        templateId: 'goblin_archer_easy', name: '哥布林弓箭手 (CR 1/4)', role: '遠程狙擊', icon: 'fa-bullseye', size: 'medium',
+        maxHp: 9, ac: 15, move: 6, stats: { str: -1, dex: 2, con: 0, int: 0, wis: -1 },
+        attack: { name: '短弓射擊', range: 10, atkMod: 4, diceCount: 1, diceSides: 6, dmgMod: 2, dmgType: '穿刺', isRangedWeapon: true },
+        x: 13, y: 4
+      },
+      {
+        templateId: 'goblin_chief_mini', name: '斯尼克 · 哥布林頭目 (CR 1)', role: '部落首領', icon: 'fa-crown', isBoss: true, size: 'medium',
+        maxHp: 24, ac: 17, move: 6, stats: { str: 0, dex: 2, con: 0, int: 0, wis: -1 },
+        multiattackCount: 2,
+        attack: { name: '頭目彎刀', range: 1, atkMod: 4, diceCount: 1, diceSides: 6, dmgMod: 2, dmgType: '揮砍' },
         warCryUsed: false,
         x: 12, y: 6
       }
@@ -36,42 +48,70 @@ export const DIFFICULTY_PRESETS = {
   },
   normal: {
     label: '普通',
-    desc: '5 隻敵軍：哥布林突襲兵、弓箭手、巫醫薩滿、大地精與哥布林頭目（4 名 Lv.3 冒險者）',
-    enemies: ENEMY_ROSTER
+    badge: '每戰 +1 增援 · 怪物 HP +15%',
+    desc: '進階戰術難度（每場戰鬥 +1 名增援敵軍、怪物採高生命骰 HP +15%，考驗站位與控場）',
+    hpMultiplier: 1.15,
+    extraReinforcements: 1,
+    atkAndInitBonus: 0,
+    enemies: [
+      ...ENEMY_ROSTER,
+      {
+        templateId: 'hobgoblin_norm_extra', name: '大地精長弓手 (CR 1/2)', role: '軍陣射手', icon: 'fa-bullseye', size: 'medium',
+        maxHp: 13, ac: 16, move: 6, stats: { str: 1, dex: 1, con: 1, int: 0, wis: 0 },
+        martialAdvantageDice: 2,
+        attack: { name: '軍陣長弓', range: 12, atkMod: 3, diceCount: 1, diceSides: 8, dmgMod: 1, dmgType: '穿刺', isRangedWeapon: true },
+        x: 13, y: 8
+      }
+    ]
   },
   hard: {
     label: '困難',
-    desc: '5 隻敵軍：大地精步兵、長弓手、戰祭司、熊地精酋長與戰領主（4 名 Lv.3 冒險者）',
+    badge: '每戰 +2 精銳增援 · HP +30% · 命中/先攻 +1',
+    desc: '硬核死鬥模式（每戰 +2 名精銳增援、怪物 HP +30%、攻擊命中與先攻 +1，頭目施法威脅提升）',
+    hpMultiplier: 1.3,
+    extraReinforcements: 2,
+    atkAndInitBonus: 1,
     enemies: [
       {
-        templateId: 'hobgoblin_inf_a', name: '大地精步兵 (CR 1/2)', role: '重裝軍陣步兵', icon: 'fa-khanda', size: 'medium',
-        maxHp: 20, ac: 17, move: 6, stats: { str: 1, dex: 1, con: 1, int: 0, wis: 0 },
-        attack: { name: '軍用長劍', range: 1, atkMod: 4, diceCount: 1, diceSides: 8, dmgMod: 2, dmgType: '揮砍' },
-        x: 10, y: 4
+        templateId: 'hobgoblin_inf_a', name: '大地精重裝步兵 (CR 1/2)', role: '重裝軍陣步兵', icon: 'fa-khanda', size: 'medium',
+        maxHp: 22, ac: 18, move: 6, stats: { str: 1, dex: 1, con: 1, int: 0, wis: 0 },
+        martialAdvantageDice: 2,
+        attack: { name: '軍用長劍', range: 1, atkMod: 5, diceCount: 1, diceSides: 8, dmgMod: 2, dmgType: '揮砍' },
+        x: 10, y: 3
+      },
+      {
+        templateId: 'hobgoblin_inf_b', name: '大地精盾衛 (CR 1/2)', role: '軍陣盾兵', icon: 'fa-khanda', size: 'medium',
+        maxHp: 22, ac: 18, move: 6, stats: { str: 1, dex: 1, con: 1, int: 0, wis: 0 },
+        martialAdvantageDice: 2,
+        attack: { name: '軍用長劍', range: 1, atkMod: 5, diceCount: 1, diceSides: 8, dmgMod: 2, dmgType: '揮砍' },
+        x: 10, y: 8
       },
       {
         templateId: 'hobgoblin_archer', name: '大地精長弓手 (CR 1/2)', role: '精準遠程射手', icon: 'fa-bullseye', size: 'medium',
-        maxHp: 17, ac: 15, move: 6, stats: { str: 1, dex: 3, con: 1, int: 0, wis: 1 },
-        attack: { name: '戰陣長弓', range: 12, atkMod: 5, diceCount: 1, diceSides: 8, dmgMod: 3, dmgType: '穿刺', isRangedWeapon: true },
+        maxHp: 19, ac: 16, move: 6, stats: { str: 1, dex: 3, con: 1, int: 0, wis: 1 },
+        martialAdvantageDice: 2,
+        attack: { name: '戰陣長弓', range: 12, atkMod: 6, diceCount: 1, diceSides: 8, dmgMod: 3, dmgType: '穿刺', isRangedWeapon: true },
         x: 13, y: 3
       },
       {
         templateId: 'hobgoblin_shaman', name: '大地精戰祭司 (CR 2)', role: '軍團治療 / 暗焰', icon: 'fa-staff-snake', size: 'medium',
-        maxHp: 26, ac: 14, move: 6, stats: { str: 0, dex: 2, con: 2, int: 1, wis: 3 },
-        attack: { name: '死靈火球箭', range: 8, atkMod: 5, diceCount: 2, diceSides: 6, dmgMod: 3, dmgType: '火焰', isRangedSpell: true, isSpellAttack: true },
+        maxHp: 30, ac: 14, move: 6, stats: { str: 0, dex: 2, con: 2, int: 1, wis: 3 },
+        attack: { name: '死靈火球箭', range: 8, atkMod: 6, diceCount: 2, diceSides: 6, dmgMod: 3, dmgType: '火焰', isRangedSpell: true, isSpellAttack: true },
         healSpell: { name: '軍團治癒術', range: 6, diceCount: 2, diceSides: 8, dmgMod: 3 },
         x: 13, y: 8
       },
       {
         templateId: 'bugbear_chief', name: '喀爾格 · 熊地精酋長 (CR 1)', role: '高傷突擊手', icon: 'fa-paw', size: 'medium',
-        maxHp: 30, ac: 15, move: 6, stats: { str: 3, dex: 2, con: 2, int: -1, wis: 1 },
-        attack: { name: '巨型晨星錘', range: 1, atkMod: 5, diceCount: 2, diceSides: 8, dmgMod: 3, dmgType: '鈍擊' },
-        x: 10, y: 7
+        maxHp: 35, ac: 16, move: 6, stats: { str: 3, dex: 2, con: 2, int: -1, wis: 1 },
+        attack: { name: '巨型晨星錘', range: 1, atkMod: 6, diceCount: 2, diceSides: 8, dmgMod: 3, dmgType: '鈍擊' },
+        x: 10, y: 6
       },
       {
         templateId: 'hobgoblin_warlord', name: '巴爾加斯 · 大地精戰領主 (CR 3)', role: '地牢魔王 (Hard Boss)', icon: 'fa-crown', isBoss: true, size: 'medium',
-        maxHp: 46, ac: 17, move: 6, stats: { str: 4, dex: 2, con: 3, int: 1, wis: 2 },
-        attack: { name: '領主巨劍重斬', range: 1, atkMod: 6, diceCount: 2, diceSides: 6, dmgMod: 4, dmgType: '揮砍' },
+        maxHp: 56, ac: 18, move: 6, stats: { str: 4, dex: 2, con: 3, int: 1, wis: 2 },
+        multiattackCount: 2,
+        martialAdvantageDice: 3,
+        attack: { name: '領主巨劍重斬', range: 1, atkMod: 7, diceCount: 2, diceSides: 6, dmgMod: 4, dmgType: '揮砍' },
         warCryUsed: false,
         x: 12, y: 6
       }
@@ -251,6 +291,68 @@ export const BATTLEFIELD_TEMPLATES = [
       makeObstacle(8, 5, 'large', 'crystal'),
       makeObstacle(7, 1, 'medium', 'crag', '鐘乳石筍'),
       makeObstacle(7, 10, 'medium', 'crag', '鐘乳石筍')
+    ]
+  },
+  {
+    id: 'labyrinth_pillars',
+    name: '迷宮交錯石陣',
+    desc: '錯落的迷宮巨牆與角柱切出數道伏擊轉角，考驗小隊的側翼推進與視線掌控。',
+    pillars: [
+      makeObstacle(5, 2, 'large', 'monolith', '迷宮巨牆'),
+      makeObstacle(7, 7, 'large', 'monolith', '迷宮巨牆'),
+      makeObstacle(4, 7, 'medium', 'pillar', '迷宮角柱'),
+      makeObstacle(9, 3, 'medium', 'pillar', '迷宮角柱'),
+      makeObstacle(6, 5, 'medium', 'statue', '遠古守衛石雕')
+    ]
+  },
+  {
+    id: 'frozen_spire_rift',
+    name: '永凍冰晶裂谷',
+    desc: '五座冰晶巨簇如星芒分佈於戰場四角與核心，極適合借掩體規避吐息與遠程火力。',
+    pillars: [
+      makeObstacle(4, 1, 'large', 'crystal', '寒霜巨晶'),
+      makeObstacle(8, 1, 'large', 'crystal', '寒霜巨晶'),
+      makeObstacle(6, 5, 'large', 'crystal', '冰核尖塔'),
+      makeObstacle(4, 9, 'large', 'crystal', '寒霜巨晶'),
+      makeObstacle(8, 9, 'large', 'crystal', '寒霜巨晶')
+    ]
+  },
+  {
+    id: 'arena_colosseum',
+    name: '血鬥圓形競技場',
+    desc: '開闊對稱的地下角鬥場，僅以雙座火盆與角鬥木柵點綴掩體，鼓勵正面交鋒。',
+    pillars: [
+      makeObstacle(6, 3, 'medium', 'brazier', '血鬥火盆'),
+      makeObstacle(6, 8, 'medium', 'brazier', '血鬥火盆'),
+      makeObstacle(4, 2, 'medium', 'pillar', '看台圓柱'),
+      makeObstacle(9, 2, 'medium', 'pillar', '看台圓柱'),
+      makeObstacle(4, 9, 'medium', 'pillar', '看台圓柱'),
+      makeObstacle(9, 9, 'medium', 'pillar', '看台圓柱'),
+      makeObstacle(5, 5, 'medium', 'barricade', '角鬥木柵'),
+      makeObstacle(8, 6, 'medium', 'barricade', '角鬥木柵')
+    ]
+  },
+  {
+    id: 'sunken_crypt_bridge',
+    name: '古墓雙廊石棺廳',
+    desc: '南北兩座大型 3 格石棺壇隔出三條進攻通道，中路寬闊而兩翼易守難攻。',
+    pillars: [
+      makeObstacle(6, 2, 'large', 'altar', '北翼石棺壇'),
+      makeObstacle(6, 8, 'large', 'altar', '南翼石棺壇'),
+      makeObstacle(4, 5, 'medium', 'statue', '守墓石像'),
+      makeObstacle(9, 5, 'medium', 'statue', '守墓石像')
+    ]
+  },
+  {
+    id: 'arcane_nexus_ring',
+    name: '秘法核心環陣',
+    desc: '中央 7 格秘法巨壇與四角導魔水晶構成環形決戰場，方便拉打與分兵包抄。',
+    pillars: [
+      makeObstacle(6, 5, 'huge', 'altar', '秘法核心巨壇'),
+      makeObstacle(4, 2, 'medium', 'crystal', '導魔水晶'),
+      makeObstacle(9, 2, 'medium', 'crystal', '導魔水晶'),
+      makeObstacle(4, 9, 'medium', 'crystal', '導魔水晶'),
+      makeObstacle(9, 9, 'medium', 'crystal', '導魔水晶')
     ]
   }
 ];

@@ -544,6 +544,101 @@ const MONSTER_SPRITE_GRIDS = {
     '.....kk..kk.....',
     '................',
     '................'
+  ],
+  // 牛頭人／獨眼巨人／巨獸戰士（彎角巨頭、寬肩與雙手巨斧）
+  minotaur: [
+    '..kk........kk..',
+    '.khwk.kkkk.kwhk.',
+    '.khhkkmmmmkkhhk.',
+    '..kkmmMrrMmmmkk.',
+    '...kmmMMMMmmk...',
+    '..kkmmYYYYmmkk..',
+    '.kmmkmmmmmmkmmk.',
+    '.kmmkmmMMmmkmggk',
+    '.kmmkmmMMmmkwwgk',
+    '..kkmmYYYYmmkggk',
+    '...kmmmmmmmmkMk.',
+    '...kmmkMMkmmkMk.',
+    '...kMMk..kMMkMk.',
+    '...kddk..kddk.k.',
+    '...kkk....kkk...',
+    '................'
+  ],
+  // 活化鎧甲／恐懼魔盔／血肉魔像／土元素（重裝構裝體）
+  construct: [
+    '.....kkkkkk.....',
+    '....kggggggk....',
+    '...kggwwwwggk...',
+    '...kggkcckggk...',
+    '...kggggggggk...',
+    '..kkGGyyyyGGkk..',
+    '.kGGkggggggkGGk.',
+    '.kggkggwwggkggk.',
+    '.kGGkggGGggkGGk.',
+    '..kkGGyyyyGGkk..',
+    '...kGGGGGGGGk...',
+    '...kGGkddkGGk...',
+    '...kggk..kggk...',
+    '...kGGk..kGGk...',
+    '...kkk....kkk...',
+    '................'
+  ],
+  // 幼年白龍（寒霜銀白巨翼與冰藍吐息）
+  white_dragon: [
+    '.kk..........kk.',
+    'kcck..kkkk..kcck',
+    'kcwwkkwwwwkkwwck',
+    '.kcwwkcccckwwck.',
+    '..kwwkwbbwkwwk..',
+    '...kwwwwwwwwk...',
+    '..kcckwwwwkcck..',
+    '.kcwwkcccckwwck.',
+    '..kwwkwwwwkwwk..',
+    '...kwwcwwcwwk...',
+    '....kwwwwwwk....',
+    '...kcckwwkcck...',
+    '..kcck.kk.kcck..',
+    '..kbbk....kbbk..',
+    '..kkk......kkk..',
+    '................'
+  ],
+  // 鷹身女妖／弗洛魔／飛翼魔獸
+  harpy: [
+    'kppk........kppk',
+    'kpPpk.kkkk.kpPpk',
+    '.kpPkksssskkPpk.',
+    '..kpPksrksrkPpk.',
+    '...kkPssssPkk...',
+    '..kPPkppppkPPk..',
+    '.kPppkpPPpkppPk.',
+    '.kpPpkppppkpPpk.',
+    '..kkkppPPppkkk..',
+    '.....kppppk.....',
+    '....kPPkkPPk....',
+    '....kYYkkYYk....',
+    '....kYk..kYk....',
+    '....kk....kk....',
+    '................',
+    '................'
+  ],
+  // 黑布丁怪（暗紫黑酸泥怪）
+  black_ooze: [
+    '................',
+    '................',
+    '....kkkkkkkk....',
+    '...kddddddddk...',
+    '..kddvvvvvvddk..',
+    '..kdvppdddvddk..',
+    '.kdddpddddvdddk.',
+    '.kdddvddddvdddk.',
+    '.kdddlllllddddk.',
+    '.kdddvddddvdddk.',
+    '.kdddvvvvvvdddk.',
+    '..kddddddddddk..',
+    '..kvvvvvvvvvvk..',
+    '...kkkkkkkkkk...',
+    '................',
+    '................'
   ]
 };
 
@@ -718,6 +813,11 @@ export const EXTERNAL_SPRITE_MANIFEST = {
   dragon: 'sprites/dragon.png',
   fiend: 'sprites/fiend.png',
   ooze: 'sprites/ooze.png',
+  black_ooze: 'sprites/black_ooze.png',
+  minotaur: 'sprites/minotaur.png',
+  construct: 'sprites/construct.png',
+  white_dragon: 'sprites/white_dragon.png',
+  harpy: 'sprites/harpy.png',
   familiar: 'sprites/familiar.png',
   // 障礙物
   obs_ruin: 'sprites/obs_ruin.png',
@@ -918,19 +1018,24 @@ export function resolveUnitSpriteId(unit) {
   const ctype = String(unit.creatureType || '').toLowerCase();
   const name = String(unit.name || '');
 
-  if (ctype === 'dragon' || /dragon|abyssal_colossus|龍/i.test(`${tpl} ${name}`)) return 'dragon';
-  if (/goblin_shaman|mage_boss|medusa|薩滿|巫醫|法師頭目|美杜莎/i.test(`${tpl} ${name}`)) return 'mage_shaman';
+  if (/young_white_dragon|白龍/i.test(`${tpl} ${name}`)) return 'white_dragon';
+  if (ctype === 'dragon' || /dragon|abyssal_colossus|chimera|龍|奇美拉/i.test(`${tpl} ${name}`)) return 'dragon';
+  if (/goblin_shaman|mage_boss|medusa|cult_fanatic|bone_naga|薩滿|巫醫|法師頭目|美杜莎|邪教|娜迦/i.test(`${tpl} ${name}`)) return 'mage_shaman';
+  if (/minotaur|cyclops|ogre|牛頭人|獨眼巨人|食人魔/i.test(`${tpl} ${name}`)) return 'minotaur';
+  if (ctype === 'construct' || /animated_armor|helmed_horror|flesh_golem|earth_elemental|鎧甲|魔盔|魔像|土元素/i.test(`${tpl} ${name}`)) return 'construct';
+  if (/harpy|vrock|manticore|鷹身女妖|弗洛魔|蝎尾獅/i.test(`${tpl} ${name}`)) return 'harpy';
+  if (/black_pudding|黑布丁/i.test(`${tpl} ${name}`)) return 'black_ooze';
   if (/goblin_archer|hobgoblin_archer|弓|射手/i.test(`${tpl} ${name}`)) return 'goblin_archer';
   if (/goblin|kobold|哥布林|狗頭人/i.test(`${tpl} ${name}`)) return 'goblin';
-  if (/hobgoblin|orc|bugbear|bandit|drow|lizardfolk|大地精|獸人|熊地精|強盜|卓爾|蜥蜴人/i.test(`${tpl} ${name}`)) return 'hobgoblin';
+  if (/hobgoblin|orc|bugbear|bandit|drow|lizardfolk|gnoll|gladiator|大地精|獸人|熊地精|強盜|卓爾|蜥蜴人|豺狼人|角鬥士/i.test(`${tpl} ${name}`)) return 'hobgoblin';
   if (/skeleton|骷髏/i.test(`${tpl} ${name}`)) return 'skeleton';
   if (/shadow|banshee|wraith|幽靈|女妖|暗影/i.test(`${tpl} ${name}`)) return 'wraith';
-  if (/beholder|fire_elemental|barbed_devil|elemental|fiend|眼魔|火元素|倒鉤魔/i.test(`${tpl} ${ctype} ${name}`)) return 'fiend';
+  if (/beholder|fire_elemental|barbed_devil|hell_hound|elemental|fiend|眼魔|火元素|倒鉤魔|地獄犬/i.test(`${tpl} ${ctype} ${name}`)) return 'fiend';
   if (/gelatinous|ooze|膠質|泥怪/i.test(`${tpl} ${ctype} ${name}`)) return 'ooze';
   if (ctype === 'undead' || /zombie|ghoul|ghast|mummy|wight|vampire|喪屍|食屍鬼|妖鬼|木乃伊|屍妖|吸血鬼/i.test(`${tpl} ${name}`)) return 'zombie';
-  if (/spider|carrion_crawler|蜘蛛|食腐蟲/i.test(`${tpl} ${name}`)) return 'spider';
-  if (/owlbear|troll|ettin|gargoyle|熊|巨魔|巨人|石像鬼/i.test(`${tpl} ${name}`)) return 'bear';
-  if (ctype === 'beast' || ctype === 'monstrosity' || /wolf|basilisk|manticore|mimic|狼|蜥蜴|獅|擬身/i.test(`${tpl} ${name}`)) return 'wolf';
+  if (/spider|carrion_crawler|ankheg|蜘蛛|食腐蟲|掘地蟲/i.test(`${tpl} ${name}`)) return 'spider';
+  if (/owlbear|troll|ettin|gargoyle|bulette|熊|巨魔|巨人|石像鬼|鯊蜥獸/i.test(`${tpl} ${name}`)) return 'bear';
+  if (ctype === 'beast' || ctype === 'monstrosity' || /wolf|werewolf|displacer_beast|basilisk|mimic|狼|移位獸|蜥蜴|擬身/i.test(`${tpl} ${name}`)) return 'wolf';
   if (unit.size === 'huge' || unit.isBoss) return 'dragon';
   return 'goblin';
 }

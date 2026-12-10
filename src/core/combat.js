@@ -3792,15 +3792,18 @@ export function startBattle() {
     campaignState.pendingBattleModifiers = null;
   }
 
+  const activeDifficulty = ['easy', 'normal', 'hard'].includes(campaignState.difficulty)
+    ? campaignState.difficulty
+    : (['easy', 'normal', 'hard'].includes(prepState.difficulty) ? prepState.difficulty : 'normal');
   const preferredBossTheme = isCampaignEncounter && campaignNode.type === 'boss'
     ? (campaignNode.bossEncounterTheme || campaignState.actBoss?.bossEncounterTheme || null)
     : null;
   const encounterTemplates = isCampaignEncounter
-    ? generateEncounterForNode(campaignState.act, campaignNode.type, campaignState.partySize, preferredBossTheme)
+    ? generateEncounterForNode(campaignState.act, campaignNode.type, campaignState.partySize, preferredBossTheme, activeDifficulty)
     : diffMeta.enemies;
 
   let addedAlertScoutName = '';
-  if (isCampaignEncounter && alertTier?.extraScout && campaignNode.type === 'combat' && encounterTemplates.length <= 4) {
+  if (isCampaignEncounter && alertTier?.extraScout && campaignNode.type === 'combat' && encounterTemplates.length < 8) {
     const scoutId = campaignState.act === 1 ? 'kobold' : campaignState.act === 2 ? 'skeleton' : 'hobgoblin_archer';
     const baseScout = MONSTER_DB[scoutId];
     if (baseScout) {
@@ -3838,7 +3841,7 @@ export function startBattle() {
       tempHp: enemyAlertTempHp,
       attackedOrDamagedThisTurn: false,
       creatureType: en.creatureType || 'humanoid',
-      initiative: rollDie(20) + (en.stats?.dex || 0) + enemyAlertInitBonus
+      initiative: rollDie(20) + (en.stats?.dex || 0) + enemyAlertInitBonus + (en.difficultyInitBonus || 0)
     });
   });
 
@@ -6297,6 +6300,12 @@ export function formatDamageModifierNote(dmgInfo) {
   if (dmgInfo.immune && dmgInfo.rawDmg > 0) {
     return `（免疫：原傷 ${dmgInfo.rawDmg} → 0）`;
   }
+  if (dmgInfo.vulnerable && dmgInfo.resisted && dmgInfo.rawDmg > 0) {
+    return `（易傷×2＋抗性÷2：原傷 ${dmgInfo.rawDmg} → ${dmgInfo.finalDmg}）`;
+  }
+  if (dmgInfo.vulnerable && dmgInfo.rawDmg > 0) {
+    return `（易傷加倍：原傷 ${dmgInfo.beforeVuln ?? dmgInfo.rawDmg} → ${dmgInfo.finalDmg}）`;
+  }
   if (dmgInfo.resisted && dmgInfo.beforeResist > 0) {
     return `（抗性減半：原傷 ${dmgInfo.beforeResist} → ${dmgInfo.finalDmg}）`;
   }
@@ -6375,6 +6384,7 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
     (normalizedDmgType === '穿刺' && statuses.some(status => status.piercingVulnerable)) ||
     vulnList.includes(normalizedDmgType)
   );
+  const beforeVuln = finalDmg;
   if (hasVulnerability) {
     finalDmg = finalDmg * 2;
   }
@@ -6443,16 +6453,18 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
   }
   const resisted = Boolean(hasResistance && beforeResist > 0);
   const immuneTriggered = Boolean(isImmune && initialDmg > 0);
+  const vulnerableTriggered = Boolean(hasVulnerability && beforeVuln > 0);
   const resistLabel = resistSources[0] || `${normalizedDmgType}抗性`;
   const primaryDamageInfo = {
     targetUid: target.uid,
     rawDmg: initialDmg,
+    beforeVuln,
     beforeResist,
     finalDmg,
     dmgType: normalizedDmgType,
     resisted,
     immune: immuneTriggered,
-    vulnerable: Boolean(hasVulnerability && initialDmg > 0),
+    vulnerable: vulnerableTriggered,
     resistLabel
   };
   battleState.lastDamageInfo = primaryDamageInfo;
@@ -6462,6 +6474,16 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
       addCombatLog(
         `<span class="text-cyan-300 font-bold">🛡️【${target.name}】</span>對${normalizedDmgType}傷害免疫（免疫：原傷 <b>${initialDmg}</b> → <b>0</b>）！`,
         'border-cyan-400 bg-slate-900/75'
+      );
+    } else if (vulnerableTriggered && resisted) {
+      addCombatLog(
+        `<span class="text-amber-300 font-bold">⚡【${target.name}】</span>同時觸發${normalizedDmgType}易傷（×2）與${resistLabel}（÷2），傷害抵銷為 <b>${finalDmg}</b>！`,
+        'border-amber-400 bg-amber-950/25'
+      );
+    } else if (vulnerableTriggered) {
+      addCombatLog(
+        `<span class="text-rose-300 font-bold">💥【${target.name}】</span>觸發${normalizedDmgType}易傷（易傷加倍：原傷 <b>${beforeVuln}</b> → <b>${finalDmg}</b>）！`,
+        'border-rose-400 bg-rose-950/30'
       );
     } else if (resisted) {
       addCombatLog(
@@ -6601,6 +6623,8 @@ export function applyDamageToUnit(attacker, target, rawDmg, dmgType = '物理', 
   playSfx(isCrit ? 'crit' : 'hit');
   if (immuneTriggered) {
     spawnPixelFloatingText(target.x, target.y, '免疫 0', { variant: 'immune' });
+  } else if (vulnerableTriggered && !resisted) {
+    spawnPixelFloatingText(target.x, target.y, `${isCrit ? 'CRIT ' : ''}-${finalDmg} (易傷!)`, { variant: 'vulnerable' });
   } else if (resisted) {
     spawnPixelFloatingText(target.x, target.y, `${isCrit ? 'CRIT ' : ''}-${finalDmg} (抗性)`, { variant: 'resist' });
   } else if (isCrit) {

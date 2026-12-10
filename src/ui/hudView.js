@@ -874,6 +874,24 @@ export function updateInspector(x, y) {
     ? `<span class="text-[10px] text-rose-400 font-bold">瀕死 ${target.deathSaves.success}成/${target.deathSaves.failure}敗</span>`
     : '';
 
+  const vulnTraits = [...new Set(target.damageVulnerabilities || [])];
+  const immTraits = [...new Set([
+    ...(target.damageImmunities || []),
+    ...(target.fireImmune ? ['火焰'] : []),
+    ...(target.poisonImmune ? ['毒素'] : [])
+  ])];
+  const resTraits = [...new Set([
+    ...(target.damageResistances || []),
+    ...(target.coldResist ? ['冷凍'] : []),
+    ...(target.fireResist ? ['火焰'] : [])
+  ])].filter(t => !immTraits.includes(t));
+  const traitChips = [
+    vulnTraits.length ? `<span class="px-1 py-px bg-rose-950/90 border border-rose-500/60 text-[9px] text-rose-200 font-bold">弱點:${vulnTraits.join('/')}</span>` : '',
+    resTraits.length ? `<span class="px-1 py-px bg-sky-950/90 border border-sky-500/50 text-[9px] text-sky-200">抗性:${resTraits.slice(0, 3).join('/')}${resTraits.length > 3 ? '…' : ''}</span>` : '',
+    immTraits.length ? `<span class="px-1 py-px bg-cyan-950/90 border border-cyan-500/50 text-[9px] text-cyan-200">免疫:${immTraits.slice(0, 3).join('/')}${immTraits.length > 3 ? '…' : ''}</span>` : ''
+  ].filter(Boolean).join('');
+  const traitRowHtml = traitChips ? `<div class="flex flex-wrap items-center gap-1">${traitChips}</div>` : '';
+
   panel.innerHTML = `
     <div class="flex flex-col gap-1">
       <div class="flex items-center justify-between gap-1.5">
@@ -892,6 +910,7 @@ export function updateInspector(x, y) {
         <span class="font-mono-retro text-[10px] font-bold text-slate-200 shrink-0">${target.hp}/${maxHp}${target.tempHp ? `+${target.tempHp}` : ''}</span>
         ${deathText}
       </div>
+      ${traitRowHtml}
       ${combatPreviewHtml || `<div class="flex flex-wrap items-center gap-1">${statusBadges}</div>`}
       ${combatPreviewHtml && target.statuses.length > 0 ? `<div class="flex flex-wrap items-center gap-1">${statusBadges}</div>` : ''}
       ${zoneTag}

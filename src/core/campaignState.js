@@ -693,7 +693,8 @@ export function startNewCampaign(
   selectedSkillsMap = {},
   legacyItem = null,
   selectedSubclassesMap = {},
-  equipmentChoicesMap = {}
+  equipmentChoicesMap = {},
+  difficulty = 'normal'
 ) {
   if (!Array.isArray(heroIds) || ![4, 6].includes(heroIds.length) || new Set(heroIds).size !== heroIds.length) {
     throw new RangeError('遠征需要恰好 4 名或 6 名已填妥的冒險者欄位。');
@@ -903,6 +904,7 @@ export function startNewCampaign(
   });
 
   campaignState.isCampaignMode = true;
+  campaignState.difficulty = ['easy', 'normal', 'hard'].includes(difficulty) ? difficulty : 'normal';
   campaignState.act = 1;
   campaignState.level = 3;
   campaignState.xp = 0;
