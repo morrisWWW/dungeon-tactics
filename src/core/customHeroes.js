@@ -1,4 +1,5 @@
 import { HERO_TEMPLATES } from '../data/heroes.js';
+import { resolvePortraitConfig } from '../ui/pixelPortraits.js';
 
 const STORAGE_KEY = 'shadow_dungeon_custom_heroes_v1';
 const SLOT_ID_PATTERN = /::slot-(\d+)$/;
@@ -41,7 +42,10 @@ export function loadCustomHeroes() {
   if (!Array.isArray(heroes) || heroes.some(hero => !validateHero(hero))) {
     throw new TypeError('自訂角色名冊資料格式無效。');
   }
-  return heroes;
+  return heroes.map(hero => ({
+    ...hero,
+    portraitConfig: resolvePortraitConfig(hero)
+  }));
 }
 
 export function saveCustomHero(hero) {
@@ -50,7 +54,9 @@ export function saveCustomHero(hero) {
   if (heroes.some(existing => existing.id === hero.id)) {
     throw new RangeError(`自訂角色已存在：${hero.id}`);
   }
-  heroes.push(structuredClone(hero));
+  const normalized = structuredClone(hero);
+  normalized.portraitConfig = resolvePortraitConfig(normalized);
+  heroes.push(normalized);
   getStorage().setItem(STORAGE_KEY, JSON.stringify(heroes));
   return heroes;
 }

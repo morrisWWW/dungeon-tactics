@@ -17,6 +17,7 @@ const ACT_SHOP_DESCRIPTIONS = {
   3: '第 3 幕黑市：高機率進貨稀有與極稀有神裝（165G–280G），並供應超強治療／英雄氣概／加速藥水與 3 環捲軸！'
 };
 
+const shopInventoryByNode = new Map();
 let activeShopNodeId = null;
 let activeShopOffers = null;
 let onShopUpdatedCallback = null;
@@ -38,22 +39,25 @@ function getSlotTypeLabel(item) {
 
 export function openShopForNode(nodeId, act, onUpdated) {
   onShopUpdatedCallback = typeof onUpdated === 'function' ? onUpdated : null;
-  if (activeShopNodeId !== nodeId || !activeShopOffers) {
-    activeShopNodeId = nodeId;
-    activeShopOffers = rollShopInventory(act);
+  activeShopNodeId = nodeId;
+  if (!shopInventoryByNode.has(nodeId)) {
+    shopInventoryByNode.set(nodeId, rollShopInventory(act));
   }
+  activeShopOffers = shopInventoryByNode.get(nodeId);
   renderShopModalContent();
   openCampaignShopModal();
 }
 
 export function resetShopState() {
+  shopInventoryByNode.clear();
   activeShopNodeId = null;
   activeShopOffers = null;
 }
 
 export function closeShopAndReset() {
   closeCampaignShopModal();
-  resetShopState();
+  activeShopNodeId = null;
+  activeShopOffers = null;
 }
 
 export function renderShopModalContent() {

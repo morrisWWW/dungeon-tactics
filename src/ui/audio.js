@@ -66,7 +66,8 @@ export function toggleSound() {
   soundEnabled = !soundEnabled;
   const icon = document.getElementById('sound-icon');
   const btn = document.getElementById('btn-sound-toggle');
-  icon.className = soundEnabled ? 'fa-solid fa-volume-high' : 'fa-solid fa-volume-xmark';
-  btn.querySelector('span').textContent = soundEnabled ? '音效開' : '音效關';
+  if (icon) icon.className = soundEnabled ? 'fa-solid fa-volume-high' : 'fa-solid fa-volume-xmark';
+  const label = btn?.querySelector('span');
+  if (label) label.textContent = soundEnabled ? '音效開' : '音效關';
   if (soundEnabled) playSfx('click');
 }

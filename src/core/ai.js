@@ -6,6 +6,7 @@ import {
   applySavingEffectOnTarget,
   checkBattleOutcome,
   formatDamageModifierNote,
+  isUnitSilenced,
   promptPlayerOpportunityAttack,
   resolveSingleAttack,
   triggerZoneEffectsOnUnit
@@ -22,9 +23,10 @@ import {
   hasLineOfSight,
   hasLineOfSightBetweenUnits
 } from './geometry.js';
-import { battleState, getUnitAt } from './state.js';
+import { battleState, getFootprintTiles, getUnitAt } from './state.js';
 import { playSfx } from '../ui/audio.js';
 import { addCombatLog, renderAllBattleUI, spawnFloatingText, updateD20Display } from '../ui/hudView.js';
+import { playAoeSpellVfx, playProjectileVfx } from '../ui/vfxEngine.js';
 
 function getUniqueTargetsInArea(caster, area, targetFaction) {
   const seen = new Set();
@@ -56,13 +58,28 @@ async function resolveOnHitMonsterSave(attacker, target, atkSpec) {
   });
 }
 
+function isEnemyVerbalSpellAttack(atkSpec) {
+  return Boolean(atkSpec && (atkSpec.isSpell || atkSpec.isRangedSpell));
+}
+
+function isFootprintInSilenceZone(x, y, size = 'medium') {
+  if (!battleState.activeZones?.length) return false;
+  const footprint = getFootprintTiles(x, y, size);
+  return battleState.activeZones.some(z =>
+    z.type === 'silence' &&
+    footprint.some(fp => z.tiles.some(pt => pt.x === fp.x && pt.y === fp.y))
+  );
+}
+
 async function tryMageBossSpell(mage, targets) {
   const cfg = mage.mageSpellcaster;
   if (!cfg || !targets.length) return false;
+  if (isUnitSilenced(mage)) return false;
 
   /* 1. 若有 2 名以上玩家聚集，優先施放《火球術》或《冰風暴》 */
   if ((cfg.fireballUses || 0) > 0 || (cfg.iceStormUses || 0) > 0) {
     let bestCenter = null;
+    let bestArea = [];
     let bestVictims = [];
     for (const t of targets) {
       if (getUnitDistance(mage, t) > 20 || !hasLineOfSightBetweenUnits(mage, t)) continue;
@@ -71,6 +88,7 @@ async function tryMageBossSpell(mage, targets) {
       if (hits.length > bestVictims.length) {
         bestVictims = hits;
         bestCenter = t;
+        bestArea = area;
       }
     }
     if (bestCenter && bestVictims.length >= 2) {
@@ -104,6 +122,16 @@ async function tryMageBossSpell(mage, targets) {
             spellLevel: 4
           };
       const sharedDamage = rollDiceSet(spellSpec.diceCount, spellSpec.diceSides);
+      playAoeSpellVfx({
+        casterX: mage.x,
+        casterY: mage.y,
+        targetX: bestCenter.x,
+        targetY: bestCenter.y,
+        affectedTiles: bestArea,
+        dmgType: spellSpec.dmgType,
+        aoeShape: spellSpec.aoeShape,
+        skillName: spellSpec.name
+      });
       addCombatLog(
         `<span class="text-rose-400 font-black">🔥【${mage.name}】</span>詠唱《${spellSpec.name}》轟擊 ${bestVictims.length} 名冒險者（DC ${spellSpec.saveDc} 敏捷豁免）！`,
         'border-rose-500 bg-rose-950/35'
@@ -135,6 +163,16 @@ async function tryMageBossSpell(mage, targets) {
         rolls.push(r);
       }
       const applied = applyDamageToUnit(mage, victim, total, '力場', false, '《法師頭目：魔法飛彈》', { spellLevel: 2, suppressResistLog: true });
+      playProjectileVfx({
+        fromX: mage.x,
+        fromY: mage.y,
+        toX: victim.x,
+        toY: victim.y,
+        dmgType: '力場',
+        skillName: '魔法飛彈',
+        style: 'missile',
+        volleyCount: 4
+      });
       const mmNote = formatDamageModifierNote(battleState.lastDamageInfo);
       updateD20Display(
         applied,
@@ -171,6 +209,7 @@ async function tryDragonBreath(dragon, targets) {
   }
 
   let bestTarget = null;
+  let bestArea = [];
   let bestVictims = [];
   for (const t of targets) {
     if (getUnitDistance(dragon, t) > (bw.range || 3) + 1) continue;
@@ -179,12 +218,23 @@ async function tryDragonBreath(dragon, targets) {
     if (hits.length > bestVictims.length) {
       bestVictims = hits;
       bestTarget = t;
+      bestArea = area;
     }
   }
   if (!bestTarget || bestVictims.length === 0) return false;
 
   bw.needsRecharge = true;
   const sharedDamage = rollDiceSet(bw.diceCount || 7, bw.diceSides || 6);
+  playAoeSpellVfx({
+    casterX: dragon.x,
+    casterY: dragon.y,
+    targetX: bestTarget.x,
+    targetY: bestTarget.y,
+    affectedTiles: bestArea,
+    dmgType: bw.dmgType || '火焰',
+    aoeShape: bw.aoeShape || 'cone15',
+    skillName: bw.name
+  });
   addCombatLog(
     `<span class="text-orange-400 font-black">🐉【${dragon.name}】</span>噴吐《${bw.name}》（15 呎錐形，${bw.diceCount}d${bw.diceSides} ${bw.dmgType}傷，DC ${bw.saveDc} 敏捷豁免）！`,
     'border-orange-500 bg-rose-950/40'
@@ -213,6 +263,16 @@ async function tryBeholderRay(beholder, targets) {
   if (!visible.length) return false;
   const target = visible[Math.floor(Math.random() * visible.length)];
   const rayRoll = rollDie(4);
+  const rayDmgTypes = { 1: '閃電', 2: '心靈', 3: '暗蝕', 4: '強酸' };
+  playProjectileVfx({
+    fromX: beholder.x,
+    fromY: beholder.y,
+    toX: target.x,
+    toY: target.y,
+    dmgType: rayDmgTypes[rayRoll] || '力場',
+    skillName: '眼魔射線',
+    style: 'beam'
+  });
   if (rayRoll === 1) {
     addCombatLog(`<span class="text-fuchsia-400 font-bold">👁️【${beholder.name}】</span>發射《麻痺射線》鎖定【${target.name}】（DC 14 體質豁免）！`, 'border-fuchsia-500 bg-rose-950/30');
     await applySavingEffectOnTarget(beholder, target, {
@@ -273,7 +333,69 @@ async function executeEnemyTurnBody(goblin, isSessionActive) {
     }
   }
 
-  if (goblin.healSpell && !incapacitated) {
+  /* 1.5 若敵軍施法單位身處《沉默術》領域且可移動，優先嘗試走出沉默範圍 */
+  const isEnemySpellcaster = Boolean(goblin.healSpell || goblin.mageSpellcaster || isEnemyVerbalSpellAttack(goblin.attack));
+  if (!incapacitated && isEnemySpellcaster && isUnitSilenced(goblin) && !isMovementDisabled(goblin) && (goblin.remainingMove || 0) >= 1) {
+    const frightenedSources = hasCondition(goblin, 'frightened')
+      ? (goblin.statuses || [])
+        .filter(status => status.frightened || ['frightened', 'fear'].includes(status.id))
+        .map(status => battleState.units.find(candidate => candidate.uid === status.sourceUid))
+        .filter(src => src && !src.isDead && src.hp > 0 && hasLineOfSightBetweenUnits(goblin, src))
+      : [];
+    const escapeOptions = computeReachableTiles(goblin, goblin.remainingMove).filter(opt =>
+      !isFootprintInSilenceZone(opt.x, opt.y, goblin.size) &&
+      !frightenedSources.some(src =>
+        getFootprintDistance(opt.x, opt.y, goblin.size, src.x, src.y, src.size) <
+        getUnitDistance(goblin, src)
+      )
+    );
+    if (escapeOptions.length > 0) {
+      escapeOptions.sort((a, b) => a.dist - b.dist);
+      const escapeStep = escapeOptions[0];
+      const oaAttackers = getPathOpportunityAttackers(goblin, escapeStep.path);
+      goblin.x = escapeStep.x;
+      goblin.y = escapeStep.y;
+      goblin.remainingMove = Math.max(0, Math.round((goblin.remainingMove - escapeStep.dist) * 10) / 10);
+      playSfx('click');
+      addCombatLog(
+        `<span class="text-rose-300 font-bold">🔇【${goblin.name}】</span>嘗試脫離《沉默術》領域以恢復施法！`,
+        'border-rose-500/60 bg-slate-900/75'
+      );
+      renderAllBattleUI();
+      await sleep(240);
+      if (!isSessionActive()) return false;
+
+      for (const defender of oaAttackers) {
+        if (!isSessionActive() || goblin.hp <= 0 || goblin.isDead) break;
+        if (!defender.hasReaction || defender.hp <= 0 || defender.isDead) continue;
+        const wantsOa = await promptPlayerOpportunityAttack(defender, goblin);
+        if (!isSessionActive()) return false;
+        if (wantsOa) {
+          defender.hasReaction = false;
+          const defSpec = defender.basicAttack || defender.meleeAttack || {
+            name: '近戰借機', range: 1, atkMod: 5, diceCount: 1, diceSides: 8, dmgMod: 3, dmgType: '揮砍'
+          };
+          await resolveSingleAttack(defender, goblin, { ...defSpec, name: `${defSpec.name} (借機)`, isOpportunityAttack: true }, false, false);
+          if (!isSessionActive()) return false;
+          renderAllBattleUI();
+          await sleep(320);
+          if (!isSessionActive()) return false;
+          if (checkBattleOutcome()) return false;
+          if (goblin.hp <= 0 || goblin.isDead) return true;
+        }
+      }
+
+      if (isSessionActive() && goblin.hp > 0 && !goblin.isDead) {
+        await triggerZoneEffectsOnUnit(goblin, '移動踏入領域', escapeStep.path);
+        if (!isSessionActive()) return false;
+        renderAllBattleUI();
+        if (checkBattleOutcome()) return false;
+        if (goblin.hp <= 0 || goblin.isDead) return true;
+      }
+    }
+  }
+
+  if (goblin.healSpell && !incapacitated && !isUnitSilenced(goblin)) {
     const woundedAlly = battleState.units.find(u =>
       u.faction === 'enemy' && !u.isDead && u.hp > 0 && u.hp <= u.maxHp * 0.55 &&
       getUnitDistance(goblin, u) <= goblin.healSpell.range
@@ -320,7 +442,31 @@ async function executeEnemyTurnBody(goblin, isSessionActive) {
     if (!isSessionActive()) return false;
   }
 
-  const atkSpec = goblin.attack || { name: '猛擊', range: 1, atkMod: 4, diceCount: 1, diceSides: 6, dmgMod: 2, dmgType: '物理' };
+  const rawAtkSpec = goblin.attack || { name: '猛擊', range: 1, atkMod: 4, diceCount: 1, diceSides: 6, dmgMod: 2, dmgType: '物理' };
+  const silencedSpellBlocked = !incapacitated && isUnitSilenced(goblin) && isEnemyVerbalSpellAttack(rawAtkSpec);
+  if (silencedSpellBlocked) {
+    spawnFloatingText(goblin.x, goblin.y, '🔇 沉默禁法', 'text-slate-300');
+    addCombatLog(
+      `<span class="text-slate-300 font-bold">🔇【${goblin.name}】</span>仍處於《沉默術》範圍內，無法施放言語法術《${rawAtkSpec.name}》！`,
+      'border-slate-500 bg-slate-900/75'
+    );
+    renderAllBattleUI();
+    await sleep(240);
+    if (!isSessionActive()) return false;
+  }
+  /* 若施法敵人仍無法脫離沉默，改用近戰法杖／短匕自衛（不施放法術） */
+  const atkSpec = silencedSpellBlocked
+    ? {
+        name: '法杖揮擊 (沉默備用)',
+        range: 1,
+        atkMod: Math.max(1, (goblin.stats?.str || 0) + 2),
+        diceCount: 1,
+        diceSides: 4,
+        dmgMod: Math.max(0, goblin.stats?.str || 0),
+        dmgType: '鈍擊',
+        isWeaponAttack: true
+      }
+    : rawAtkSpec;
   const attackableTargets = targets.filter(target =>
     canMakeFiveFootMeleeAttack(goblin, target, atkSpec)
   );
@@ -464,6 +610,14 @@ async function executeEnemyTurnBody(goblin, isSessionActive) {
         chosenTarget = nextLiving;
       }
       const distNow = getUnitDistance(goblin, chosenTarget);
+      if (isEnemyVerbalSpellAttack(atkSpec) && isUnitSilenced(goblin)) {
+        spawnFloatingText(goblin.x, goblin.y, '🔇 沉默禁法', 'text-slate-300');
+        addCombatLog(
+          `<span class="text-slate-300 font-bold">🔇【${goblin.name}】</span>踏入《沉默術》領域，言語法術《${atkSpec.name}》遭到中斷！`,
+          'border-slate-500 bg-slate-900/75'
+        );
+        break;
+      }
       if (distNow <= atkSpec.range && (atkSpec.range <= 1 || hasLineOfSightBetweenUnits(goblin, chosenTarget))) {
         const swingSpec = attackCount > 1
           ? { ...atkSpec, name: `${atkSpec.name} (${swing}/${attackCount})` }

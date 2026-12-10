@@ -783,7 +783,7 @@ export const ACT_ENCOUNTER_THEMES = {
   }
 };
 
-export function generateEncounterForNode(act, nodeType, partySize) {
+export function generateEncounterForNode(act, nodeType, partySize, preferredThemeName = null) {
   const actPool = ACT_ENCOUNTER_THEMES[act];
   if (!actPool || !['combat', 'elite', 'boss'].includes(nodeType)) {
     throw new RangeError(`無效的戰役遭遇：Act ${act} / ${nodeType}`);
@@ -793,7 +793,10 @@ export function generateEncounterForNode(act, nodeType, partySize) {
   }
 
   const themePool = actPool[nodeType];
-  const chosenTheme = themePool[Math.floor(Math.random() * themePool.length)];
+  const matchedTheme = preferredThemeName
+    ? themePool.find(entry => entry.theme === preferredThemeName)
+    : null;
+  const chosenTheme = matchedTheme || themePool[Math.floor(Math.random() * themePool.length)];
   const encounterIds = [...chosenTheme.enemies];
 
   if (partySize === 6) {

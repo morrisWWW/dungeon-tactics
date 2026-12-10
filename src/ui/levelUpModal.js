@@ -154,7 +154,7 @@ function validateHeroDecision(member, targetLevel, decision) {
   return '';
 }
 
-export function openLevelUpModal(targetLevel, onComplete) {
+export function openLevelUpModal(targetLevel, onComplete, options = {}) {
   if (![4, 5].includes(targetLevel)) return;
   const decisions = {};
   campaignState.party.forEach(member => {
@@ -163,6 +163,8 @@ export function openLevelUpModal(targetLevel, onComplete) {
 
   levelUpSession = {
     targetLevel,
+    isActTransition: Boolean(options?.isActTransition),
+    nextActNumber: options?.nextActNumber || null,
     activeHeroId: campaignState.party[0]?.id || null,
     decisions,
     onComplete: typeof onComplete === 'function' ? onComplete : null
@@ -199,14 +201,23 @@ function renderLevelUpModal() {
   const confirmedCount = party.filter(m => decisions[m.id]?.confirmed).length;
   const allConfirmed = confirmedCount === party.length;
 
+  const { isActTransition, nextActNumber } = levelUpSession;
   if (targetLevel === 4) {
-    if (badgeEl) badgeEl.textContent = 'ACT 1 CLEARED · LV.3 ➔ LV.4 升級結算';
+    if (badgeEl) badgeEl.textContent = isActTransition ? 'ACT CLEARED · LV.3 ➔ LV.4 升級結算' : 'XP THRESHOLD (300 XP) · LV.3 ➔ LV.4 升級結算';
     if (titleEl) titleEl.textContent = '⬆️ 隊伍升級結算頁面（Lv.3 ➔ Lv.4）';
-    if (subtitleEl) subtitleEl.textContent = '擊敗第 1 幕首領！請為每位英雄分配屬性值提升（ASI）或專長，並調整法術／戰技後踏入第 2 幕。';
+    if (subtitleEl) {
+      subtitleEl.textContent = isActTransition
+        ? `累積經驗達標！請為每位英雄分配屬性值提升（ASI）或核心專長，調整法術／戰技後踏入第 ${nextActNumber || 2} 幕。`
+        : '小隊累積經驗已達 300 XP！為每位英雄選擇屬性值提升（ASI）或核心專長，並調整新法術後立即生效。';
+    }
   } else {
-    if (badgeEl) badgeEl.textContent = 'ACT 2 CLEARED · LV.4 ➔ LV.5 進階里程碑';
-    if (titleEl) titleEl.textContent = '🌟 隊伍升級結算頁面（Lv.4 ➔ Lv.5 · 進階里程碑）';
-    if (subtitleEl) subtitleEl.textContent = '熟練加值升至 +3！檢視各職業 Lv.5 核心里程碑能力，並學習 3 環／2 環新法術與第 3 項魔能祈喚後踏入第 3 幕決戰。';
+    if (badgeEl) badgeEl.textContent = isActTransition ? 'ACT CLEARED · LV.4 ➔ LV.5 進階里程碑' : 'XP THRESHOLD (700 XP) · LV.4 ➔ LV.5 進階里程碑';
+    if (titleEl) titleEl.textContent = '🌟 隊伍升級結算頁面（Lv.4 ➔ Lv.5 · 滿級里程碑）';
+    if (subtitleEl) {
+      subtitleEl.textContent = isActTransition
+        ? `熟練加值升至 +3！檢視 Lv.5 額外攻擊、3 環法術與第 3 項魔能祈喚後踏入第 ${nextActNumber || 3} 幕決戰。`
+        : '小隊累積經驗已達 700 XP！熟練加值升至 +3，解鎖額外攻擊與 3 環法術，備戰地城深處強敵！';
+    }
   }
   if (progressEl) {
     progressEl.textContent = `${confirmedCount} / ${party.length} 已確認`;
@@ -580,20 +591,23 @@ function renderLevelUpModal() {
     </div>
   `;
 
-  const nextActNumber = targetLevel === 4 ? 2 : 3;
-  const finishBtnLabel = targetLevel === 4
-    ? '確認升級並踏入第 2 幕'
-    : '確認升級並踏入第 3 幕決戰';
+  const resolvedNextAct = nextActNumber || (campaignState.act + 1);
+  const finishBtnLabel = isActTransition
+    ? `確認升級並踏入第 ${resolvedNextAct} 幕`
+    : `確認升級至 Lv.${targetLevel} 並繼續探索`;
 
   footerEl.innerHTML = `
     <div class="text-xs text-slate-300">
       ${allConfirmed
-        ? `<span class="text-emerald-300 font-bold">✨ 全部 ${party.length} 名冒險者皆已完成升級配置！點擊右側按鈕套用升級、完成幕間長休並進入第 ${nextActNumber} 幕。</span>`
+        ? `<span class="text-emerald-300 font-bold">✨ 全部 ${party.length} 名冒險者皆已完成升級配置！點擊右側按鈕立即套用升級${isActTransition ? `、完成幕間長休並進入第 ${resolvedNextAct} 幕` : '並返回地城平面圖'}。</span>`
         : `<span>尚有 <b class="text-amber-300">${party.length - confirmedCount}</b> 位英雄尚未確認升級配置。</span>`}
     </div>
-    <button type="button" id="btn-finalize-party-levelup" ${allConfirmed ? '' : 'disabled'} class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 hover:from-amber-400 hover:to-yellow-300 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 font-black text-xs sm:text-sm shadow-lg transition active:scale-95">
-      ${targetLevel === 5 ? '🌟 ' : '⬆️ '}${finishBtnLabel}
-    </button>
+    <div class="flex items-center gap-2">
+      ${!isActTransition ? `<button type="button" id="btn-defer-levelup" class="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 text-xs font-bold transition">稍後再升</button>` : ''}
+      <button type="button" id="btn-finalize-party-levelup" ${allConfirmed ? '' : 'disabled'} class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 hover:from-amber-400 hover:to-yellow-300 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 font-black text-xs sm:text-sm shadow-lg transition active:scale-95">
+        ${targetLevel === 5 ? '🌟 ' : '⬆️ '}${finishBtnLabel}
+      </button>
+    </div>
   `;
 
   /* 綁定互動事件 */
@@ -703,6 +717,11 @@ function renderLevelUpModal() {
       levelUpSession.activeHeroId = nextUnconfirmed.id;
     }
     renderLevelUpModal();
+  });
+
+  footerEl.querySelector('#btn-defer-levelup')?.addEventListener('click', () => {
+    playSfx('click');
+    closeLevelUpModal();
   });
 
   footerEl.querySelector('#btn-finalize-party-levelup')?.addEventListener('click', () => {

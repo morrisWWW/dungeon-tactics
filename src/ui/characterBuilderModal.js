@@ -42,6 +42,18 @@ import {
 import { playSfx } from './audio.js';
 import { showToast } from './hudView.js';
 import { addHeroToFirstOpenSlot, renderPrepCards } from './prepView.js';
+import {
+  ACCENT_SWATCHES,
+  FACIAL_DETAILS,
+  HAIR_STYLES,
+  HAIR_SWATCHES,
+  generateRandomPortraitConfig,
+  getDefaultPortraitConfig,
+  getDefaultSkinColorForRace,
+  getSkinSwatchesForRace,
+  normalizeRaceFamily,
+  renderLayeredPortraitDataUrl
+} from './pixelPortraits.js';
 
 const HIT_DICE = {
   fighter: 10, wizard: 6, cleric: 8, rogue: 8,
@@ -80,6 +92,7 @@ const AVATARS = [
 ];
 
 let builderScores = { ...DEFAULT_SCORES };
+let builderPortraitConfig = getDefaultPortraitConfig({ raceId: 'human_variant', classId: 'fighter' });
 let lastClassId = null;
 let bound = false;
 
@@ -480,6 +493,113 @@ function updatePreview() {
       ? `能力 ${getSelectedSkills().length - selectedSpells.length} 項${cantripLimit !== null ? ` · 戲法 ${selectedCantripCount}/${cantripLimit}` : ''}${spellLimit > 0 ? ` · 法術 ${selectedLeveledSpellCount}/${spellLimit}` : ''}`
       : `已選能力／法術 ${getSelectedSkills().length} 項`;
   form.querySelector('#builder-create').disabled = Boolean(form.querySelector('#builder-validation').textContent);
+  renderBuilderPortraitPanel(derived);
+}
+
+function renderBuilderPortraitPanel(derived = null) {
+  const form = getForm();
+  if (!form) return;
+  const raceId = form.elements.raceId?.value || 'human_variant';
+  const classId = form.elements.classId?.value || 'fighter';
+  const dragonAncestryId = raceId === 'dragonborn' ? (form.elements.dragonAncestryId?.value || 'gold') : null;
+  const mainHand = form.elements.weaponId?.value || '';
+  const offHand = form.elements.shieldId?.value || '';
+  const armorId = form.elements.armorId?.value || '';
+  const race = derived?.race || RACES.find(r => r.id === raceId) || RACES[0];
+  const classHero = derived?.classHero || HERO_TEMPLATES.find(h => h.id === classId) || HERO_TEMPLATES[0];
+  const family = normalizeRaceFamily(raceId);
+  const isDragonborn = family === 'dragonborn';
+
+  const portraitImg = form.querySelector('#builder-portrait-img');
+  if (portraitImg) {
+    portraitImg.src = renderLayeredPortraitDataUrl({
+      raceId,
+      classId,
+      dragonAncestryId,
+      portraitConfig: builderPortraitConfig,
+      mainHand,
+      offHand,
+      armorId
+    });
+  }
+  const labelEl = form.querySelector('#builder-portrait-label');
+  if (labelEl) {
+    const raceShort = race.name.split(' (')[0];
+    const classShort = classHero.className.split(' Lv.')[0];
+    labelEl.textContent = `${raceShort} · ${classShort}`;
+  }
+
+  const controlsBox = form.querySelector('#builder-portrait-controls');
+  if (!controlsBox) return;
+
+  const skinSwatches = getSkinSwatchesForRace(raceId);
+  const renderSwatches = (field, swatches, selectedHex) => swatches.map(sw => {
+    const active = String(selectedHex || '').toLowerCase() === sw.hex.toLowerCase();
+    return `<button type="button" data-portrait-set="${field}" data-portrait-val="${sw.hex}" title="${escapeHtml(sw.label)}${sw.recommended ? '（種族推薦）' : ''}" class="portrait-swatch ${active ? 'portrait-swatch-active' : ''} ${sw.recommended ? 'portrait-swatch-rec' : ''}" style="background:${sw.hex};"></button>`;
+  }).join('');
+
+  controlsBox.innerHTML = `
+    <div class="space-y-2">
+      <div>
+        <div class="flex items-center justify-between text-[10px] font-bold text-amber-200/90 mb-1">
+          <span>${isDragonborn ? '龍鱗色 (Dragon Scales)' : '膚色 (Skin · ★推薦)'}</span>
+          <span class="text-slate-400 font-mono-retro">${escapeHtml(skinSwatches.find(s => s.hex.toLowerCase() === builderPortraitConfig.skinColor.toLowerCase())?.label || '自訂')}</span>
+        </div>
+        <div class="grid grid-cols-8 gap-1">${renderSwatches('skinColor', skinSwatches, builderPortraitConfig.skinColor)}</div>
+      </div>
+
+      <div>
+        <div class="text-[10px] font-bold text-amber-200/90 mb-1">${isDragonborn ? '龍角／頭冠樣式' : '髮型樣式'}</div>
+        <div class="grid grid-cols-3 gap-1">
+          ${HAIR_STYLES.map(st => {
+            const on = builderPortraitConfig.hairStyle === st.id;
+            return `<button type="button" data-portrait-set="hairStyle" data-portrait-val="${st.id}" class="px-1.5 py-1 text-[10px] font-bold border transition truncate ${
+              on ? 'bg-amber-500/25 border-amber-300 text-amber-100' : 'bg-slate-950/90 border-slate-700 text-slate-300 hover:border-amber-400/60'
+            }">${escapeHtml(isDragonborn ? st.dragonLabel : st.label)}</button>`;
+          }).join('')}
+        </div>
+      </div>
+
+      <div>
+        <div class="flex items-center justify-between text-[10px] font-bold text-amber-200/90 mb-1">
+          <span>${isDragonborn ? '龍角／飾脊色' : '髮色'}</span>
+          <span class="text-slate-400 font-mono-retro">${escapeHtml(HAIR_SWATCHES.find(s => s.hex.toLowerCase() === builderPortraitConfig.hairColor.toLowerCase())?.label || '')}</span>
+        </div>
+        <div class="grid grid-cols-8 gap-1">${renderSwatches('hairColor', HAIR_SWATCHES, builderPortraitConfig.hairColor)}</div>
+      </div>
+
+      <div>
+        <div class="text-[10px] font-bold text-amber-200/90 mb-1">鬍鬚／臉部特徵</div>
+        <div class="grid grid-cols-5 gap-1">
+          ${FACIAL_DETAILS.map(fd => {
+            const on = builderPortraitConfig.facialDetail === fd.id;
+            return `<button type="button" data-portrait-set="facialDetail" data-portrait-val="${fd.id}" class="px-1 py-1 text-[10px] font-bold border transition truncate ${
+              on ? 'bg-amber-500/25 border-amber-300 text-amber-100' : 'bg-slate-950/90 border-slate-700 text-slate-300 hover:border-amber-400/60'
+            }">${escapeHtml(fd.label)}</button>`;
+          }).join('')}
+        </div>
+      </div>
+
+      <div>
+        <div class="flex items-center justify-between text-[10px] font-bold text-amber-200/90 mb-1">
+          <span>服裝與披風主色</span>
+          <span class="text-slate-400 font-mono-retro">${escapeHtml(ACCENT_SWATCHES.find(s => s.hex.toLowerCase() === builderPortraitConfig.accentColor.toLowerCase())?.label || '')}</span>
+        </div>
+        <div class="grid grid-cols-8 gap-1">${renderSwatches('accentColor', ACCENT_SWATCHES, builderPortraitConfig.accentColor)}</div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-1.5 pt-0.5">
+        <button type="button" id="builder-toggle-headgear" class="retro-btn-sm !py-1.5 text-[10.5px] font-black flex items-center justify-center gap-1 ${
+          builderPortraitConfig.showHeadgear ? 'border-amber-400 text-amber-200' : 'border-slate-600 text-slate-400'
+        }">
+          <span>🎩 職業頭飾：${builderPortraitConfig.showHeadgear ? '開' : '關'}</span>
+        </button>
+        <button type="button" id="builder-random-portrait" class="retro-btn-sm !py-1.5 text-[10.5px] font-black text-sky-200 border-sky-400/60">
+          🎲 隨機外觀
+        </button>
+      </div>
+    </div>
+  `;
 }
 
 function renderModalMarkup() {
@@ -507,97 +627,123 @@ function renderModalMarkup() {
   const avatarOptions = AVATARS.map(av => `<option value="${av.id}">${av.label}</option>`).join('');
 
   modal.innerHTML = `
-    <div class="fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-sm p-2 sm:p-5 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="builder-title">
-      <form id="character-builder-form" class="fantasy-panel max-w-6xl mx-auto rounded-2xl border border-amber-400/40 p-4 sm:p-6">
-        <div class="flex items-start justify-between gap-3 mb-4">
-          <div><h2 id="builder-title" class="text-xl font-black text-amber-200">✨ 創建自訂冒險者</h2><p class="text-xs text-slate-400 mt-1">建立 Lv.3 角色；屬性購點上限 27 點，種族加值在購點後套用。</p></div>
-          <button type="button" data-builder-close class="rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-slate-200">關閉</button>
+    <div class="fixed inset-0 z-[60] bg-black/82 backdrop-blur-sm p-2.5 sm:p-4 flex items-center justify-center overflow-hidden" role="dialog" aria-modal="true" aria-labelledby="builder-title">
+      <form id="character-builder-form" class="retro-box retro-panel-navy max-w-[1220px] w-full max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-amber-500/40 shrink-0 bg-slate-950/60">
+          <div class="flex items-center gap-3 min-w-0">
+            <h2 id="builder-title" class="font-fantasy text-base sm:text-lg font-black text-amber-200 truncate">✨ 創建自訂冒險者 · 48×64 像素畫像工坊</h2>
+            <span class="hidden md:inline text-[11px] text-slate-400">Lv.3 建角 · 27 點購點制 · 實時紙娃娃立繪</span>
+          </div>
+          <button type="button" data-builder-close class="retro-icon-btn" title="關閉 (ESC)">✕</button>
         </div>
-        <div class="grid grid-cols-1 lg:grid-cols-[1.4fr_0.8fr] gap-4">
-          <div class="space-y-4">
-            <section class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label class="text-xs font-bold text-slate-300">角色名稱
-                <input name="heroName" maxlength="28" required class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" placeholder="輸入角色名稱">
+
+        <div class="flex-1 min-h-0 overflow-hidden grid grid-cols-1 lg:grid-cols-[316px_minmax(0,1fr)] gap-3 p-3">
+          <!-- 左側：48×64 像素立繪大預覽 ＋ 外觀自訂器 ＋ 戰力摘要 -->
+          <aside class="flex flex-col gap-2 min-h-0 overflow-y-auto pr-1">
+            <div class="prep-hero-stage !flex-none py-2 px-2 flex flex-col items-center justify-center relative">
+              <div class="prep-stage-torch" style="left:12%;"></div>
+              <div class="prep-stage-torch" style="right:12%;animation-delay:0.25s;"></div>
+              <img id="builder-portrait-img" alt="自訂角色像素立繪" draggable="false" class="pixel-portrait-img builder-portrait-preview gba-unit-bob" />
+              <div id="builder-portrait-label" class="mt-1 px-2.5 py-0.5 bg-slate-950/90 border border-amber-400/60 text-[11px] font-black text-amber-200">變體人類 · 戰士</div>
+            </div>
+
+            <div id="builder-portrait-controls" class="p-2.5 bg-slate-950/75 border border-amber-400/35"></div>
+
+            <div class="p-2.5 bg-slate-950/80 border border-slate-700/80 space-y-1.5">
+              <div class="text-[10.5px] font-black text-amber-200 flex items-center justify-between">
+                <span>即時戰鬥數值</span>
+                <span class="text-slate-300 font-normal"><span id="builder-preview-race"></span> · <span id="builder-preview-class"></span>（<span id="builder-preview-subclass"></span>）</span>
+              </div>
+              <div id="builder-preview-scores" class="grid grid-cols-3 gap-1 text-[10px] text-slate-300"></div>
+              <div class="grid grid-cols-4 gap-1 text-[10.5px] font-mono-retro">
+                <div class="bg-slate-900 border border-slate-800 px-1.5 py-1 text-center">HP <b id="builder-preview-hp" class="text-emerald-300"></b></div>
+                <div class="bg-slate-900 border border-slate-800 px-1.5 py-1 text-center">AC <b id="builder-preview-ac" class="text-sky-300"></b></div>
+                <div class="bg-slate-900 border border-slate-800 px-1.5 py-1 text-center">先攻 <b id="builder-preview-initiative" class="text-amber-300"></b></div>
+                <div class="bg-slate-900 border border-slate-800 px-1.5 py-1 text-center">DC <b id="builder-preview-dc" class="text-purple-300"></b></div>
+              </div>
+              <div class="text-[10px] text-slate-300 bg-slate-900/90 px-2 py-1 border border-slate-800 truncate">速度：<b id="builder-preview-speed" class="text-emerald-200"></b></div>
+              <div class="text-[10px] text-slate-300 bg-slate-900/90 px-2 py-1 border border-slate-800 truncate">武器：<b id="builder-preview-attack" class="text-amber-200"></b></div>
+              <div id="builder-preview-traits" class="bg-slate-900/85 border border-slate-800 p-2"></div>
+            </div>
+          </aside>
+
+          <!-- 右側：建角表單（內部捲動，絕不撐出外層視窗捲軸） -->
+          <div class="min-h-0 overflow-y-auto pr-1 space-y-3">
+            <section class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <label class="text-[11px] font-bold text-slate-300">角色名稱
+                <input name="heroName" maxlength="28" required class="mt-1 prep-retro-select !py-1.5" placeholder="輸入角色名稱">
               </label>
-              <label class="text-xs font-bold text-slate-300">頭像
-                <select name="avatar" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white">${avatarOptions}</select>
+              <label class="text-[11px] font-bold text-slate-300">種族（9 大 PHB 種族）
+                <select name="raceId" class="mt-1 prep-retro-select !py-1.5">${raceOptions}</select>
               </label>
-              <label class="text-xs font-bold text-slate-300">種族
-                <select name="raceId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white">${raceOptions}</select>
+              <label class="text-[11px] font-bold text-slate-300">職業（12 大職業）
+                <select name="classId" class="mt-1 prep-retro-select !py-1.5">${classOptions}</select>
               </label>
-              <label class="text-xs font-bold text-slate-300">職業
-                <select name="classId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white">${classOptions}</select>
-              </label>
-              <label class="text-xs font-bold text-slate-300">子職業（2014 PHB）
-                <select name="subclassId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"></select>
+              <label class="text-[11px] font-bold text-slate-300 sm:col-span-2">子職業（2014 PHB）
+                <select name="subclassId" class="mt-1 prep-retro-select !py-1.5"></select>
                 <span id="builder-subclass-feature" class="mt-1 block text-[10px] leading-relaxed text-slate-400"></span>
               </label>
-              <button type="button" id="builder-recommend" class="self-end rounded-lg border border-amber-400/40 bg-amber-950/30 px-3 py-2 text-xs font-bold text-amber-200">✨ 一鍵推薦職業配點</button>
+              <label class="hidden"><select name="avatar">${avatarOptions}</select></label>
+              <div class="flex items-end">
+                <button type="button" id="builder-recommend" class="w-full retro-btn-sm !py-2 text-xs font-black text-amber-200 border-amber-400/60">✨ 一鍵推薦配點</button>
+              </div>
             </section>
-            <section id="builder-human-bonuses" class="hidden rounded-xl border border-amber-400/30 bg-amber-950/15 p-3">
-              <div id="builder-bonus-heading" class="text-xs font-bold text-amber-200 mb-2">變體人類：任選兩項不同屬性 +1</div>
+            <section id="builder-human-bonuses" class="hidden border border-amber-400/35 bg-amber-950/20 p-2.5">
+              <div id="builder-bonus-heading" class="text-xs font-bold text-amber-200 mb-1.5">變體人類：任選兩項不同屬性 +1</div>
               <div class="grid grid-cols-2 gap-2">
-                <select name="humanBonusOne" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white">${abilityOptions}</select>
-                <select name="humanBonusTwo" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white">${abilityOptions}</select>
+                <select name="humanBonusOne" class="prep-retro-select">${abilityOptions}</select>
+                <select name="humanBonusTwo" class="prep-retro-select">${abilityOptions}</select>
               </div>
             </section>
-            <section id="builder-high-elf-cantrip-row" class="hidden rounded-xl border border-sky-400/30 bg-sky-950/15 p-3">
+            <section id="builder-high-elf-cantrip-row" class="hidden border border-sky-400/35 bg-sky-950/20 p-2.5">
               <label class="text-xs font-bold text-sky-200">高等精靈戲法（從保留法師戲法池自選 1 個，智力施法）
-                <select name="highElfCantripId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">${highElfCantripOptions}</select>
+                <select name="highElfCantripId" class="mt-1 prep-retro-select">${highElfCantripOptions}</select>
               </label>
-              <div id="builder-high-elf-cantrip-desc" class="mt-2 rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 text-[11px] leading-relaxed"></div>
+              <div id="builder-high-elf-cantrip-desc" class="mt-1.5 border border-slate-800 bg-slate-950/80 px-2.5 py-1.5 text-[11px] leading-relaxed"></div>
             </section>
-            <section id="builder-dragon-ancestry-row" class="hidden rounded-xl border border-orange-400/35 bg-orange-950/15 p-3">
-              <label class="text-xs font-bold text-orange-200">龍族先祖（Draconic Ancestry · 決定元素抗性與龍息形狀）
-                <select name="dragonAncestryId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">${dragonAncestryOptions}</select>
+            <section id="builder-dragon-ancestry-row" class="hidden border border-orange-400/35 bg-orange-950/20 p-2.5">
+              <label class="text-xs font-bold text-orange-200">龍族先祖（決定元素抗性、龍息形狀與預設龍鱗色）
+                <select name="dragonAncestryId" class="mt-1 prep-retro-select">${dragonAncestryOptions}</select>
               </label>
-              <div id="builder-dragon-ancestry-desc" class="mt-2 rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 text-[11px] leading-relaxed"></div>
+              <div id="builder-dragon-ancestry-desc" class="mt-1.5 border border-slate-800 bg-slate-950/80 px-2.5 py-1.5 text-[11px] leading-relaxed"></div>
             </section>
-            <section class="rounded-xl border border-slate-800 bg-slate-900/50 p-3">
+            <section class="border border-slate-700/80 bg-slate-950/55 p-2.5">
               <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-                <h3 class="text-sm font-black text-white">27 點購點制</h3><span id="builder-point-total" class="text-xs font-bold"></span>
+                <h3 class="text-xs font-black text-amber-200">27 點購點制</h3><span id="builder-point-total" class="text-xs font-bold font-mono-retro"></span>
               </div>
-              <div id="builder-ability-controls" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+              <div id="builder-ability-controls" class="grid grid-cols-2 sm:grid-cols-3 gap-1.5"></div>
             </section>
             <section class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <label class="text-xs font-bold text-slate-300">主手武器
-                <select name="weaponId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white">${weaponOptions}</select>
+              <label class="text-[11px] font-bold text-slate-300">主手武器（即時反映於立繪）
+                <select name="weaponId" class="mt-1 prep-retro-select">${weaponOptions}</select>
               </label>
-              <label class="text-xs font-bold text-slate-300">護甲
-                <select name="armorId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white">${armorOptions}</select>
+              <label class="text-[11px] font-bold text-slate-300">護甲
+                <select name="armorId" class="mt-1 prep-retro-select">${armorOptions}</select>
               </label>
-              <label class="text-xs font-bold text-slate-300">盾牌副手
-                <select name="shieldId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"><option value="">不使用盾牌</option>${shieldOptions}</select>
+              <label class="text-[11px] font-bold text-slate-300">盾牌副手（即時反映於立繪）
+                <select name="shieldId" class="mt-1 prep-retro-select"><option value="">不使用盾牌</option>${shieldOptions}</select>
               </label>
             </section>
-            <section id="builder-feat-row" class="hidden rounded-xl border border-amber-400/30 bg-amber-950/15 p-3">
+            <section id="builder-feat-row" class="hidden border border-amber-400/35 bg-amber-950/20 p-2.5">
               <label class="text-xs font-bold text-amber-200">變體人類額外專長
-                <select name="featId" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">${featOptions}</select>
+                <select name="featId" class="mt-1 prep-retro-select">${featOptions}</select>
               </label>
-              <div id="builder-feat-desc" class="mt-2 rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 text-[11px] leading-relaxed"></div>
+              <div id="builder-feat-desc" class="mt-1.5 border border-slate-800 bg-slate-950/80 px-2.5 py-1.5 text-[11px] leading-relaxed"></div>
             </section>
-            <section>
-              <div class="flex items-center justify-between gap-2 mb-2"><h3 class="text-sm font-black text-white">職業能力與可用法術</h3><span id="builder-skill-count" class="text-[10px] text-slate-400"></span></div>
-              <div id="builder-skill-options" class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto"></div>
+            <section class="border border-slate-700/80 bg-slate-950/55 p-2.5">
+              <div class="flex items-center justify-between gap-2 mb-2"><h3 class="text-xs font-black text-amber-200">職業能力與可用法術</h3><span id="builder-skill-count" class="text-[10.5px] font-mono-retro text-amber-300"></span></div>
+              <div id="builder-skill-options" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-52 overflow-y-auto pr-1"></div>
               <p class="mt-1 text-[10px] text-slate-500">能力不設三項上限；法術依職業 Lv.3 已知／準備數量限制，Lv.5 法術會在升級時解鎖。</p>
             </section>
           </div>
-          <aside class="rounded-xl border border-amber-400/35 bg-slate-950/80 p-4 h-fit lg:sticky lg:top-4">
-            <h3 class="text-sm font-black text-amber-200">即時角色屬性預覽</h3>
-            <p class="text-xs text-slate-300 mt-1"><span id="builder-preview-race"></span> · <span id="builder-preview-class"></span>（<span id="builder-preview-subclass"></span>）Lv.3</p>
-            <div id="builder-preview-scores" class="grid grid-cols-2 gap-1 mt-3 text-[11px] text-slate-300"></div>
-            <div class="grid grid-cols-2 gap-2 mt-4 text-xs">
-              <div class="rounded-lg bg-slate-900 p-2">最大 HP <b id="builder-preview-hp" class="text-emerald-200"></b></div>
-              <div class="rounded-lg bg-slate-900 p-2">AC <b id="builder-preview-ac" class="text-sky-200"></b></div>
-              <div class="rounded-lg bg-slate-900 p-2">先攻 <b id="builder-preview-initiative" class="text-amber-200"></b></div>
-              <div class="rounded-lg bg-slate-900 p-2">法術 DC <b id="builder-preview-dc" class="text-purple-200"></b></div>
-            </div>
-            <p class="mt-3 rounded-lg bg-slate-900 p-2 text-[11px] text-slate-200">速度：<b id="builder-preview-speed" class="text-emerald-200"></b></p>
-            <p class="mt-2 rounded-lg bg-slate-900 p-2 text-[11px] text-slate-200">武器：<b id="builder-preview-attack" class="text-amber-200"></b></p>
-            <div id="builder-preview-traits" class="mt-2 rounded-lg bg-slate-900/90 border border-slate-800 p-2.5"></div>
-            <p id="builder-validation" role="alert" class="min-h-5 mt-3 text-xs text-rose-300"></p>
-            <button id="builder-create" type="submit" class="w-full rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 px-4 py-3 text-sm font-black text-slate-950 disabled:opacity-40">完成創建並加入名冊</button>
-          </aside>
+        </div>
+
+        <div class="px-4 py-2.5 border-t border-amber-500/40 bg-slate-950/85 shrink-0 flex items-center justify-between gap-3">
+          <p id="builder-validation" role="alert" class="text-xs font-bold text-rose-300 truncate"></p>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" data-builder-close class="retro-btn-sm !py-2 !px-4 text-xs">取消</button>
+            <button id="builder-create" type="submit" class="retro-menu-btn-primary px-5 py-2 text-xs sm:text-sm font-black disabled:opacity-40">✔ 完成創建並加入小隊</button>
+          </div>
         </div>
       </form>
     </div>
@@ -745,7 +891,8 @@ function buildCustomHero() {
     roleTag: dragonAncestry
       ? `${race.name.split(' (')[0]}（${dragonAncestry.name.split(' (')[0]}）`
       : `${race.name.split(' (')[0]}`,
-    icon: form.elements.avatar.value,
+    icon: form.elements.avatar.value || classHero.icon,
+    portraitConfig: { ...builderPortraitConfig },
     maxHp,
     ac,
     baseAc,
@@ -860,6 +1007,14 @@ function handleFormChange(event) {
     renderSubclassOptions(true);
     renderEquipmentOptions();
     renderClassSkills(true);
+    const raceId = form.elements.raceId?.value || 'human_variant';
+    const dragonAncestryId = raceId === 'dragonborn' ? (form.elements.dragonAncestryId?.value || 'gold') : null;
+    const classDefaults = getDefaultPortraitConfig({ raceId, classId: event.target.value, dragonAncestryId });
+    builderPortraitConfig = {
+      ...builderPortraitConfig,
+      accentColor: classDefaults.accentColor,
+      showHeadgear: classDefaults.showHeadgear
+    };
   }
   if (event.target.name === 'subclassId') {
     renderSubclassOptions();
@@ -868,6 +1023,18 @@ function handleFormChange(event) {
   }
   if (event.target.name === 'raceId') {
     const race = RACES.find(r => r.id === event.target.value);
+    const dragonAncestryId = event.target.value === 'dragonborn' ? (form.elements.dragonAncestryId?.value || 'gold') : null;
+    const raceDefaults = getDefaultPortraitConfig({
+      raceId: event.target.value,
+      classId: form.elements.classId?.value || 'fighter',
+      dragonAncestryId
+    });
+    builderPortraitConfig = {
+      ...builderPortraitConfig,
+      skinColor: raceDefaults.skinColor,
+      facialDetail: raceDefaults.facialDetail,
+      showHeadgear: raceDefaults.showHeadgear
+    };
     if (race?.excludeAbilityBonus) {
       if (form.elements.humanBonusOne.value === race.excludeAbilityBonus) {
         form.elements.humanBonusOne.value = 'dex';
@@ -878,6 +1045,12 @@ function handleFormChange(event) {
         if (alt) form.elements.humanBonusTwo.value = alt.key;
       }
     }
+  }
+  if (event.target.name === 'dragonAncestryId') {
+    builderPortraitConfig = {
+      ...builderPortraitConfig,
+      skinColor: getDefaultSkinColorForRace('dragonborn', event.target.value)
+    };
   }
   if (event.target.name === 'humanBonusOne' && event.target.value === form.elements.humanBonusTwo.value) {
     const race = RACES.find(r => r.id === form.elements.raceId.value);
@@ -1028,6 +1201,10 @@ export function openCharacterBuilder() {
   const form = getForm();
   form.reset();
   form.elements.classId.value = 'fighter';
+  builderPortraitConfig = getDefaultPortraitConfig({
+    raceId: form.elements.raceId?.value || 'human_variant',
+    classId: 'fighter'
+  });
   renderSubclassOptions(true);
   renderEquipmentOptions();
   form.elements.humanBonusOne.value = 'str';
@@ -1064,6 +1241,33 @@ export function initializeCharacterBuilder() {
   form.addEventListener('input', updatePreview);
   form.addEventListener('click', event => {
     handleScoreAdjust(event);
+    const portraitBtn = event.target.closest('[data-portrait-set]');
+    if (portraitBtn) {
+      playSfx('click');
+      const field = portraitBtn.dataset.portraitSet;
+      const val = portraitBtn.dataset.portraitVal;
+      builderPortraitConfig = { ...builderPortraitConfig, [field]: val };
+      renderBuilderPortraitPanel();
+      return;
+    }
+    if (event.target.closest('#builder-toggle-headgear')) {
+      playSfx('click');
+      builderPortraitConfig = {
+        ...builderPortraitConfig,
+        showHeadgear: !builderPortraitConfig.showHeadgear
+      };
+      renderBuilderPortraitPanel();
+      return;
+    }
+    if (event.target.closest('#builder-random-portrait')) {
+      playSfx('dice');
+      const raceId = form.elements.raceId?.value || 'human_variant';
+      const classId = form.elements.classId?.value || 'fighter';
+      const dragonAncestryId = raceId === 'dragonborn' ? (form.elements.dragonAncestryId?.value || 'gold') : null;
+      builderPortraitConfig = generateRandomPortraitConfig({ raceId, classId, dragonAncestryId });
+      renderBuilderPortraitPanel();
+      return;
+    }
     if (event.target.closest('[data-builder-close]')) closeCharacterBuilder();
     if (event.target.closest('#builder-recommend')) recommendCharacterScores();
   });

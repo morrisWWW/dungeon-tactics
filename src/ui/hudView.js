@@ -3,6 +3,7 @@ import {
   canUseCampaignConsumable,
   canUseSkill,
   cancelCurrentConcentration,
+  cancelPendingMultiSelect,
   confirmAcidSplashSingle,
   getActiveMagicItemActions,
   getAdjacentSleepyAllies,
@@ -29,8 +30,81 @@ import { battleState, getCurrentUnit, getOccupyingUnitAt, getPillarAt, getUnitAt
 import { CONSUMABLES } from '../data/items.js';
 import { SORCERER_METAMAGICS, sortSkillsBySpellLevel } from '../data/classRules.js';
 import { cancelLockedAoePreview, cancelLockedMovePreview, confirmLockedAoeCast, confirmLockedMove, getSelectedAoeSkill, isDirectionalSelfAoeShape, renderBoard, rotateAoeDirection } from './boardView.js';
-import { bindLongPress, openSkillDetailModal } from './modals.js';
-import { renderDifficultyButtons, renderPrepCards } from './prepView.js';
+import { bindLongPress, closeSkillDetailModal, openSkillDetailModal, toggleRulesModal } from './modals.js';
+import { toggleClassCompendiumModal } from './classCompendiumModal.js';
+import { isPauseMenuOpen, togglePauseMenu, toggleSystemSettingsModal } from './desktopMenu.js';
+import { buildPixelSpriteImgHtml, resolveUnitSpriteId } from './pixelSprites.js';
+import { buildLayeredPortraitImgHtml } from './pixelPortraits.js';
+import {
+  closePrepDifficultyVaultModal,
+  closePrepSpellPickerModal,
+  renderDifficultyButtons,
+  renderPrepCards,
+  stepPrepSlot
+} from './prepView.js';
+import { spawnPixelFloatingText } from './vfxEngine.js';
+
+const HOTBAR_TAB_ORDER = ['basic', 'class', 'spells', 'items'];
+let activeHotbarTab = 'basic';
+let lastHotbarUnitUid = null;
+let combatLogExpanded = false;
+let idleD20HideTimer = null;
+let lastRenderedD20SummaryRef = null;
+let idleD20DismissedRef = null;
+
+export function selectHotbarTab(tabKey) {
+  if (!HOTBAR_TAB_ORDER.includes(tabKey)) return;
+  activeHotbarTab = tabKey;
+  hideHotbarTooltip();
+  if (battleState.active) {
+    renderActiveUnitPanel({ popD20Die: false });
+  }
+}
+
+export function cycleHotbarTab() {
+  const idx = HOTBAR_TAB_ORDER.indexOf(activeHotbarTab);
+  activeHotbarTab = HOTBAR_TAB_ORDER[(idx + 1) % HOTBAR_TAB_ORDER.length];
+  hideHotbarTooltip();
+  if (battleState.active) {
+    renderActiveUnitPanel({ popD20Die: false });
+  }
+}
+
+export function toggleCombatLogExpand(force) {
+  combatLogExpanded = typeof force === 'boolean' ? force : !combatLogExpanded;
+  const shell = document.getElementById('combat-log-shell');
+  const btn = document.getElementById('btn-toggle-log');
+  if (shell) {
+    shell.classList.toggle('combat-log-expanded', combatLogExpanded);
+    shell.classList.toggle('combat-log-collapsed', !combatLogExpanded);
+  }
+  if (btn) {
+    btn.textContent = combatLogExpanded ? '📜 收摺 (L) ▼' : '📜 日誌 (L) ▲';
+  }
+  const list = document.getElementById('combat-log-list');
+  if (list) list.scrollTop = list.scrollHeight;
+}
+
+export function dismissIdleD20Banner() {
+  clearTimeout(idleD20HideTimer);
+  idleD20DismissedRef = battleState.lastD20Summary || true;
+  const panel = document.getElementById('d20-resolution-panel');
+  if (panel && !battleState.pendingRollResolution && !battleState.lockedAoeTarget && !battleState.lockedMoveTarget) {
+    panel.classList.add('hidden');
+  }
+}
+
+function hideHotbarTooltip() {
+  const tip = document.getElementById('hotbar-tooltip');
+  if (tip) tip.classList.add('hidden');
+}
+
+function showHotbarTooltip(htmlContent) {
+  const tip = document.getElementById('hotbar-tooltip');
+  if (!tip || !htmlContent) return;
+  tip.innerHTML = htmlContent;
+  tip.classList.remove('hidden');
+}
 
 export function showToast(msg) {
   const box = document.getElementById('toast-box');
@@ -88,11 +162,20 @@ export function renderD20ResolutionPanel(popDie = false) {
   const outEl = document.getElementById('d20-outcome');
   const actionsWrap = document.getElementById('d20-interventions');
   const confirmRow = document.getElementById('d20-confirm-row');
+  const dismissBtn = document.getElementById('btn-d20-dismiss-last');
   if (!panel || !numEl || !boxEl) return;
+
+  const setBannerVisible = (accentClass = 'border-amber-400', showDismiss = false) => {
+    panel.className = `hud-float hud-d20-banner retro-box retro-panel-navy px-3.5 py-2.5 ${accentClass}`;
+    panel.classList.remove('hidden');
+    if (dismissBtn) dismissBtn.classList.toggle('hidden', !showDismiss);
+  };
 
   const pending = battleState.pendingRollResolution;
   if (pending) {
+    clearTimeout(idleD20HideTimer);
     if (pending === lastRenderedPendingRef) {
+      panel.classList.remove('hidden');
       if (popDie) {
         boxEl.classList.remove('dice-pop');
         void boxEl.offsetWidth;
@@ -101,7 +184,7 @@ export function renderD20ResolutionPanel(popDie = false) {
       return;
     }
     lastRenderedPendingRef = pending;
-    panel.className = 'fantasy-panel rounded-2xl border-2 border-amber-400 ring-2 ring-amber-400/45 bg-slate-950/95 px-3 py-2.5 shadow-lg shadow-amber-500/15 transition';
+    setBannerVisible('!border-amber-400 ring-2 ring-amber-400/45', false);
     if (badgeEl) {
       badgeEl.textContent = pending.badgeText || '等待確認結算';
       badgeEl.className = 'text-[10px] font-black px-2 py-0.5 rounded bg-amber-500/25 border border-amber-400 text-amber-200 animate-pulse';
@@ -242,7 +325,8 @@ export function renderD20ResolutionPanel(popDie = false) {
     const isDirRot = isDirectionalSelfAoeShape(lockedAoeSkill.aoeShape);
     const canRotate = isCubeRot || isDirRot;
 
-    panel.className = 'fantasy-panel rounded-2xl border-2 border-amber-400 ring-2 ring-amber-400/45 bg-slate-950/95 px-3 py-2.5 shadow-lg shadow-amber-500/15 transition';
+    clearTimeout(idleD20HideTimer);
+    setBannerVisible('!border-amber-400 ring-2 ring-amber-400/45', false);
     if (badgeEl) {
       badgeEl.textContent = '🎯 範圍預覽鎖定';
       badgeEl.className = 'text-[10px] font-black px-2 py-0.5 rounded bg-amber-500/25 border border-amber-400 text-amber-200 animate-pulse';
@@ -330,7 +414,8 @@ export function renderD20ResolutionPanel(popDie = false) {
         ? getPathOpportunityEvents(movingUnit, moveOption.path || [], { ignoreAttackerUid })
         : { attackers: [] };
       const hasOa = attackers.length > 0;
-      panel.className = `fantasy-panel rounded-2xl border-2 ${hasOa ? 'border-rose-400 ring-2 ring-rose-400/45' : 'border-sky-400 ring-2 ring-sky-400/40'} bg-slate-950/95 px-3 py-2.5 shadow-lg transition`;
+      clearTimeout(idleD20HideTimer);
+      setBannerVisible(hasOa ? '!border-rose-400 ring-2 ring-rose-400/45' : '!border-sky-400 ring-2 ring-sky-400/40', false);
       if (badgeEl) {
         badgeEl.textContent = hasOa ? '⚠️ 路徑含借機警告' : '🚶 移動路徑鎖定';
         badgeEl.className = hasOa
@@ -374,7 +459,89 @@ export function renderD20ResolutionPanel(popDie = false) {
     }
   }
 
-  panel.className = 'fantasy-panel rounded-2xl border border-amber-400/35 bg-slate-950/90 px-3 py-2.5 transition';
+  /* 術士《孿生法術》等待選擇第 2 目標：於 B-02 明顯標示尚未選擇第二個目標 */
+  const pendingTwin = battleState.active && currUnit?.faction === 'player' && battleState.multiSelectState?.isTwinnedSecondTarget
+    ? battleState.multiSelectState
+    : null;
+  if (pendingTwin) {
+    const skName = pendingTwin.skillName || '孿生法術';
+    const firstTargetShort = (pendingTwin.firstTargetName || '第 1 目標').split(' · ')[0];
+    const targetKindLabel = (pendingTwin.isTwinnedBuff || pendingTwin.isTwinnedHeal) ? '另一名友軍' : '另一名敵軍';
+    clearTimeout(idleD20HideTimer);
+    setBannerVisible('!border-fuchsia-400 ring-2 ring-fuchsia-400/50', false);
+    if (badgeEl) {
+      badgeEl.textContent = '✨ 孿生法術 · 尚未選擇第 2 目標 (1/2)';
+      badgeEl.className = 'text-[10px] font-black px-2 py-0.5 rounded bg-fuchsia-500/25 border border-fuchsia-300 text-fuchsia-100 animate-pulse';
+    }
+    if (dieLabelEl) dieLabelEl.textContent = 'TWIN';
+    numEl.textContent = '1/2';
+    numEl.className = 'font-fantasy text-base font-black leading-none text-fuchsia-300';
+    titleEl.textContent = `《${skName}》已作用於【${firstTargetShort}】— 尚未選擇第 2 個目標！`;
+    formEl.innerHTML = `<span class="text-fuchsia-200 font-bold">請點選棋盤上標示「🎯選第2」的${targetKindLabel}以完成孿生施法</span>（不可重複選取同一目標）`;
+    outEl.textContent = '若想跳過第 2 目標，可點擊下方「放棄第 2 目標」。';
+    outEl.className = 'text-[11px] font-bold text-amber-200';
+    if (actionsWrap) {
+      actionsWrap.classList.add('hidden');
+      actionsWrap.innerHTML = '';
+    }
+    if (confirmRow) {
+      confirmRow.innerHTML = '';
+      confirmRow.classList.remove('hidden');
+      const skipBtn = document.createElement('button');
+      skipBtn.type = 'button';
+      skipBtn.className = 'px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-fuchsia-400/50 text-fuchsia-200 font-bold text-xs transition active:scale-95';
+      skipBtn.textContent = '↩️ 放棄第 2 目標';
+      skipBtn.addEventListener('click', () => cancelPendingMultiSelect());
+      confirmRow.appendChild(skipBtn);
+    }
+    return;
+  }
+
+  /* 武僧《疾風連擊》第 2 拳尚未施放：於 B-02 明顯提示剩餘第 2 拳 */
+  const pendingFlurry = battleState.active && currUnit?.faction === 'player' &&
+    (battleState.multiSelectState?.mode === 'monk_flurry_second' || (currUnit.flurryAttacksPending || 0) > 0);
+  if (pendingFlurry) {
+    const inFlurrySelect = battleState.selectedActionMode === 'skill:mk_flurry' && battleState.validTargetTiles.length > 0;
+    clearTimeout(idleD20HideTimer);
+    setBannerVisible('!border-orange-400 ring-2 ring-orange-400/50', false);
+    if (badgeEl) {
+      badgeEl.textContent = '👊 疾風連擊 · 尚餘第 2 拳 (1/2)';
+      badgeEl.className = 'text-[10px] font-black px-2 py-0.5 rounded bg-orange-500/25 border border-orange-300 text-orange-100 animate-pulse';
+    }
+    if (dieLabelEl) dieLabelEl.textContent = 'FLURRY';
+    numEl.textContent = '2/2';
+    numEl.className = 'font-fantasy text-base font-black leading-none text-orange-300';
+    titleEl.textContent = `${currUnit.name} · 《疾風連擊》第 2 拳待出招！`;
+    formEl.innerHTML = inFlurrySelect
+      ? '<span class="text-orange-200 font-bold">請直接點選棋盤上標示「👊第2拳」的相鄰敵軍揮出第 2 拳</span>（或先切換移動再出拳）'
+      : '<span class="text-orange-200 font-bold">可先移動靠近敵軍，再點擊技能欄的「👊 疾風連擊（第 2 拳免費）」揮出第 2 拳！</span>';
+    outEl.textContent = '第 2 拳無須再次消耗真氣或附贈動作。';
+    outEl.className = 'text-[11px] font-bold text-amber-200';
+    if (actionsWrap) {
+      actionsWrap.classList.add('hidden');
+      actionsWrap.innerHTML = '';
+    }
+    if (confirmRow) {
+      confirmRow.innerHTML = '';
+      confirmRow.classList.remove('hidden');
+      if (!inFlurrySelect) {
+        const useFlurryBtn = document.createElement('button');
+        useFlurryBtn.type = 'button';
+        useFlurryBtn.className = 'px-4 py-1.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-slate-950 font-black text-xs shadow transition active:scale-95';
+        useFlurryBtn.textContent = '👊 瞄準疾風連擊第 2 拳';
+        useFlurryBtn.addEventListener('click', () => selectActionMode('skill:mk_flurry'));
+        confirmRow.appendChild(useFlurryBtn);
+      }
+      const skipBtn = document.createElement('button');
+      skipBtn.type = 'button';
+      skipBtn.className = 'px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-orange-400/50 text-orange-200 font-bold text-xs transition active:scale-95';
+      skipBtn.textContent = '↩️ 略過第 2 拳';
+      skipBtn.addEventListener('click', () => cancelPendingMultiSelect());
+      confirmRow.appendChild(skipBtn);
+    }
+    return;
+  }
+
   if (actionsWrap) {
     actionsWrap.classList.add('hidden');
     actionsWrap.innerHTML = '';
@@ -384,25 +551,18 @@ export function renderD20ResolutionPanel(popDie = false) {
     confirmRow.innerHTML = '';
   }
   if (dieLabelEl) dieLabelEl.textContent = '1D20';
-  numEl.className = 'font-fantasy text-lg font-black leading-none text-white';
+  numEl.className = 'font-pixel text-base font-black leading-none text-white mt-0.5';
 
   const last = battleState.lastD20Summary;
-  if (!last) {
-    if (badgeEl) {
-      badgeEl.textContent = '待命';
-      badgeEl.className = 'text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400';
-    }
-    numEl.textContent = '--';
-    titleEl.textContent = 'D20 擲骰與反應結算就緒';
-    formEl.textContent = '敵我雙方所有攻擊檢定、豁免檢定與反應介入皆會暫停於此，由您確認後結算。';
-    outEl.textContent = '長按任何技能按鈕可查看完整規則與作用幾何';
-    outEl.className = 'text-[11px] font-bold text-slate-400';
+  if (!last || idleD20DismissedRef === last) {
+    panel.classList.add('hidden');
     return;
   }
 
+  setBannerVisible('border-amber-400/60', true);
   if (badgeEl) {
     badgeEl.textContent = '已結算';
-    badgeEl.className = 'text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-300';
+    badgeEl.className = 'text-[10px] font-bold px-1.5 py-0.5 bg-slate-800 text-slate-300';
   }
   numEl.textContent = String(last.dieVal);
   if (popDie) {
@@ -416,16 +576,36 @@ export function renderD20ResolutionPanel(popDie = false) {
   outEl.className = `text-[11px] font-bold ${
     last.isPositive ? 'text-emerald-300' : last.isNegative ? 'text-rose-400' : 'text-amber-200'
   }`;
+
+  if (last !== lastRenderedD20SummaryRef) {
+    lastRenderedD20SummaryRef = last;
+    clearTimeout(idleD20HideTimer);
+    idleD20HideTimer = setTimeout(() => {
+      if (!battleState.pendingRollResolution && !battleState.lockedAoeTarget && !battleState.lockedMoveTarget && battleState.lastD20Summary === last) {
+        idleD20DismissedRef = last;
+        panel.classList.add('hidden');
+      }
+    }, 2600);
+  }
 }
 
-export function spawnFloatingText(x, y, text, colorClass = 'text-amber-300') {
-  const tile = document.getElementById(`tile-${x}-${y}`);
-  if (!tile) return;
-  const el = document.createElement('div');
-  el.className = `floating-combat-text text-[11px] sm:text-xs ${colorClass}`;
-  el.textContent = text;
-  tile.appendChild(el);
-  setTimeout(() => el.remove(), 1180);
+export function spawnFloatingText(x, y, text, colorClass = 'text-amber-300', options = {}) {
+  const variant = options.variant || (
+    /CRIT|暴擊/i.test(text)
+      ? 'crit'
+      : /抗性/.test(text)
+        ? 'resist'
+        : /免疫/.test(text)
+          ? 'immune'
+          : /^\+\d+/.test(text)
+            ? 'heal'
+            : /^(MISS|未命中|抵抗|豁免成功|護盾偏轉)/.test(text)
+              ? 'miss'
+              : /^-\d+/.test(text)
+                ? 'damage'
+                : 'status'
+  );
+  spawnPixelFloatingText(x, y, text, { variant, colorClass });
 }
 
 export function addCombatLog(htmlContent, borderClass = 'border-slate-700 bg-slate-900/70') {
@@ -465,8 +645,9 @@ export function renderInitiativeBar() {
       : u.size === 'large'
         ? '<span class="px-1 rounded bg-rose-500/25 border border-rose-400/60 text-[9px] text-rose-200 font-black">大3</span>'
         : '';
+    const pillSpriteHtml = buildPixelSpriteImgHtml(resolveUnitSpriteId(u), u.name, 'w-4 h-4 shrink-0');
     pill.innerHTML = `
-      <i class="fa-solid ${u.icon} ${u.faction === 'player' ? 'text-sky-300' : 'text-rose-400'}"></i>
+      ${pillSpriteHtml}
       <span>${u.name.split(' · ')[0]}</span>
       ${pillSizeBadge}
       <span class="text-[10px] opacity-75">(${u.hp}/${getEffectiveMaxHp(u)})</span>
@@ -556,7 +737,7 @@ function buildCombatPreviewHtml(currUnit, target, cov) {
   const adjacentThreat = isRanged && battleState.units.some(u =>
     u.faction !== currUnit.faction && !u.isDead && u.hp > 0 && !isIncapacitated(u) && getUnitDistance(currUnit, u) <= 1
   );
-  let hasDisadv = currUnit.statuses?.some(s => s.attackDisadvantage || s.blinded || s.poisoned || s.prone || s.frightened) ||
+  let hasDisadv = currUnit.statuses?.some(s => s.attackDisadvantage || s.nextAttackDisadvantage || s.blinded || s.poisoned || s.prone || s.frightened) ||
     target.statuses?.some(s => s.incomingDisadvantage || s.dodging || s.invisible) ||
     (isRanged && hasCondition(target, 'prone')) ||
     adjacentThreat;
@@ -598,7 +779,7 @@ function buildCombatPreviewHtml(currUnit, target, cov) {
 export function updateInspector(x, y) {
   const panel = document.getElementById('inspector-panel');
   if (!panel) return;
-  panel.className = 'fantasy-panel rounded-2xl p-3 text-xs h-24 min-h-[96px] max-h-24 overflow-y-auto shrink-0';
+  panel.className = 'hud-float hud-top-left retro-box retro-panel-navy p-2.5 text-xs overflow-y-auto';
   const tileKey = `${x},${y}`;
   if (panel.dataset.lastTileKey !== tileKey) {
     panel.dataset.lastTileKey = tileKey;
@@ -607,16 +788,19 @@ export function updateInspector(x, y) {
   const currUnit = getCurrentUnit();
   const zoneOnTile = battleState.activeZones.find(z => z.tiles.some(pt => pt.x === x && pt.y === y));
   const zoneTag = zoneOnTile
-    ? `<div class="text-[11px] text-sky-300 font-bold"><i class="fa-solid fa-sparkles mr-1"></i>持續法術地形：【${zoneOnTile.name}】（施法者：${zoneOnTile.casterName} · 剩 ${zoneOnTile.duration} 輪）</div>`
+    ? `<div class="text-[10px] text-sky-300 font-bold truncate"><i class="fa-solid fa-sparkles mr-1"></i>地形：【${zoneOnTile.name}】· 剩 ${zoneOnTile.duration} 輪</div>`
     : '';
 
   const pillar = getPillarAt(x, y);
   if (pillar) {
     if (pillar.isConjuredObstacle) {
       panel.innerHTML = `
-        <div class="flex items-center justify-between">
-          <span class="font-bold text-sky-300"><i class="fa-solid fa-cube mr-1.5"></i>微型召喚障礙物 (${x + 1}, ${y + 1})</span>
-          <span class="text-[11px] text-slate-400">阻擋移動 · 提供半掩體 (+2 AC) · 不阻擋視線</span>
+        <div class="flex flex-col gap-1">
+          <div class="font-bold text-sky-300 flex items-center justify-between gap-1">
+            <span><i class="fa-solid fa-cube mr-1"></i>微型召喚障礙物</span>
+            <span class="font-mono-retro text-[10px] text-slate-400">(${x + 1},${y + 1})</span>
+          </div>
+          <div class="text-[11px] text-slate-300">阻擋移動 · 提供半掩體 (+2 AC) · 不阻擋視線</div>
         </div>
       `;
     } else {
@@ -624,17 +808,18 @@ export function updateInspector(x, y) {
       const obName = pillar.name || '戰術石柱';
       const obIcon = pillar.icon || 'fa-monument';
       const obSizeBadge = obSize === 'huge'
-        ? '<span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-[10px] text-amber-200">巨型障礙 · 7 格</span>'
+        ? '<span class="px-1 bg-amber-500/20 border border-amber-400/50 text-[9px] text-amber-200">巨型7格</span>'
         : obSize === 'large'
-          ? '<span class="px-1.5 py-0.5 rounded bg-orange-500/20 border border-orange-400/50 text-[10px] text-orange-200">大型障礙 · 3 格</span>'
-          : '<span class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-600 text-[10px] text-slate-300">中型障礙 · 1 格</span>';
+          ? '<span class="px-1 bg-orange-500/20 border border-orange-400/50 text-[9px] text-orange-200">大型3格</span>'
+          : '<span class="px-1 bg-slate-800 border border-slate-600 text-[9px] text-slate-300">中型1格</span>';
       panel.innerHTML = `
         <div class="flex flex-col gap-1">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="font-bold text-amber-300 flex items-center gap-1.5"><i class="fa-solid ${obIcon}"></i>${obName} (${x + 1}, ${y + 1}) ${obSizeBadge}</span>
-            <span class="text-[11px] text-slate-300">全佔據格阻擋移動與視線 · 提供全掩體／斜側四分之三掩體 (+5 AC)</span>
+          <div class="flex items-center justify-between gap-1">
+            <span class="font-bold text-amber-300 flex items-center gap-1 truncate"><i class="fa-solid ${obIcon}"></i>${obName} ${obSizeBadge}</span>
+            <span class="font-mono-retro text-[10px] text-slate-400 shrink-0">(${x + 1},${y + 1})</span>
           </div>
-          ${pillar.desc ? `<div class="text-[11px] text-slate-400">${pillar.desc}</div>` : ''}
+          <div class="text-[10px] text-slate-300">阻擋移動與視線 · 全掩體／斜側 3/4 掩體 (+5 AC)</div>
+          ${pillar.desc ? `<div class="text-[10px] text-slate-400 line-clamp-2">${pillar.desc}</div>` : ''}
         </div>
       `;
     }
@@ -644,11 +829,12 @@ export function updateInspector(x, y) {
   const target = getOccupyingUnitAt(x, y);
   if (!target) {
     panel.innerHTML = `
-      <div class="flex flex-col gap-1">
-        <div class="text-slate-400 flex items-center justify-between">
-          <span><i class="fa-solid fa-border-none text-slate-500 mr-1.5"></i>地牢石磚 (${x + 1}, ${y + 1})${battleState.terrainName ? ` · ${battleState.terrainName}` : ''}</span>
-          <span class="text-[11px]">懸停或點擊單位／障礙物可查看掩體與詳細狀態</span>
+      <div class="flex flex-col justify-center h-full gap-1">
+        <div class="text-slate-300 flex items-center justify-between gap-1">
+          <span class="font-bold truncate"><i class="fa-solid fa-border-none text-slate-500 mr-1"></i>地牢石磚${battleState.terrainName ? ` · ${battleState.terrainName}` : ''}</span>
+          <span class="font-mono-retro text-[10px] text-slate-400 shrink-0">(${x + 1},${y + 1})</span>
         </div>
+        <div class="text-[10px] text-slate-400">懸停單位或石柱檢視 HP、AC、掩體與命中率</div>
         ${zoneTag}
       </div>
     `;
@@ -660,43 +846,109 @@ export function updateInspector(x, y) {
   if (currUnit && currUnit.uid !== target.uid) {
     covInfo = evaluateLineAndCoverBetweenUnits(currUnit, target);
     if (covInfo.coverBonus > 0) {
-      coverText = ` · <span class="text-amber-300 font-bold">${covInfo.coverName} (+${covInfo.coverBonus} AC)</span>`;
+      coverText = ` <span class="px-1 bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[9px] font-bold">${covInfo.coverName} +${covInfo.coverBonus}</span>`;
     }
   }
   const combatPreviewHtml = buildCombatPreviewHtml(currUnit, target, covInfo);
 
+  const maxHp = getEffectiveMaxHp(target);
+  const hpPct = Math.max(0, Math.min(100, Math.round((target.hp / maxHp) * 100)));
+  const hpColor = hpPct <= 25 ? 'pixel-hp-low' : hpPct <= 55 ? 'pixel-hp-mid' : (target.faction === 'player' ? 'pixel-hp-ally' : 'pixel-hp-enemy');
+  const spriteHtml = buildPixelSpriteImgHtml(resolveUnitSpriteId(target), target.name, 'w-6 h-6 shrink-0');
+
   const sizeLabel = target.size === 'huge'
-    ? ' <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-[10px] text-amber-200">巨型 7 格</span>'
+    ? ' <span class="px-1 bg-amber-500/20 border border-amber-400/50 text-[9px] text-amber-200">巨7</span>'
     : target.size === 'large'
-      ? ' <span class="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/50 text-[10px] text-rose-200">大型 3 格</span>'
+      ? ' <span class="px-1 bg-rose-500/20 border border-rose-400/50 text-[9px] text-rose-200">大3</span>'
       : '';
 
   const statusBadges = target.statuses.length > 0
-    ? target.statuses.map(s => {
+    ? target.statuses.slice(0, 4).map(s => {
         const rem = formatStatusDuration(s);
-        return `<span class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] text-amber-200">${s.name}${rem ? ` · ${rem}` : ''}</span>`;
-      }).join(' ')
-    : '<span class="text-[11px] text-slate-500">無特殊狀態</span>';
+        return `<span class="px-1 py-px bg-slate-950 border border-slate-700 text-[9px] text-amber-200">${s.name}${rem ? `·${rem.replace(/^剩 /, '')}` : ''}</span>`;
+      }).join('')
+    : '<span class="text-[10px] text-slate-500">無異常狀態</span>';
 
   const deathText = (target.faction === 'player' && target.hp <= 0)
-    ? ` · <span class="text-rose-400 font-bold">瀕死豁免 成功 ${target.deathSaves.success}/3 · 失敗 ${target.deathSaves.failure}/3</span>`
+    ? `<span class="text-[10px] text-rose-400 font-bold">瀕死 ${target.deathSaves.success}成/${target.deathSaves.failure}敗</span>`
     : '';
 
   panel.innerHTML = `
-    <div class="flex flex-col gap-1.5">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <span class="font-bold ${target.faction === 'player' ? 'text-sky-300' : 'text-rose-400'}">
-          <i class="fa-solid ${target.icon} mr-1"></i>${target.name}${sizeLabel}
+    <div class="flex flex-col gap-1">
+      <div class="flex items-center justify-between gap-1.5">
+        <span class="flex items-center gap-1.5 font-bold truncate ${target.faction === 'player' ? 'text-sky-300' : 'text-rose-300'}">
+          ${spriteHtml}
+          <span class="truncate">${target.name.split(' · ')[0]}${sizeLabel}</span>
         </span>
-        <span class="text-slate-300">
-          HP <b>${target.hp}/${getEffectiveMaxHp(target)}</b>${target.tempHp ? ` (+${target.tempHp} 暫時 HP)` : ''} · AC <b>${getEffectiveAC(target)}</b>${coverText}${deathText}
+        <span class="font-mono-retro text-[10px] text-slate-200 shrink-0">
+          AC <b>${getEffectiveAC(target)}</b>${coverText}
         </span>
       </div>
-      ${combatPreviewHtml}
-      <div class="flex flex-wrap items-center gap-1">${statusBadges}</div>
+      <div class="flex items-center gap-1.5">
+        <div class="retro-hp-bar flex-1 !h-[7px]">
+          <div class="retro-hp-fill ${hpColor}" style="width:${hpPct}%"></div>
+        </div>
+        <span class="font-mono-retro text-[10px] font-bold text-slate-200 shrink-0">${target.hp}/${maxHp}${target.tempHp ? `+${target.tempHp}` : ''}</span>
+        ${deathText}
+      </div>
+      ${combatPreviewHtml || `<div class="flex flex-wrap items-center gap-1">${statusBadges}</div>`}
+      ${combatPreviewHtml && target.statuses.length > 0 ? `<div class="flex flex-wrap items-center gap-1">${statusBadges}</div>` : ''}
       ${zoneTag}
     </div>
   `;
+}
+
+function shortenHotbarLabel(rawName = '') {
+  return String(rawName)
+    .replace(/\s*\([^)]*\)/g, '')
+    .replace(/^戰技：/, '')
+    .replace(/^超魔：/, '')
+    .trim();
+}
+
+function buildHotbarTooltipHtml({ title, subtitle = '', meta = [], desc = '' }) {
+  const metaHtml = meta.length
+    ? `<div class="flex flex-wrap gap-1.5 my-1">${meta.map(m => `<span class="px-1.5 py-0.5 bg-slate-950/90 border border-amber-500/35 font-mono-retro text-[10px] text-amber-200">${m}</span>`).join('')}</div>`
+    : '';
+  return `
+    <div class="flex items-baseline justify-between gap-2 border-b border-amber-500/30 pb-1">
+      <span class="font-black text-amber-200 text-xs">${title}</span>
+      ${subtitle ? `<span class="font-mono-retro text-[10px] text-sky-300 shrink-0">${subtitle}</span>` : ''}
+    </div>
+    ${metaHtml}
+    ${desc ? `<p class="text-[11px] text-slate-200 leading-relaxed mt-1">${desc}</p>` : ''}
+  `;
+}
+
+function formatSkillMetaChips(sk) {
+  const chips = [];
+  if (sk.range === 0) chips.push('自身');
+  else if (sk.range) chips.push(`射程 ${sk.range * 5}呎(${sk.range}格)`);
+  if (sk.aoeShape) chips.push(`範圍 ${getAoeShapeLabel(sk.aoeShape)}`);
+  if (sk.diceCount && sk.diceSides) {
+    const modStr = sk.dmgMod ? (sk.dmgMod > 0 ? `+${sk.dmgMod}` : `${sk.dmgMod}`) : '';
+    chips.push(`${sk.diceCount}d${sk.diceSides}${modStr}${sk.dmgType ? ` ${sk.dmgType}` : ''}`);
+  }
+  if (sk.saveStat) chips.push(`${String(sk.saveStat).toUpperCase()} 豁免 DC ${sk.saveDc || 13}`);
+  if (sk.concentration) chips.push('專注');
+  return chips;
+}
+
+function renderSpellSlotDotsHtml(unit) {
+  if (!unit.spellSlots) return [];
+  const chips = [];
+  [1, 2, 3].forEach(lvl => {
+    const cur = unit.spellSlots[lvl];
+    const max = unit.maxSpellSlots?.[lvl] ?? cur;
+    if (cur === undefined || (max <= 0 && cur <= 0)) return;
+    if (unit.classId === 'warlock' && lvl === 1 && max === 0) return;
+    const total = Math.max(cur, max || 0);
+    const dots = Array.from({ length: Math.min(6, total) }, (_, i) =>
+      `<span class="slot-dot ${i < cur ? 'slot-dot-on' : 'slot-dot-off'}"></span>`
+    ).join('');
+    chips.push(`<span class="px-1.5 py-0.5 bg-indigo-950/80 border border-indigo-400/50 text-indigo-200 font-mono-retro font-bold flex items-center gap-1 shrink-0" title="${lvl} 環法術位：剩餘 ${cur}/${total}">${lvl}環${dots}</span>`);
+  });
+  return chips;
 }
 
 export function renderActiveUnitPanel({ popD20Die = false } = {}) {
@@ -704,1021 +956,742 @@ export function renderActiveUnitPanel({ popD20Die = false } = {}) {
   const nameEl = document.getElementById('active-unit-name');
   const statusEl = document.getElementById('active-unit-status');
   const statsEl = document.getElementById('active-unit-stats');
+  const acBadgeEl = document.getElementById('active-unit-ac-badge');
+  const hpFillEl = document.getElementById('active-unit-hp-fill');
+  const hpTextEl = document.getElementById('active-unit-hp-text');
   const badgeEl = document.getElementById('active-unit-badge');
   const resBar = document.getElementById('active-resources-bar');
   const btnGrid = document.getElementById('action-buttons-grid');
+  const contextBar = document.getElementById('hotbar-context-bar');
   const undoBtn = document.getElementById('btn-undo-move');
   const endBtn = document.getElementById('btn-end-turn');
   const endLabel = document.getElementById('end-turn-label');
   const stepStatus = document.getElementById('turn-step-status');
 
   if (!unit) return;
+  hideHotbarTooltip();
 
   const isPlayer = unit.faction === 'player';
+  const maxHp = getEffectiveMaxHp(unit);
+  const hpPct = Math.max(0, Math.min(100, Math.round((unit.hp / maxHp) * 100)));
 
-  badgeEl.className = `w-10 h-10 rounded-xl bg-gradient-to-br ${
-    isPlayer
-      ? `${unit.tokenBg || 'from-sky-600 to-blue-900 border-sky-300'} border-2 border-amber-300/90 ring-2 ring-sky-300/60 shadow-[0_0_10px_rgba(56,189,248,0.45)]`
-      : 'from-rose-700 to-red-950 border border-rose-300'
-  } flex items-center justify-center text-white font-bold text-lg shadow`;
-  badgeEl.innerHTML = `<i class="fa-solid ${unit.icon}"></i>`;
+  if (badgeEl) {
+    badgeEl.className = `w-11 h-11 shrink-0 bg-gradient-to-br ${
+      isPlayer
+        ? `${unit.tokenBg || 'from-sky-700 to-slate-950'} border-2 border-amber-300`
+        : 'from-rose-800 to-slate-950 border-2 border-rose-400'
+    } flex items-center justify-center overflow-hidden shadow-inner`;
+    if (isPlayer && !unit.isSummon && !unit.wildShapeBeast) {
+      badgeEl.innerHTML = buildLayeredPortraitImgHtml({
+        overrideId: unit.sourceHeroId || unit.classId || unit.id,
+        raceId: unit.raceId || 'human_variant',
+        classId: unit.classId || 'fighter',
+        dragonAncestryId: unit.dragonAncestryId || null,
+        portraitConfig: unit.portraitConfig || null,
+        mainHand: unit.equippedMainHand || '',
+        offHand: unit.equippedOffHand || '',
+        armorId: unit.equippedArmorId || ''
+      }, unit.name, 'hud-portrait-crop');
+    } else {
+      badgeEl.innerHTML = buildPixelSpriteImgHtml(resolveUnitSpriteId(unit), unit.name, 'w-9 h-9');
+    }
+  }
 
-  const activeSizeTag = unit.size === 'huge' ? ' · 巨型 7 格' : unit.size === 'large' ? ' · 大型 3 格' : '';
-  nameEl.textContent = unit.name;
-  statusEl.textContent = `${isPlayer ? (unit.className || '冒險者') : (unit.role || '地牢敵軍')}${activeSizeTag}`;
-  statsEl.textContent = `HP: ${unit.hp}/${getEffectiveMaxHp(unit)} · AC: ${getEffectiveAC(unit)} · 先攻: ${unit.initiative}`;
+  const activeSizeTag = unit.size === 'huge' ? ' · 巨7' : unit.size === 'large' ? ' · 大3' : '';
+  if (nameEl) nameEl.textContent = unit.name;
+  if (statusEl) statusEl.textContent = `${isPlayer ? (unit.className || '冒險者') : (unit.role || '地牢敵軍')}${activeSizeTag}`;
+  if (acBadgeEl) acBadgeEl.textContent = `AC ${getEffectiveAC(unit)}`;
+  if (statsEl) statsEl.textContent = `HP: ${unit.hp}/${maxHp} · AC: ${getEffectiveAC(unit)} · 先攻: ${unit.initiative}`;
+  if (hpFillEl) {
+    const hpColor = hpPct <= 25 ? 'pixel-hp-low' : hpPct <= 55 ? 'pixel-hp-mid' : (isPlayer ? 'pixel-hp-ally' : 'pixel-hp-enemy');
+    hpFillEl.className = `retro-hp-fill ${hpColor}`;
+    hpFillEl.style.width = `${hpPct}%`;
+  }
+  if (hpTextEl) {
+    hpTextEl.textContent = `${unit.hp}/${maxHp}${unit.tempHp ? `+${unit.tempHp}` : ''}`;
+    hpTextEl.className = `font-mono-retro text-[10px] font-extrabold shrink-0 ${
+      hpPct <= 25 ? 'text-rose-400' : hpPct <= 55 ? 'text-amber-300' : 'text-emerald-300'
+    }`;
+  }
 
   const rotateBtn = document.getElementById('btn-rotate-aoe');
   if (rotateBtn) {
     const selectedAoe = isPlayer ? getSelectedAoeSkill(unit) : null;
     const lockedMatch = battleState.lockedAoeTarget && battleState.lockedAoeTarget.mode === battleState.selectedActionMode;
-    if (selectedAoe && isRotatableAoeShape(selectedAoe.aoeShape)) {
+    if (selectedAoe && (isRotatableAoeShape(selectedAoe.aoeShape) || (isDirectionalSelfAoeShape(selectedAoe.aoeShape) && lockedMatch))) {
       rotateBtn.classList.remove('hidden');
-      rotateBtn.textContent = `🔄 旋轉方向 ${getAoeRotationLabel()} (R)`;
-    } else if (selectedAoe && isDirectionalSelfAoeShape(selectedAoe.aoeShape) && lockedMatch) {
-      rotateBtn.classList.remove('hidden');
-      rotateBtn.textContent = '🔄 旋轉範圍方向 (R)';
+      rotateBtn.textContent = isRotatableAoeShape(selectedAoe.aoeShape) ? `🔄 ${getAoeRotationLabel()}(R)` : '🔄(R)';
     } else {
       rotateBtn.classList.add('hidden');
     }
   }
 
-  document.getElementById('econ-move').textContent = `移動: ${formatMove(unit.remainingMove)}/${formatMove(getEffectiveSpeed(unit))}`;
-  document.getElementById('econ-action').textContent = `主要動作: ${unit.hasAction ? '可用' : '已用'}`;
-  document.getElementById('econ-action').className = `px-2 py-1 rounded-lg border font-bold ${
-    unit.hasAction ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300' : 'bg-slate-900 border-slate-800 text-slate-500'
-  }`;
+  /* 動作經濟遊戲光點燈號（🟢主要圓 · 🟠附贈三角 · 🟣反應菱形 · 🔵移動剩餘） */
+  const econMove = document.getElementById('econ-move');
+  if (econMove) {
+    const maxSpd = getEffectiveSpeed(unit);
+    const hasMoveLeft = (unit.remainingMove || 0) >= 1 && !isMovementDisabled(unit);
+    econMove.title = `剩餘移動力：${formatMove(unit.remainingMove)} / ${formatMove(maxSpd)} 格`;
+    econMove.className = `font-mono-retro text-[10px] px-1.5 py-0.5 border font-bold flex items-center gap-1 ${
+      hasMoveLeft
+        ? 'bg-sky-950/80 border-sky-400/60 text-sky-200'
+        : 'bg-slate-950 border-slate-800 text-slate-500'
+    }`;
+    econMove.innerHTML = `<span class="econ-shape econ-circle ${hasMoveLeft ? 'econ-on-blue' : 'econ-off'} !w-2 !h-2"></span><span>${formatMove(unit.remainingMove)}/${formatMove(maxSpd)}</span>`;
+  }
+  const econAction = document.getElementById('econ-action');
+  if (econAction) {
+    econAction.title = `主要動作：${unit.hasAction ? '可用' : '已消耗'}`;
+    econAction.className = `econ-pip-wrap ${unit.hasAction ? 'text-emerald-300' : 'text-slate-500'}`;
+    econAction.innerHTML = `<span class="econ-shape econ-circle ${unit.hasAction ? 'econ-on-green' : 'econ-off'}"></span><span class="text-[10px] font-bold">主</span>`;
+  }
+  const econBonus = document.getElementById('econ-bonus');
+  if (econBonus) {
+    econBonus.title = `附贈動作：${unit.hasBonusAction ? '可用' : '已消耗'}`;
+    econBonus.className = `econ-pip-wrap ${unit.hasBonusAction ? 'text-amber-300' : 'text-slate-500'}`;
+    econBonus.innerHTML = `<span class="econ-shape econ-triangle ${unit.hasBonusAction ? 'econ-on-orange' : 'econ-off-tri'}"></span><span class="text-[10px] font-bold">附</span>`;
+  }
+  const econReaction = document.getElementById('econ-reaction');
+  if (econReaction) {
+    econReaction.title = `反應動作：${unit.hasReaction ? '可用' : '已消耗'}`;
+    econReaction.className = `econ-pip-wrap ${unit.hasReaction ? 'text-purple-300' : 'text-slate-500'}`;
+    econReaction.innerHTML = `<span class="econ-shape econ-diamond ${unit.hasReaction ? 'econ-on-purple' : 'econ-off'}"></span><span class="text-[10px] font-bold">反</span>`;
+  }
   const hasteEconEl = document.getElementById('econ-haste-action');
   if (hasteEconEl) {
     const isHasted = unit.hasHasteAction || unit.statuses?.some(s => s.hasteAction || ['haste', 'potion_speed'].includes(s.id));
+    hasteEconEl.classList.toggle('hidden', !isHasted);
     if (isHasted) {
-      hasteEconEl.classList.remove('hidden');
-      hasteEconEl.textContent = `⚡ 加速額外動作: ${unit.hasHasteAction ? '可用' : '已用'}`;
-      hasteEconEl.className = `px-2 py-1 rounded-lg border font-black ${
-        unit.hasHasteAction
-          ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200 ring-1 ring-cyan-400/60'
-          : 'bg-slate-900 border-slate-800 text-slate-500'
-      }`;
-    } else {
-      hasteEconEl.classList.add('hidden');
+      hasteEconEl.title = `加速額外動作：${unit.hasHasteAction ? '可用' : '已消耗'}`;
+      hasteEconEl.className = `econ-pip-wrap text-[10px] font-black ${unit.hasHasteAction ? 'text-cyan-300 animate-pulse' : 'text-slate-500'}`;
+      hasteEconEl.innerHTML = `⚡<span>速</span>`;
     }
   }
-  document.getElementById('econ-bonus').textContent = `附贈動作: ${unit.hasBonusAction ? '可用' : '已用'}`;
-  document.getElementById('econ-bonus').className = `px-2 py-1 rounded-lg border font-bold ${
-    unit.hasBonusAction ? 'bg-amber-500/20 border-amber-500/40 text-amber-300' : 'bg-slate-900 border-slate-800 text-slate-500'
-  }`;
-  document.getElementById('econ-reaction').textContent = `反應: ${unit.hasReaction ? '可用' : '已用'}`;
-  document.getElementById('econ-reaction').className = `px-2 py-1 rounded-lg border font-bold ${
-    unit.hasReaction ? 'bg-purple-500/20 border-purple-500/40 text-purple-300' : 'bg-slate-900 border-slate-800 text-slate-500'
-  }`;
 
-  const resChips = [];
-  if (unit.spellSlots) {
-    if (unit.spellSlots[1] !== undefined && (unit.spellSlots[1] > 0 || unit.id !== 'warlock')) {
-      resChips.push(`<span class="px-2 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/40 text-indigo-200 font-bold">1環法術位: ${unit.spellSlots[1]}</span>`);
-    }
-    if (unit.spellSlots[2] !== undefined && unit.spellSlots[2] > 0) {
-      resChips.push(`<span class="px-2 py-0.5 rounded bg-purple-500/20 border border-purple-500/40 text-purple-200 font-bold">2環法術位: ${unit.spellSlots[2]}</span>`);
-    }
-    if (unit.spellSlots[3] !== undefined && unit.spellSlots[3] > 0) {
-      resChips.push(`<span class="px-2 py-0.5 rounded bg-fuchsia-500/20 border border-fuchsia-500/40 text-fuchsia-200 font-bold">3環法術位: ${unit.spellSlots[3]}</span>`);
-    }
-  }
+  /* 職業資源點（法術位點、真氣／戰技骰、專注、專長開關） */
+  const resChips = [...renderSpellSlotDotsHtml(unit)];
   if (unit.resourcePool) {
-    resChips.push(`<span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-200 font-bold">${unit.resourcePool.name}: ${unit.resourcePool.current}/${unit.resourcePool.max}</span>`);
+    resChips.push(`<span class="px-1.5 py-0.5 bg-amber-950/75 border border-amber-400/55 text-amber-200 font-mono-retro font-bold shrink-0">${unit.resourcePool.name} ${unit.resourcePool.current}/${unit.resourcePool.max}</span>`);
   }
   if (unit.classId === 'paladin' && typeof unit.channelDivinityRemaining === 'number') {
-    resChips.push(`<span class="px-2 py-0.5 rounded bg-yellow-500/20 border border-yellow-400/40 text-yellow-200 font-bold">✝️引導神力: ${unit.channelDivinityRemaining}/1</span>`);
-  }
-  if (unit.classId === 'sorcerer' && unit.subclassId === 'wild_magic') {
-    resChips.push(`<span class="px-2 py-0.5 rounded bg-fuchsia-500/20 border border-fuchsia-400/40 text-fuchsia-200 font-bold">🌀混沌之潮: ${unit.tidesOfChaosAvailable ? '就緒' : '待浪湧重置'}</span>`);
-  }
-  if (unit.infernalLegacy) {
-    resChips.push(`<span class="px-2 py-0.5 rounded bg-orange-500/20 border border-orange-400/40 text-orange-200 font-bold">🔥煉獄叱喝: ${unit.infernalRebukeRemaining ?? 0}/1</span>`);
-  }
-  if (unit.tempHp > 0) {
-    resChips.push(`<span class="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/40 text-cyan-200 font-bold">暫時 HP: ${unit.tempHp}</span>`);
+    resChips.push(`<span class="px-1.5 py-0.5 bg-yellow-950/75 border border-yellow-400/50 text-yellow-200 font-mono-retro font-bold shrink-0">✝️神力 ${unit.channelDivinityRemaining}/1</span>`);
   }
   if (unit.arcaneWard?.created) {
-    resChips.push(`<span class="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200 font-bold">🛡️奧術守護: ${unit.arcaneWard.current}/${unit.arcaneWard.max}</span>`);
+    resChips.push(`<span class="px-1.5 py-0.5 bg-sky-950/75 border border-sky-400/50 text-sky-200 font-mono-retro font-bold shrink-0">🛡️守衛 ${unit.arcaneWard.current}/${unit.arcaneWard.max}</span>`);
   }
-  if (unit.extraAttack && !unit.wildShapeOriginal) {
-    const attacksRem = getHeroAttacksRemaining(unit);
-    resChips.push(`<span class="px-2 py-0.5 rounded border font-bold ${
-      attacksRem > 0
-        ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
-        : 'bg-slate-900 border-slate-700 text-slate-400'
-    }">⚔️額外攻擊: 剩 ${attacksRem}/2 次</span>`);
+  if (unit.concentratingOn) {
+    resChips.push(`<span class="px-1.5 py-0.5 bg-cyan-950/80 border border-cyan-400/60 text-cyan-200 font-bold shrink-0">⚡專注:${shortenHotbarLabel(unit.concentratingOn.name)}</span>`);
   }
   if (hasGreatWeaponMasterFeat(unit) && unit.greatWeaponMasterMode) {
-    resChips.push('<span class="px-2 py-0.5 rounded bg-amber-500/25 border border-amber-300 text-amber-100 font-black">⚔️巨武器大師: 已啟用 (-5/+10)</span>');
+    resChips.push('<span class="px-1.5 py-0.5 bg-amber-500/25 border border-amber-300 text-amber-100 font-black shrink-0">⚔️GWM開</span>');
   }
   if (hasSharpshooterFeat(unit) && unit.sharpshooterMode) {
-    resChips.push('<span class="px-2 py-0.5 rounded bg-emerald-500/25 border border-emerald-300 text-emerald-100 font-black">🎯神射手: 已啟用 (-5/+10)</span>');
+    resChips.push('<span class="px-1.5 py-0.5 bg-emerald-500/25 border border-emerald-300 text-emerald-100 font-black shrink-0">🎯神射開</span>');
   }
-  if (unit.luckyFeat) {
-    resChips.push(`<span class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-bold">🍀幸運點: ${unit.luckyPoints ?? 0}/3</span>`);
-  }
-  getUnitConditions(unit).forEach(condition => {
-    const level = condition.level ? ` ${condition.level} 級` : '';
-    resChips.push(`<span class="px-2 py-0.5 rounded bg-slate-950/80 border ${condition.color} font-bold"><i class="fa-solid ${condition.icon} mr-1"></i>${condition.name}${level}</span>`);
+  getUnitConditions(unit).slice(0, 2).forEach(condition => {
+    resChips.push(`<span class="px-1.5 py-0.5 bg-slate-950 border ${condition.color} font-bold shrink-0">${condition.name}</span>`);
   });
-  if (unit.concentratingOn) {
-    resChips.push(`<span class="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 font-bold">⚡專注中：${unit.concentratingOn.name}</span>`);
+  if (resBar) {
+    resBar.innerHTML = resChips.length ? resChips.join('') : '<span class="text-slate-500 text-[10px]">無特殊消耗資源</span>';
   }
-  unit.statuses.forEach(s => {
-    const rem = formatStatusDuration(s);
-    resChips.push(`<span class="px-2 py-0.5 rounded bg-slate-800 border border-amber-400/40 text-amber-100">${s.name}${rem ? ` (${rem})` : ''}</span>`);
-  });
-  resBar.innerHTML = resChips.join('');
 
-  const sameActiveUnit = btnGrid.dataset.activeUnitUid === unit.uid;
-  const prevBtnGridScrollTop = sameActiveUnit ? btnGrid.scrollTop : 0;
-  btnGrid.dataset.activeUnitUid = unit.uid;
+  /* 同步右上角自動結算按鈕 */
+  const autoBtn = document.getElementById('btn-auto-resolve-toggle');
+  if (autoBtn) {
+    const autoOn = Boolean(battleState.autoResolveSimpleRolls);
+    autoBtn.innerHTML = `<i class="fa-solid fa-bolt ${autoOn ? 'text-amber-300' : ''}"></i><span>自動:${autoOn ? '開' : '關'}</span>`;
+    autoBtn.classList.toggle('retro-icon-active', autoOn);
+  }
 
   if (!isPlayer) {
-    btnGrid.innerHTML = `<div class="py-2.5 px-3 rounded-xl bg-rose-950/30 border border-rose-500/30 text-rose-300 text-xs text-center font-bold"><i class="fa-solid fa-skull mr-1.5"></i>敵軍回合行動中${battleState.pendingRollResolution ? '（請於上方擲骰結算區確認結算）' : '，請稍候...'}</div>`;
-    btnGrid.scrollTop = 0;
-    undoBtn.disabled = true;
-    endBtn.disabled = true;
-    endBtn.classList.add('opacity-40', 'cursor-not-allowed');
-    endLabel.textContent = '敵軍行動中';
-    if (stepStatus) stepStatus.textContent = '';
-    ['mq-move', 'mq-basic', 'mq-undo', 'mq-end'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) el.disabled = true;
-    });
-    const autoBtnEnemy = document.getElementById('btn-auto-resolve-toggle');
-    if (autoBtnEnemy) {
-      const autoOn = Boolean(battleState.autoResolveSimpleRolls);
-      autoBtnEnemy.innerHTML = `<i class="fa-solid fa-bolt mr-1 ${autoOn ? 'text-amber-300' : ''}"></i>自動結算：${autoOn ? '開' : '關'}`;
-      autoBtnEnemy.className = autoOn
-        ? 'px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400 text-amber-200 text-xs font-black shrink-0 transition whitespace-nowrap'
-        : 'px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-bold shrink-0 transition whitespace-nowrap';
+    if (btnGrid) {
+      btnGrid.innerHTML = `<div class="w-full h-full flex items-center justify-center px-3 bg-rose-950/35 border border-rose-500/40 text-rose-200 text-xs font-bold"><i class="fa-solid fa-skull mr-2 text-rose-400"></i>敵軍【${unit.name}】行動中${battleState.pendingRollResolution ? '（請於中下方結算橫幅確認）' : '，請稍候...'}</div>`;
     }
+    if (contextBar) contextBar.innerHTML = '<span class="font-mono-retro text-[10px] text-rose-300">ENEMY TURN</span>';
+    if (undoBtn) undoBtn.disabled = true;
+    if (endBtn) {
+      endBtn.disabled = true;
+      endBtn.classList.add('opacity-40', 'cursor-not-allowed');
+    }
+    if (endLabel) endLabel.textContent = '敵軍行動中';
+    if (stepStatus) stepStatus.textContent = '';
     renderD20ResolutionPanel(popD20Die);
     return;
+  }
+
+  /* 新單位回合時重置至「基礎與武器」分頁，同單位維持目前分頁 */
+  if (lastHotbarUnitUid !== unit.uid) {
+    lastHotbarUnitUid = unit.uid;
+    activeHotbarTab = 'basic';
   }
 
   const awaitingRoll = Boolean(battleState.pendingRollResolution);
-  endBtn.disabled = awaitingRoll;
-  endBtn.classList.toggle('opacity-40', awaitingRoll);
-  endBtn.classList.toggle('cursor-not-allowed', awaitingRoll);
+  if (endBtn) {
+    endBtn.disabled = awaitingRoll;
+    endBtn.classList.toggle('opacity-40', awaitingRoll);
+    endBtn.classList.toggle('cursor-not-allowed', awaitingRoll);
+  }
 
-  const btnGridFragment = document.createDocumentFragment();
-  const commitBtnGrid = () => {
-    btnGrid.replaceChildren(btnGridFragment);
-    btnGrid.scrollTop = prevBtnGridScrollTop;
+  const tabsData = {
+    basic: [],
+    class: [],
+    spells: [],
+    items: []
   };
 
-  const appendCategorySection = ({ title, icon, resourceText = '', accentClass = 'text-amber-300', borderClass = 'border-slate-800/90', items = [] }) => {
-    if (!items.length) return;
-    const section = document.createElement('div');
-    section.className = `rounded-xl border ${borderClass} bg-slate-950/55 p-2 space-y-1.5`;
-    const header = document.createElement('div');
-    header.className = 'flex items-center justify-between gap-2 px-0.5';
-    header.innerHTML = `
-      <span class="text-[11px] font-black tracking-wide flex items-center gap-1.5 ${accentClass}">
-        <i class="fa-solid ${icon}"></i><span>${title}</span>
-      </span>
-      ${resourceText ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700/80 text-slate-200 shrink-0">${resourceText}</span>` : ''}
-    `;
-    const grid = document.createElement('div');
-    grid.className = 'grid grid-cols-2 gap-1.5';
-    items.forEach(el => grid.appendChild(el));
-    section.appendChild(header);
-    section.appendChild(grid);
-    btnGridFragment.appendChild(section);
-  };
-
-  /* PHB p.93：遊俠馴獸師野獸夥伴於自己回合僅能執行移動（Move）與閃避（Dodge），不可自行攻擊 */
-  const isBeastCompanion = unit.summonType === 'beast_companion';
-  if (isBeastCompanion) {
-    const infoBanner = document.createElement('div');
-    infoBanner.className = 'rounded-xl border border-lime-500/35 bg-lime-950/25 px-2.5 py-2 text-[11px] text-lime-200';
-    infoBanner.innerHTML = '🐾 <b>PHB p.93 野獸夥伴規則</b>：夥伴回合僅能移動與閃避，無法自行攻擊；請於遊俠回合發動《命令野獸夥伴攻擊》指揮出擊！';
-    btnGridFragment.appendChild(infoBanner);
-
-    const companionItems = [];
-    const moveActive = battleState.selectedActionMode === 'move';
-    const moveBtn = document.createElement('button');
-    moveBtn.type = 'button';
-    moveBtn.className = `px-2.5 py-2 rounded-xl border text-left text-xs transition flex items-center justify-between gap-1 ${
-      moveActive
-        ? 'bg-sky-500/25 border-sky-400 text-white font-bold ring-1 ring-sky-400'
-        : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-sky-300'
-    }`;
-    moveBtn.innerHTML = `<span><i class="fa-solid fa-shoe-prints mr-1.5"></i>移動</span><span class="text-[10px] opacity-80">${formatMove(unit.remainingMove)}格</span>`;
-    moveBtn.onclick = () => selectActionMode('move');
-    companionItems.push(moveBtn);
-
-    const dodgeBtn = document.createElement('button');
-    dodgeBtn.type = 'button';
-    dodgeBtn.disabled = !unit.hasAction;
-    dodgeBtn.className = `px-2.5 py-2 rounded-xl border text-left text-xs transition flex items-center justify-between gap-1 ${
-      !unit.hasAction
-        ? 'bg-slate-950/60 border-slate-800 text-slate-600 cursor-not-allowed'
-        : 'bg-slate-900 hover:bg-slate-800 border-amber-500/35 text-amber-200'
-    }`;
-    dodgeBtn.innerHTML = `<span><i class="fa-solid fa-shield mr-1.5"></i>閃避 (Dodge)</span><span class="text-[10px] opacity-80">主要</span>`;
-    dodgeBtn.onclick = () => selectActionMode('std_dodge');
-    companionItems.push(dodgeBtn);
-
-    const escapeStatus = unit.statuses.find(status => (status.restrained || status.grappled || status.rooted) && status.escapeDc);
-    if (escapeStatus) {
-      const escBtn = document.createElement('button');
-      escBtn.type = 'button';
-      escBtn.disabled = !unit.hasAction;
-      escBtn.className = 'px-2.5 py-1.5 rounded-xl border border-amber-500/45 bg-amber-950/30 hover:bg-amber-900/40 text-amber-200 text-xs text-left font-bold';
-      escBtn.innerHTML = `<i class="fa-solid fa-link-slash mr-1"></i>⛓️ 掙脫束縛／擒抱 (DC ${escapeStatus.escapeDc})`;
-      escBtn.onclick = () => selectActionMode('std_escape');
-      companionItems.push(escBtn);
-    }
-    if (unit.hp > 0 && !isIncapacitated(unit) && getUnitConditions(unit).some(condition => condition.id === 'prone')) {
-      const maxSpeed = getEffectiveSpeed(unit);
-      const standCost = Math.floor(maxSpeed / 2);
-      const canStand = !isMovementDisabled(unit) && maxSpeed > 0 && standCost > 0 && unit.remainingMove >= standCost;
-      const standBtn = document.createElement('button');
-      standBtn.type = 'button';
-      standBtn.disabled = !canStand;
-      standBtn.className = `px-2.5 py-1.5 rounded-xl border text-xs text-left font-bold ${
-        canStand
-          ? 'border-sky-400/60 bg-sky-950/40 hover:bg-sky-900/50 text-sky-100'
-          : 'border-slate-800 bg-slate-950/60 text-slate-500 cursor-not-allowed'
-      }`;
-      standBtn.innerHTML = `<i class="fa-solid fa-person-rays mr-1"></i>🧍 站起身（消耗一半速度：${standCost} 格）`;
-      standBtn.onclick = () => selectActionMode('std_stand');
-      companionItems.push(standBtn);
-    }
-
-    appendCategorySection({
-      title: '野獸夥伴行動',
-      icon: 'fa-paw',
-      resourceText: `移動 ${formatMove(unit.remainingMove)}/${formatMove(getEffectiveSpeed(unit))} 格`,
-      accentClass: 'text-lime-300',
-      borderClass: 'border-lime-500/30',
-      items: companionItems
-    });
-
-    commitBtnGrid();
-    const canUndoCompanion = hasUndoableAction() && !battleState.isAnimating && !awaitingRoll;
-    document.getElementById('undo-move-label').textContent = '悔棋（可還原未擲骰行動）';
-    undoBtn.disabled = !canUndoCompanion;
-    endLabel.textContent = '結束本回合';
-    endBtn.classList.remove('ring-2', 'ring-amber-300');
-    if (stepStatus) stepStatus.textContent = '野獸夥伴可移動、閃避或手動結束回合';
-    renderD20ResolutionPanel(popD20Die);
-    return;
-  }
-
-  /* 特殊待確認橫幅（酸液飛濺單體確認） */
-  if (battleState.multiSelectState?.mode === 'acid_splash') {
-    const acidBtn = document.createElement('button');
-    acidBtn.type = 'button';
-    acidBtn.className = 'w-full px-3 py-2 rounded-xl border border-lime-400 bg-lime-500/20 hover:bg-lime-500/30 text-lime-100 text-xs font-black transition';
-    acidBtn.textContent = `🧪 酸液飛濺：直接施放（單體攻擊【${battleState.multiSelectState.firstTargetName}】）`;
-    acidBtn.addEventListener('click', () => confirmAcidSplashSingle());
-    btnGridFragment.appendChild(acidBtn);
-  }
-
-  const usingHasteOnly = !unit.hasAction && Boolean(unit.hasHasteAction);
-
-  /* =====================================================================
-     分區 1：移動與基礎攻擊
-     ===================================================================== */
-  const moveAndAttackItems = [];
-  const moveActive = battleState.selectedActionMode === 'move';
-  const moveBtn = document.createElement('button');
-  moveBtn.type = 'button';
-  moveBtn.className = `px-2.5 py-2 rounded-xl border text-left text-xs transition flex items-center justify-between gap-1 ${
-    moveActive
-      ? 'bg-sky-500/25 border-sky-400 text-white font-bold ring-1 ring-sky-400'
-      : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-sky-300'
-  }`;
-  moveBtn.innerHTML = `<span><i class="fa-solid fa-shoe-prints mr-1.5"></i>移動</span><span class="text-[10px] opacity-80">${formatMove(unit.remainingMove)}格</span>`;
-  moveBtn.onclick = () => selectActionMode('move');
-  moveAndAttackItems.push(moveBtn);
-
-  /* 倒地站起（PHB p.190–191：消耗一半最大速度，於移動與基礎攻擊區醒目顯示） */
-  if (unit.hp > 0 && !isIncapacitated(unit) && getUnitConditions(unit).some(condition => condition.id === 'prone')) {
-    const maxSpeed = getEffectiveSpeed(unit);
-    const standCost = Math.floor(maxSpeed / 2);
-    const canStand = !isMovementDisabled(unit) && maxSpeed > 0 && standCost > 0 && unit.remainingMove >= standCost;
-    const standBtn = document.createElement('button');
-    standBtn.type = 'button';
-    standBtn.disabled = !canStand;
-    standBtn.title = canStand
-      ? `消耗一半最大速度（${standCost} 格）站起身`
-      : maxSpeed <= 0 || isMovementDisabled(unit)
-        ? '目前速度為 0（或被束縛／擒抱），無法站起身'
-        : `剩餘移動力不足（需 ${standCost} 格，目前剩餘 ${formatMove(unit.remainingMove)} 格）`;
-    standBtn.className = `col-span-2 px-2.5 py-2 rounded-xl border text-left text-xs font-black transition flex items-center justify-between gap-1 ${
-      canStand
-        ? 'bg-sky-500/25 hover:bg-sky-500/35 border-sky-400 text-sky-100 ring-1 ring-sky-400/70'
-        : 'bg-slate-950/65 border-slate-800 text-slate-500 cursor-not-allowed'
-    }`;
-    standBtn.innerHTML = `<span>🧍 站起身（消耗一半速度：${standCost} 格）</span><span class="text-[10px] shrink-0">${canStand ? '移動力' : maxSpeed <= 0 ? '速度為 0' : '移動力不足'}</span>`;
-    bindLongPress(
-      standBtn,
-      () => selectActionMode('std_stand'),
-      () => openSkillDetailModal('D&D 5e 倒地規則 (PHB p.190–191)', {
-        name: '站起身 (Stand Up)',
-        range: 0,
-        durationText: `消耗一半最大速度（${standCost} 格）`,
-        desc: `花費等於最大移動速度一半（${standCost} 格）的移動力即可站起；若剩餘移動力不足或速度為 0，則無法站起。`
-      })
-    );
-    moveAndAttackItems.push(standBtn);
-  }
-
-  /* 束縛／擒抱掙脫按鈕 */
-  const restrainedOrGrappled = unit.statuses.find(status => (status.restrained || status.grappled || status.rooted) && status.escapeDc);
-  if (restrainedOrGrappled && !isIncapacitated(unit)) {
-    const canEscape = Boolean(unit.hasAction);
-    const escBtn = document.createElement('button');
-    escBtn.type = 'button';
-    escBtn.disabled = !canEscape;
-    escBtn.className = `col-span-2 px-2.5 py-2 rounded-xl border text-left text-xs font-black transition flex items-center justify-between gap-1 ${
-      canEscape
-        ? 'bg-amber-500/25 hover:bg-amber-500/35 border-amber-400 text-amber-100 ring-1 ring-amber-400/60'
-        : 'bg-slate-950/65 border-slate-800 text-slate-500 cursor-not-allowed'
-    }`;
-    escBtn.innerHTML = `<span>⛓️ 掙脫束縛／擒抱（主要動作 · DC ${restrainedOrGrappled.escapeDc} 力量檢定）</span><span class="text-[10px] shrink-0">主要</span>`;
-    bindLongPress(
-      escBtn,
-      () => selectActionMode('std_escape'),
-      () => openSkillDetailModal('D&D 5e 掙脫規則', {
-        name: `掙脫《${restrainedOrGrappled.name}》`,
-        range: 0,
-        durationText: `主要動作 · DC ${restrainedOrGrappled.escapeDc} 力量檢定`,
-        desc: `消耗主要動作進行力量檢定（DC ${restrainedOrGrappled.escapeDc}），成功即解除束縛／擒抱狀態。`
-      })
-    );
-    moveAndAttackItems.push(escBtn);
-  }
-
-  if (unit.unarmedAttack) {
-    const unarmedActive = battleState.selectedActionMode === 'monk_unarmed';
-    const usingExtraForUnarmed = !unit.hasAction && (unit.extraAttackPending || 0) > 0;
-    const unarmedUsable = Boolean(unit.hasAction || unit.hasHasteAction || (unit.extraAttackPending || 0) > 0);
-    const unarmedBtn = document.createElement('button');
-    unarmedBtn.type = 'button';
-    unarmedBtn.disabled = !unarmedUsable;
-    unarmedBtn.className = `px-2.5 py-2 rounded-xl border text-left text-xs transition flex items-center justify-between gap-1 ${
-      !unarmedUsable
-        ? 'bg-slate-950/60 border-slate-800 text-slate-600 cursor-not-allowed'
-        : unarmedActive
-          ? 'bg-orange-500/30 border-orange-400 text-white font-bold ring-1 ring-orange-300'
-          : usingExtraForUnarmed
-            ? 'bg-amber-950/45 hover:bg-amber-900/55 border-amber-400 text-amber-100 font-bold ring-1 ring-amber-400/50'
-            : usingHasteOnly
-              ? 'bg-cyan-950/45 hover:bg-cyan-900/55 border-cyan-400 text-cyan-100 font-bold ring-1 ring-cyan-400/50'
-              : 'bg-slate-900 hover:bg-slate-800 border-orange-500/45 text-orange-200'
-    }`;
-    const dieText = `1d${unit.unarmedAttack.diceSides || 4}`;
-    const tagText = usingExtraForUnarmed
-      ? `額外×${unit.extraAttackPending}`
-      : usingHasteOnly
-        ? '[加速動作]'
-        : `主要·${dieText}`;
-    unarmedBtn.innerHTML = `<span class="truncate"><i class="fa-solid fa-hand-fist mr-1.5 text-orange-300"></i>武術徒手打擊</span><span class="text-[10px] opacity-90 shrink-0 ${usingExtraForUnarmed ? 'text-amber-300 font-black' : usingHasteOnly ? 'text-cyan-300 font-black' : ''}">${tagText}</span>`;
-    bindLongPress(
-      unarmedBtn,
-      () => selectActionMode('monk_unarmed'),
-      () => openSkillDetailModal(unit.name, unit.unarmedAttack)
-    );
-    moveAndAttackItems.push(unarmedBtn);
-  }
-
-  if (unit.basicAttack) {
-    const basicActive = battleState.selectedActionMode === 'basic';
-    const usingExtraForBasic = !unit.hasAction && (unit.extraAttackPending || 0) > 0;
-    const basicUsable = Boolean(unit.hasAction || unit.hasHasteAction || (unit.extraAttackPending || 0) > 0);
-    const basicBtn = document.createElement('button');
-    basicBtn.type = 'button';
-    basicBtn.disabled = !basicUsable;
-    basicBtn.className = `px-2.5 py-2 rounded-xl border text-left text-xs transition flex items-center justify-between gap-1 ${
-      !basicUsable
-        ? 'bg-slate-950/60 border-slate-800 text-slate-600 cursor-not-allowed'
-        : basicActive
-          ? 'bg-rose-500/25 border-rose-400 text-white font-bold ring-1 ring-rose-400'
-          : usingExtraForBasic
-            ? 'bg-amber-950/45 hover:bg-amber-900/55 border-amber-400 text-amber-100 font-bold ring-1 ring-amber-400/50'
-            : usingHasteOnly
-              ? 'bg-cyan-950/45 hover:bg-cyan-900/55 border-cyan-400 text-cyan-100 font-bold ring-1 ring-cyan-400/50'
-              : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-rose-300'
-    }`;
-    const basicIcon = unit.basicAttack.isUnarmedStrike ? 'fa-hand-fist' : 'fa-khanda';
-    const basicTag = usingExtraForBasic
-      ? `額外×${unit.extraAttackPending}`
-      : usingHasteOnly
-        ? '[加速額外動作]'
-        : (unit.extraAttack && !unit.wildShapeOriginal ? '主要·2擊' : '主要');
-    basicBtn.innerHTML = `<span class="truncate"><i class="fa-solid ${basicIcon} mr-1.5"></i>${unit.basicAttack.name}</span><span class="text-[10px] opacity-90 shrink-0 ${usingExtraForBasic ? 'text-amber-300 font-black' : usingHasteOnly ? 'text-cyan-300 font-black' : ''}">${basicTag}</span>`;
-    bindLongPress(
-      basicBtn,
-      () => selectActionMode('basic'),
-      () => openSkillDetailModal(unit.name, unit.basicAttack)
-    );
-    moveAndAttackItems.push(basicBtn);
-  }
-
-  if (unit.thrownAttack) {
-    const thrownActive = battleState.selectedActionMode === 'thrown_attack';
-    const usingExtraForThrown = !unit.hasAction && (unit.extraAttackPending || 0) > 0;
-    const thrownUsable = Boolean(unit.hasAction || unit.hasHasteAction || (unit.extraAttackPending || 0) > 0);
-    const thrownBtn = document.createElement('button');
-    thrownBtn.type = 'button';
-    thrownBtn.disabled = !thrownUsable;
-    thrownBtn.className = `px-2.5 py-2 rounded-xl border text-left text-xs transition flex items-center justify-between gap-1 ${
-      !thrownUsable
-        ? 'bg-slate-950/60 border-slate-800 text-slate-600 cursor-not-allowed'
-        : thrownActive
-          ? 'bg-amber-500/25 border-amber-400 text-white font-bold ring-1 ring-amber-400'
-          : usingExtraForThrown
-            ? 'bg-amber-950/45 hover:bg-amber-900/55 border-amber-400 text-amber-100 font-bold ring-1 ring-amber-400/50'
-            : usingHasteOnly
-              ? 'bg-cyan-950/45 hover:bg-cyan-900/55 border-cyan-400 text-cyan-100 font-bold ring-1 ring-cyan-400/50'
-              : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-amber-300'
-    }`;
-    const thrownTag = usingExtraForThrown
-      ? `額外×${unit.extraAttackPending}`
-      : usingHasteOnly
-        ? '[加速額外動作]'
-        : '投擲';
-    thrownBtn.innerHTML = `<span class="truncate"><i class="fa-solid fa-bullseye mr-1.5"></i>${formatResponsiveSkillLabel(unit.thrownAttack.name)}</span><span class="text-[10px] opacity-90 shrink-0 ${usingExtraForThrown ? 'text-amber-300 font-black' : usingHasteOnly ? 'text-cyan-300 font-black' : ''}">${thrownTag}</span>`;
-    bindLongPress(
-      thrownBtn,
-      () => selectActionMode('thrown_attack'),
-      () => openSkillDetailModal(unit.name, unit.thrownAttack)
-    );
-    moveAndAttackItems.push(thrownBtn);
-  }
-
-  if (unit.mainHandLightAttackUsedThisTurn && unit.offhandAttackPending && unit.hasBonusAction && unit.offhandAttack) {
-    const offhandBtn = document.createElement('button');
-    offhandBtn.type = 'button';
-    offhandBtn.className = `col-span-2 px-2.5 py-2 rounded-xl border text-left text-xs font-bold transition ${
-      battleState.selectedActionMode === 'offhand_attack'
-        ? 'bg-amber-500/25 border-amber-400 text-white ring-1 ring-amber-400'
-        : 'bg-slate-900 hover:bg-slate-800 border-amber-500/40 text-amber-200'
-    }`;
-    offhandBtn.textContent = `⚔️ 副手攻擊：${unit.offhandAttack.name}（附贈動作）`;
-    offhandBtn.addEventListener('click', () => selectActionMode('offhand_attack'));
-    moveAndAttackItems.push(offhandBtn);
-  }
-
-  if (unit.gwmBonusAttackAvailable && unit.hasBonusAction && unit.basicAttack) {
-    const gwmBtn = document.createElement('button');
-    gwmBtn.type = 'button';
-    gwmBtn.className = `col-span-2 px-2.5 py-2 rounded-xl border text-left text-xs font-black transition flex items-center justify-between gap-1 ${
-      battleState.selectedActionMode === 'gwm_bonus_attack'
-        ? 'bg-amber-500/35 border-amber-300 text-white ring-2 ring-amber-300'
-        : 'bg-amber-950/45 hover:bg-amber-900/55 border-amber-400 text-amber-200 ring-1 ring-amber-400/50'
-    }`;
-    gwmBtn.innerHTML = `<span>⚔️ 巨武器大師追擊：${unit.basicAttack.name}</span><span class="text-[10px] text-amber-300 shrink-0">[附贈攻擊]</span>`;
-    gwmBtn.addEventListener('click', () => selectActionMode('gwm_bonus_attack'));
-    moveAndAttackItems.push(gwmBtn);
-  }
-
-  if (unit.extraAttackPending) {
-    const extraAttackBtn = document.createElement('button');
-    extraAttackBtn.type = 'button';
-    extraAttackBtn.className = `col-span-2 px-2.5 py-2 rounded-xl border text-left text-xs font-bold transition ${
-      battleState.selectedActionMode === 'extra_attack'
-        ? 'bg-amber-500/25 border-amber-400 text-white ring-1 ring-amber-400'
-        : 'bg-slate-900 hover:bg-slate-800 border-amber-500/40 text-amber-200'
-    }`;
-    extraAttackBtn.textContent = unit.unarmedAttack
-      ? `⚔️ 額外攻擊 ×${unit.extraAttackPending}（第 2 次攻擊 · ${unit.basicAttack?.name || '武器'}）— 可先移動或改點徒手打擊`
-      : `⚔️ 額外攻擊 ×${unit.extraAttackPending}（第 2 次攻擊）：點擊高亮敵人，或先移動／投擲武器`;
-    extraAttackBtn.addEventListener('click', () => selectActionMode('extra_attack'));
-    moveAndAttackItems.push(extraAttackBtn);
-
-    if (unit.classId === 'ranger' && unit.subclassId === 'beast_master') {
-      const cmdBtn = document.createElement('button');
-      cmdBtn.type = 'button';
-      cmdBtn.className = `col-span-2 px-2.5 py-2 rounded-xl border text-left text-xs font-bold transition ${
-        battleState.selectedActionMode === 'skill:rn_command_companion'
-          ? 'bg-lime-500/25 border-lime-400 text-white ring-1 ring-lime-400'
-          : 'bg-slate-900 hover:bg-slate-800 border-lime-500/40 text-lime-200'
-      }`;
-      cmdBtn.textContent = '🐾 改用額外攻擊發動《命令野獸夥伴攻擊》';
-      cmdBtn.addEventListener('click', () => selectActionMode('skill:rn_command_companion'));
-      moveAndAttackItems.push(cmdBtn);
-    }
-
-    const skipAttackBtn = document.createElement('button');
-    skipAttackBtn.type = 'button';
-    skipAttackBtn.className = 'col-span-2 px-2.5 py-1.5 rounded-xl border border-slate-700 bg-slate-950 text-left text-[11px] text-slate-300 hover:bg-slate-800';
-    skipAttackBtn.textContent = `略過剩餘額外攻擊 ×${unit.extraAttackPending}`;
-    skipAttackBtn.addEventListener('click', skipExtraAttack);
-    moveAndAttackItems.push(skipAttackBtn);
-  }
-
-  const moveAttackStatus = unit.extraAttack && !unit.wildShapeOriginal
-    ? `攻擊 ${getHeroAttacksRemaining(unit)}/2 次`
-    : (unit.hasAction ? '主要可用' : unit.hasHasteAction ? '⚡加速可用' : '主要已用');
-  appendCategorySection({
-    title: '移動與基礎攻擊',
-    icon: 'fa-person-running',
-    resourceText: `移動 ${formatMove(unit.remainingMove)}/${formatMove(getEffectiveSpeed(unit))} 格 · ${moveAttackStatus}`,
-    accentClass: 'text-sky-300',
-    borderClass: 'border-sky-500/25',
-    items: moveAndAttackItems
+  /* 構建方形復古 Hotbar 技能格工廠 */
+  const makeSlot = ({
+    icon = 'fa-star',
+    label = '',
+    cost = '',
+    active = false,
+    disabled = false,
+    accent = 'amber',
+    pulse = false,
+    onClick,
+    onDetail,
+    tooltipHtml = ''
+  }) => ({
+    icon, label, cost, active, disabled, accent, pulse, onClick, onDetail, tooltipHtml
   });
 
-  /* 技能按鈕工廠（統一處理可用狀態、瞬發超魔標記與長按檢視典籍） */
-  const createSkillActionButton = (sk, theme = 'amber') => {
+  const makeSkillSlot = (sk, accent = 'amber') => {
     const modeKey = `skill:${sk.id}`;
     const isAct = battleState.selectedActionMode === modeKey;
     const usable = canUseSkill(unit, sk);
     const quickened = isQuickenedSpellCast(unit, sk);
-    const tag = sk.maneuverMovement
-      ? '移動中'
-      : quickened
-        ? '瞬發·附贈'
-        : sk.requiresActionAndBonusAction
-          ? '主要+附贈'
-          : sk.isBonusAction
-            ? '附贈'
-            : sk.isFreeAction
-              ? '自由'
-              : '主要';
-    const themeStyles = {
-      amber: {
-        active: 'bg-amber-500/30 border-amber-400 text-white font-bold ring-1 ring-amber-400',
-        idle: 'bg-slate-900 hover:bg-slate-800 border-amber-500/35 text-amber-200',
-        icon: 'text-amber-400'
-      },
-      sky: {
-        active: 'bg-sky-500/30 border-sky-400 text-white font-bold ring-1 ring-sky-400',
-        idle: 'bg-slate-900 hover:bg-slate-800 border-sky-500/35 text-sky-200',
-        icon: 'text-sky-300'
-      },
-      indigo: {
-        active: 'bg-indigo-500/30 border-indigo-400 text-white font-bold ring-1 ring-indigo-400',
-        idle: 'bg-slate-900 hover:bg-slate-800 border-indigo-500/35 text-indigo-200',
-        icon: 'text-indigo-300'
-      },
-      purple: {
-        active: 'bg-purple-500/30 border-purple-400 text-white font-bold ring-1 ring-purple-400',
-        idle: 'bg-slate-900 hover:bg-slate-800 border-purple-500/35 text-purple-200',
-        icon: 'text-purple-300'
-      },
-      fuchsia: {
-        active: 'bg-fuchsia-500/30 border-fuchsia-400 text-white font-bold ring-1 ring-fuchsia-400',
-        idle: 'bg-slate-900 hover:bg-slate-800 border-fuchsia-500/35 text-fuchsia-200',
-        icon: 'text-fuchsia-300'
-      }
-    }[theme] || {
-      active: 'bg-amber-500/30 border-amber-400 text-white font-bold ring-1 ring-amber-400',
-      idle: 'bg-slate-900 hover:bg-slate-800 border-amber-500/35 text-amber-200',
-      icon: 'text-amber-400'
-    };
-
-    const skBtn = document.createElement('button');
-    skBtn.type = 'button';
-    if (!usable) skBtn.setAttribute('aria-disabled', 'true');
-    skBtn.className = `px-2.5 py-2 rounded-xl border text-left text-xs transition flex items-center justify-between gap-1 ${
-      !usable
-        ? 'bg-slate-950/60 border-slate-800 text-slate-600'
-        : isAct
-          ? themeStyles.active
-          : themeStyles.idle
-    }`;
-    skBtn.innerHTML = `<span class="truncate"><i class="fa-solid ${sk.icon} mr-1.5 ${usable ? themeStyles.icon : 'text-slate-600'}"></i>${formatResponsiveSkillLabel(sk.name)}</span><span class="text-[10px] px-1 rounded bg-slate-950/80 shrink-0 ${quickened && usable ? 'text-rose-300 font-black' : ''}">${tag}</span>`;
-    bindLongPress(
-      skBtn,
-      () => selectActionMode(modeKey),
-      () => openSkillDetailModal(unit.name, sk)
-    );
-    return skBtn;
+    const isPendingFlurrySecond = sk.type === 'monk_flurry' && (unit.flurryAttacksPending || 0) > 0;
+    const costBadge = isPendingFlurrySecond
+      ? '2拳'
+      : sk.isCantrip && !sk.isKiSpell
+        ? '0環'
+        : !sk.isKiSpell && !sk.isInvocationFeature && sk.spellLevel
+          ? `${sk.spellLevel}環`
+          : quickened
+            ? '瞬附'
+            : sk.isBonusAction
+              ? '附'
+              : sk.isFreeAction
+                ? '由'
+                : '動';
+    const actText = quickened ? '瞬發附贈' : sk.isBonusAction ? '附贈動作' : sk.isFreeAction ? '自由動作' : '主要動作';
+    return makeSlot({
+      icon: sk.icon || 'fa-wand-sparkles',
+      label: shortenHotbarLabel(sk.name),
+      cost: costBadge,
+      active: isAct,
+      disabled: !usable,
+      accent: isPendingFlurrySecond ? 'orange' : accent,
+      pulse: isPendingFlurrySecond,
+      onClick: () => selectActionMode(modeKey),
+      onDetail: () => openSkillDetailModal(unit.name, sk),
+      tooltipHtml: buildHotbarTooltipHtml({
+        title: sk.name,
+        subtitle: `${actText}${sk.spellLevel ? ` · ${sk.spellLevel}環` : sk.isCantrip ? ' · 戲法' : ''}`,
+        meta: formatSkillMetaChips(sk),
+        desc: sk.desc || ''
+      })
+    });
   };
 
-  /* 依類別拆分角色技能列表 */
-  const activeSkills = sortSkillsBySpellLevel(unit.skills || []).filter(sk => sk.type !== 'passive' && !sk.isReaction);
-  const classFeatureSkills = [];
-  const cantripSkills = [];
-  const level1Spells = [];
-  const level2Spells = [];
-  const level3Spells = [];
+  const usingHasteOnly = !unit.hasAction && Boolean(unit.hasHasteAction);
+  const isBeastCompanion = unit.summonType === 'beast_companion';
 
-  activeSkills.forEach(sk => {
-    if (sk.isCantrip && !sk.isKiSpell) {
-      cantripSkills.push(sk);
-    } else if (!sk.isKiSpell && !sk.isInvocationFeature && sk.spellLevel === 1) {
-      level1Spells.push(sk);
-    } else if (!sk.isKiSpell && !sk.isInvocationFeature && sk.spellLevel === 2) {
-      level2Spells.push(sk);
-    } else if (!sk.isKiSpell && !sk.isInvocationFeature && sk.spellLevel === 3) {
-      level3Spells.push(sk);
-    } else {
-      classFeatureSkills.push(sk);
-    }
-  });
+  /* --- 分頁 1：基礎與武器 --- */
+  tabsData.basic.push(makeSlot({
+    icon: 'fa-shoe-prints',
+    label: '移動',
+    cost: `${formatMove(unit.remainingMove)}格`,
+    active: battleState.selectedActionMode === 'move',
+    disabled: (unit.remainingMove || 0) < 1 || isMovementDisabled(unit),
+    accent: 'sky',
+    onClick: () => selectActionMode('move'),
+    tooltipHtml: buildHotbarTooltipHtml({
+      title: '移動 (Move)',
+      subtitle: `剩餘 ${formatMove(unit.remainingMove)} / ${formatMove(getEffectiveSpeed(unit))} 格`,
+      meta: ['1 格 = 5 呎', '困難地形 ×2'],
+      desc: '於六角格戰場移動；滑鼠懸停可預覽 GBA 路徑箭咀與借機攻擊警告。'
+    })
+  }));
 
-  /* =====================================================================
-     分區 2：職業能力與戰技 / 攻擊增益（含專長開關、超魔開關、後續回合專注/持續技能、結束專注）
-     ===================================================================== */
-  const classAbilityItems = [];
-
-  /* 專長攻擊增益切換開關：巨武器大師（重型近戰）與神射手（熟練遠程武器） */
-  const canToggleGwm = hasGreatWeaponMasterFeat(unit) &&
-    Boolean(unit.basicAttack?.heavyWeapon && !unit.basicAttack.isRangedWeapon);
-  if (canToggleGwm) {
-    const isOn = Boolean(unit.greatWeaponMasterMode);
-    const gwmToggleBtn = document.createElement('button');
-    gwmToggleBtn.type = 'button';
-    gwmToggleBtn.id = 'btn-toggle-gwm';
-    gwmToggleBtn.className = `col-span-2 px-3 py-2 rounded-xl border text-left text-xs transition flex items-center justify-between gap-2 ${
-      isOn
-        ? 'bg-amber-500/30 border-amber-300 text-white font-black ring-2 ring-amber-400/75 shadow-[0_0_12px_rgba(251,191,36,0.35)]'
-        : 'bg-slate-900/95 hover:bg-slate-800 border-amber-500/40 text-amber-200 font-bold'
-    }`;
-    gwmToggleBtn.innerHTML = `
-      <span class="min-w-0">
-        <span class="block"><i class="fa-solid fa-hammer mr-1.5 ${isOn ? 'text-amber-300' : 'text-amber-400/80'}"></i>巨武器大師（-5 命中 / +10 傷害）</span>
-        <span class="block text-[10px] font-normal ${isOn ? 'text-amber-100' : 'text-slate-400'}">重型近戰武器強力攻擊 · 重擊／擊殺自動解鎖附贈追擊</span>
-      </span>
-      <span class="px-2 py-0.5 rounded-lg text-[10px] font-black shrink-0 ${
-        isOn
-          ? 'bg-amber-400 text-slate-950'
-          : 'bg-slate-800 border border-slate-600 text-slate-300'
-      }">${isOn ? '✅ 已啟用' : '⬜ 未啟用'}</span>
-    `;
-    bindLongPress(
-      gwmToggleBtn,
-      () => toggleGreatWeaponMasterMode(),
-      () => openSkillDetailModal(unit.name, {
-        name: '巨武器大師 (Great Weapon Master)',
-        range: 0,
-        durationText: '自由切換 · 重型近戰武器',
-        desc: '【PHB p.167 專長】1. 使用熟練的重型（Heavy）近戰武器攻擊前，可自願承受攻擊檢定 -5 懲罰，命中時該次傷害 +10。2. 自己回合以近戰武器重擊或將敵人降至 0 HP 時，解鎖 1 次附贈動作近戰攻擊。'
+  if (unit.hp > 0 && !isIncapacitated(unit) && getUnitConditions(unit).some(c => c.id === 'prone')) {
+    const maxSpeed = getEffectiveSpeed(unit);
+    const standCost = Math.floor(maxSpeed / 2);
+    const canStand = !isMovementDisabled(unit) && maxSpeed > 0 && standCost > 0 && unit.remainingMove >= standCost;
+    tabsData.basic.push(makeSlot({
+      icon: 'fa-person-rays',
+      label: '站起身',
+      cost: `${standCost}格`,
+      disabled: !canStand,
+      accent: 'sky',
+      pulse: canStand,
+      onClick: () => selectActionMode('std_stand'),
+      tooltipHtml: buildHotbarTooltipHtml({
+        title: '站起身 (Stand Up)',
+        subtitle: `消耗 ${standCost} 格移動力`,
+        desc: '解除倒地狀態（PHB p.190：消耗一半最大移動速度）。'
       })
-    );
-    classAbilityItems.push(gwmToggleBtn);
+    }));
   }
 
-  const canToggleSharpshooter = hasSharpshooterFeat(unit) &&
-    Boolean(unit.basicAttack?.isRangedWeapon || unit.offhandAttack?.isRangedWeapon);
-  if (canToggleSharpshooter) {
-    const isOn = Boolean(unit.sharpshooterMode);
-    const ssToggleBtn = document.createElement('button');
-    ssToggleBtn.type = 'button';
-    ssToggleBtn.id = 'btn-toggle-sharpshooter';
-    ssToggleBtn.className = `col-span-2 px-3 py-2 rounded-xl border text-left text-xs transition flex items-center justify-between gap-2 ${
-      isOn
-        ? 'bg-emerald-500/30 border-emerald-300 text-white font-black ring-2 ring-emerald-400/75 shadow-[0_0_12px_rgba(52,211,153,0.35)]'
-        : 'bg-slate-900/95 hover:bg-slate-800 border-emerald-500/40 text-emerald-200 font-bold'
-    }`;
-    ssToggleBtn.innerHTML = `
-      <span class="min-w-0">
-        <span class="block"><i class="fa-solid fa-crosshairs mr-1.5 ${isOn ? 'text-emerald-300' : 'text-emerald-400/80'}"></i>神射手（-5 命中 / +10 傷害）</span>
-        <span class="block text-[10px] font-normal ${isOn ? 'text-emerald-100' : 'text-slate-400'}">常駐無視半／3/4 掩體且遠距無劣勢 · 點擊切換 -5/+10</span>
-      </span>
-      <span class="px-2 py-0.5 rounded-lg text-[10px] font-black shrink-0 ${
-        isOn
-          ? 'bg-emerald-400 text-slate-950'
-          : 'bg-slate-800 border border-slate-600 text-slate-300'
-      }">${isOn ? '✅ 已啟用' : '⬜ 未啟用'}</span>
-    `;
-    bindLongPress(
-      ssToggleBtn,
-      () => toggleSharpshooterMode(),
-      () => openSkillDetailModal(unit.name, {
-        name: '神射手 (Sharpshooter)',
-        range: 0,
-        durationText: '自由切換 · 熟練遠程武器',
-        desc: '【PHB p.170 專長】1. 遠程武器超過正常射程不承受劣勢。2. 遠程武器攻擊無視半掩體（+2 AC）與四分之三掩體（+5 AC）。3. 使用熟練遠程武器攻擊前，可切換承受攻擊檢定 -5 懲罰，命中時傷害 +10。'
+  const restrainedOrGrappled = unit.statuses.find(s => (s.restrained || s.grappled || s.rooted) && s.escapeDc);
+  if (restrainedOrGrappled && !isIncapacitated(unit)) {
+    tabsData.basic.push(makeSlot({
+      icon: 'fa-link-slash',
+      label: '掙脫束縛',
+      cost: '動',
+      disabled: !unit.hasAction,
+      accent: 'amber',
+      pulse: Boolean(unit.hasAction),
+      onClick: () => selectActionMode('std_escape'),
+      tooltipHtml: buildHotbarTooltipHtml({
+        title: `掙脫《${restrainedOrGrappled.name}》`,
+        subtitle: `主要動作 · DC ${restrainedOrGrappled.escapeDc}`,
+        desc: `進行力量檢定（DC ${restrainedOrGrappled.escapeDc}）以解除束縛／擒抱狀態。`
       })
-    );
-    classAbilityItems.push(ssToggleBtn);
+    }));
   }
 
-  if (unit.classId === 'sorcerer' && (unit.metamagicIds || []).length > 0) {
-    const metaBar = document.createElement('div');
-    metaBar.className = 'col-span-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-950/25 p-2';
-    const curSp = unit.resourcePool?.current ?? 0;
-    const maxSp = unit.resourcePool?.max ?? 0;
-    metaBar.innerHTML = `<span class="text-[10px] font-black text-rose-200 mr-1">✨超魔開關 (剩 ${curSp}/${maxSp} SP · 長按看詳情)：</span>`;
-    (unit.metamagicIds || []).forEach(metaId => {
-      const meta = SORCERER_METAMAGICS.find(m => m.metamagicId === metaId);
-      if (!meta) return;
-      const isEmpowered = metaId === 'empowered';
-      const isActive = !isEmpowered && unit.activeMetamagic === metaId;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `px-2 py-1 rounded-lg border text-[10px] font-bold transition ${
-        isEmpowered
-          ? 'bg-amber-950/45 text-amber-200 border-amber-400/50 hover:bg-amber-900/50'
-          : isActive
-            ? 'bg-rose-500 text-white border-rose-200 ring-1 ring-rose-300 shadow'
-            : 'bg-slate-900 text-rose-200 border-rose-500/35 hover:bg-rose-900/40'
-      }`;
-      const shortName = meta.name.replace(/^超魔：/, '');
-      btn.textContent = isEmpowered
-        ? `✨ ${shortName} (擲傷後觸發·1SP)`
-        : `${isActive ? '✅ ' : ''}${shortName}`;
-      bindLongPress(
-        btn,
-        () => toggleSorcererMetamagic(metaId),
-        () => openSkillDetailModal(unit.name, {
-          ...meta,
-          durationText: `消耗 ${meta.spCost || 1} 術法點 (SP)${isEmpowered ? ' · 擲出傷害骰後觸發' : ''}`
+  if (isBeastCompanion) {
+    tabsData.basic.push(makeSlot({
+      icon: 'fa-shield',
+      label: '閃避',
+      cost: '動',
+      disabled: !unit.hasAction,
+      accent: 'amber',
+      onClick: () => selectActionMode('std_dodge'),
+      tooltipHtml: buildHotbarTooltipHtml({
+        title: '閃避 (Dodge)',
+        subtitle: '主要動作',
+        desc: '野獸夥伴採守勢，敵人對其攻擊檢定承受劣勢。'
+      })
+    }));
+  } else {
+    if (unit.basicAttack) {
+      const usingExtra = !unit.hasAction && (unit.extraAttackPending || 0) > 0;
+      const usable = Boolean(unit.hasAction || unit.hasHasteAction || (unit.extraAttackPending || 0) > 0);
+      tabsData.basic.push(makeSlot({
+        icon: unit.basicAttack.isUnarmedStrike ? 'fa-hand-fist' : 'fa-khanda',
+        label: shortenHotbarLabel(unit.basicAttack.name),
+        cost: usingExtra ? `×${unit.extraAttackPending}` : usingHasteOnly ? '速' : '動',
+        active: battleState.selectedActionMode === 'basic',
+        disabled: !usable,
+        accent: 'rose',
+        onClick: () => selectActionMode('basic'),
+        onDetail: () => openSkillDetailModal(unit.name, unit.basicAttack),
+        tooltipHtml: buildHotbarTooltipHtml({
+          title: unit.basicAttack.name,
+          subtitle: usingExtra ? '額外攻擊' : usingHasteOnly ? '加速動作' : '主要動作',
+          meta: formatSkillMetaChips(unit.basicAttack),
+          desc: unit.basicAttack.desc || ''
         })
-      );
-      metaBar.appendChild(btn);
-    });
-    classAbilityItems.push(metaBar);
-  }
-
-  const sustainActions = getSustainableSpellActions(unit);
-  sustainActions.forEach(act => {
-    const isSelected = battleState.selectedActionMode === act.mode;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.disabled = !act.usable;
-    btn.className = `col-span-2 px-2.5 py-2 rounded-xl border text-left text-xs font-bold transition flex items-center justify-between gap-1 ${
-      !act.usable
-        ? 'bg-slate-950/60 border-slate-800 text-slate-600 cursor-not-allowed'
-        : isSelected
-          ? 'bg-cyan-500/30 border-cyan-300 text-white ring-1 ring-cyan-300'
-          : 'bg-cyan-950/35 hover:bg-cyan-900/45 border-cyan-400/60 text-cyan-100'
-    }`;
-    btn.innerHTML = `<span class="truncate">${act.label}</span><span class="text-[10px] px-1 rounded bg-slate-950/80 shrink-0">${act.actionTag}</span>`;
-    btn.addEventListener('click', () => selectActionMode(act.mode));
-    classAbilityItems.push(btn);
-  });
-
-  classFeatureSkills.forEach(sk => classAbilityItems.push(createSkillActionButton(sk, 'amber')));
-
-  if (unit.concentratingOn) {
-    const cancelConcentrationBtn = document.createElement('button');
-    cancelConcentrationBtn.type = 'button';
-    cancelConcentrationBtn.className = 'col-span-2 px-2.5 py-1.5 rounded-xl border border-cyan-400/40 bg-cyan-950/30 text-left text-[11px] font-bold text-cyan-200 hover:bg-cyan-900/50';
-    cancelConcentrationBtn.textContent = `⚡ 結束《${unit.concentratingOn.name}》專注`;
-    cancelConcentrationBtn.addEventListener('click', cancelCurrentConcentration);
-    classAbilityItems.push(cancelConcentrationBtn);
-  }
-
-  const classResourceParts = [];
-  if (unit.resourcePool) {
-    classResourceParts.push(`${unit.resourcePool.name} ${unit.resourcePool.current}/${unit.resourcePool.max}`);
-  }
-  if (unit.classId === 'paladin' && typeof unit.channelDivinityRemaining === 'number') {
-    classResourceParts.push(`引導神力 ${unit.channelDivinityRemaining}/1`);
-  }
-  if (unit.classId === 'sorcerer' && unit.subclassId === 'wild_magic') {
-    classResourceParts.push(`混沌之潮 ${unit.tidesOfChaosAvailable ? '就緒' : '待重置'}`);
-  }
-
-  appendCategorySection({
-    title: '職業能力與戰技 / 攻擊增益',
-    icon: 'fa-fire-flame-curved',
-    resourceText: classResourceParts.join(' · '),
-    accentClass: 'text-amber-300',
-    borderClass: 'border-amber-500/25',
-    items: classAbilityItems
-  });
-
-  /* =====================================================================
-     分區 3：戲法（Cantrips · 0 環）
-     ===================================================================== */
-  appendCategorySection({
-    title: '戲法（Cantrips · 0 環）',
-    icon: 'fa-star',
-    resourceText: `無限施放 · ${cantripSkills.length} 項`,
-    accentClass: 'text-sky-300',
-    borderClass: 'border-sky-500/25',
-    items: cantripSkills.map(sk => createSkillActionButton(sk, 'sky'))
-  });
-
-  /* 法術環階剩餘資源標籤輔助 */
-  const formatSpellTierBadge = (tier) => {
-    if (unit.classId === 'warlock') {
-      const slotSource = unit.maxSpellSlots || unit.spellSlots || {};
-      const pactLvl = [3, 2, 1].find(l => (slotSource[l] || 0) > 0) || tier;
-      const cur = unit.spellSlots?.[pactLvl] ?? 0;
-      const max = unit.maxSpellSlots?.[pactLvl] ?? Math.max(cur, 2);
-      return `契約法術位 剩 ${cur}/${max} (${pactLvl}環)`;
+      }));
     }
-    const cur = unit.spellSlots?.[tier] ?? 0;
-    const max = unit.maxSpellSlots?.[tier] ?? cur;
-    return `剩 ${cur}/${max}`;
-  };
 
-  /* =====================================================================
-     分區 4：1 環法術（1st-Level Spells）
-     ===================================================================== */
-  appendCategorySection({
-    title: '1 環法術（1st-Level Spells）',
-    icon: 'fa-wand-sparkles',
-    resourceText: formatSpellTierBadge(1),
-    accentClass: 'text-indigo-300',
-    borderClass: 'border-indigo-500/30',
-    items: level1Spells.map(sk => createSkillActionButton(sk, 'indigo'))
-  });
+    if (unit.unarmedAttack) {
+      const usingExtra = !unit.hasAction && (unit.extraAttackPending || 0) > 0;
+      const usable = Boolean(unit.hasAction || unit.hasHasteAction || (unit.extraAttackPending || 0) > 0);
+      tabsData.basic.push(makeSlot({
+        icon: 'fa-hand-fist',
+        label: '武術徒手',
+        cost: usingExtra ? `×${unit.extraAttackPending}` : '動',
+        active: battleState.selectedActionMode === 'monk_unarmed',
+        disabled: !usable,
+        accent: 'orange',
+        onClick: () => selectActionMode('monk_unarmed'),
+        onDetail: () => openSkillDetailModal(unit.name, unit.unarmedAttack),
+        tooltipHtml: buildHotbarTooltipHtml({
+          title: unit.unarmedAttack.name || '武術徒手打擊',
+          subtitle: '主要動作',
+          meta: formatSkillMetaChips(unit.unarmedAttack),
+          desc: unit.unarmedAttack.desc || ''
+        })
+      }));
+    }
 
-  /* =====================================================================
-     分區 5：2 環法術（2nd-Level Spells）
-     ===================================================================== */
-  appendCategorySection({
-    title: '2 環法術（2nd-Level Spells）',
-    icon: 'fa-wand-magic-sparkles',
-    resourceText: formatSpellTierBadge(2),
-    accentClass: 'text-purple-300',
-    borderClass: 'border-purple-500/30',
-    items: level2Spells.map(sk => createSkillActionButton(sk, 'purple'))
-  });
+    if (unit.thrownAttack) {
+      const usingExtra = !unit.hasAction && (unit.extraAttackPending || 0) > 0;
+      const usable = Boolean(unit.hasAction || unit.hasHasteAction || (unit.extraAttackPending || 0) > 0);
+      tabsData.basic.push(makeSlot({
+        icon: 'fa-bullseye',
+        label: shortenHotbarLabel(unit.thrownAttack.name),
+        cost: usingExtra ? `×${unit.extraAttackPending}` : '投',
+        active: battleState.selectedActionMode === 'thrown_attack',
+        disabled: !usable,
+        accent: 'amber',
+        onClick: () => selectActionMode('thrown_attack'),
+        onDetail: () => openSkillDetailModal(unit.name, unit.thrownAttack),
+        tooltipHtml: buildHotbarTooltipHtml({
+          title: unit.thrownAttack.name,
+          subtitle: '投擲武器攻擊',
+          meta: formatSkillMetaChips(unit.thrownAttack),
+          desc: unit.thrownAttack.desc || ''
+        })
+      }));
+    }
 
-  /* =====================================================================
-     分區 6：3 環法術（3rd-Level Spells）
-     ===================================================================== */
-  appendCategorySection({
-    title: '3 環法術（3rd-Level Spells）',
-    icon: 'fa-burst',
-    resourceText: formatSpellTierBadge(3),
-    accentClass: 'text-fuchsia-300',
-    borderClass: 'border-fuchsia-500/30',
-    items: level3Spells.map(sk => createSkillActionButton(sk, 'fuchsia'))
-  });
+    if (unit.mainHandLightAttackUsedThisTurn && unit.offhandAttackPending && unit.hasBonusAction && unit.offhandAttack) {
+      tabsData.basic.push(makeSlot({
+        icon: 'fa-khanda',
+        label: `副手:${shortenHotbarLabel(unit.offhandAttack.name)}`,
+        cost: '附',
+        active: battleState.selectedActionMode === 'offhand_attack',
+        accent: 'amber',
+        pulse: true,
+        onClick: () => selectActionMode('offhand_attack'),
+        tooltipHtml: buildHotbarTooltipHtml({
+          title: `副手攻擊：${unit.offhandAttack.name}`,
+          subtitle: '附贈動作',
+          meta: formatSkillMetaChips(unit.offhandAttack),
+          desc: '雙持輕型武器後可消耗附贈動作發動副手攻擊。'
+        })
+      }));
+    }
 
-  /* =====================================================================
-     分區 7：隨身道具與通用動作（魔法裝備主動技、藥水/捲軸、閃避/疾走/撤離）
-     ===================================================================== */
-  const itemAndStdItems = [];
-  const activeMagicItems = getActiveMagicItemActions(unit);
-  activeMagicItems.forEach(entry => {
-    const isSelected = battleState.selectedActionMode === entry.mode;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.disabled = !entry.usable;
-    btn.className = `col-span-2 px-2.5 py-2 rounded-xl border text-left text-xs font-bold transition flex items-center justify-between gap-1 ${
-      !entry.usable
-        ? 'bg-slate-950/60 border-slate-800 text-slate-600 cursor-not-allowed'
-        : isSelected
-          ? 'bg-amber-500/30 border-amber-300 text-white ring-1 ring-amber-300'
-          : 'bg-amber-950/30 hover:bg-amber-900/45 border-amber-400/55 text-amber-100'
-    }`;
-    btn.innerHTML = `<span class="truncate"><i class="fa-solid ${entry.icon} mr-1.5 text-amber-300"></i>${entry.label}</span><span class="text-[10px] px-1 rounded bg-slate-950/80 shrink-0">裝備</span>`;
-    btn.addEventListener('click', () => selectActionMode(entry.mode));
-    itemAndStdItems.push(btn);
-  });
+    if (unit.gwmBonusAttackAvailable && unit.hasBonusAction && unit.basicAttack) {
+      tabsData.basic.push(makeSlot({
+        icon: 'fa-hammer',
+        label: '巨武追擊',
+        cost: '附',
+        active: battleState.selectedActionMode === 'gwm_bonus_attack',
+        accent: 'amber',
+        pulse: true,
+        onClick: () => selectActionMode('gwm_bonus_attack'),
+        tooltipHtml: buildHotbarTooltipHtml({
+          title: '巨武器大師追擊',
+          subtitle: '附贈動作',
+          desc: '重擊或擊殺敵人後解鎖的額外附贈近戰攻擊！'
+        })
+      }));
+    }
 
-  const availableConsumables = unit.isSummon
-    ? []
-    : Object.values(CONSUMABLES).filter(item => (campaignState.consumables[item.id] || 0) > 0);
-  availableConsumables.forEach(item => {
-    const stock = campaignState.consumables[item.id] || 0;
-    const mode = `consumable:${item.id}`;
-    const usable = canUseCampaignConsumable(unit, item.id);
-    const isSelected = battleState.selectedActionMode === mode;
-    const consumableBtn = document.createElement('button');
-    consumableBtn.type = 'button';
-    consumableBtn.disabled = !usable;
-    consumableBtn.className = `px-2.5 py-2 rounded-xl border text-left text-xs transition flex items-center justify-between gap-1 ${
-      !usable
-        ? 'bg-slate-950/60 border-slate-800 text-slate-600'
-        : isSelected
-          ? 'bg-emerald-500/25 border-emerald-400 text-white font-bold ring-1 ring-emerald-400'
-          : 'bg-slate-900 hover:bg-slate-800 border-emerald-500/35 text-emerald-200'
-    }`;
-    const actionLabel = item.action === 'bonus' ? '附贈' : '主要';
-    consumableBtn.innerHTML = `
-      <span class="truncate"><i class="fa-solid ${item.icon} mr-1.5 text-emerald-300"></i>${item.name} ×${stock}</span>
-      <span class="text-[10px] px-1 rounded bg-slate-950/80 shrink-0">${actionLabel}</span>
-    `;
-    consumableBtn.addEventListener('click', () => useCampaignConsumable(item.id));
-    itemAndStdItems.push(consumableBtn);
-  });
+    if (unit.extraAttackPending) {
+      tabsData.basic.push(makeSlot({
+        icon: 'fa-swords',
+        label: `額外攻擊`,
+        cost: `×${unit.extraAttackPending}`,
+        active: battleState.selectedActionMode === 'extra_attack',
+        accent: 'amber',
+        pulse: true,
+        onClick: () => selectActionMode('extra_attack'),
+        tooltipHtml: buildHotbarTooltipHtml({
+          title: `額外攻擊（剩 ${unit.extraAttackPending} 次）`,
+          subtitle: '主要動作延伸',
+          desc: '點選敵軍執行剩餘攻擊次數，或先移動調整站位。'
+        })
+      }));
+      if (unit.classId === 'ranger' && unit.subclassId === 'beast_master') {
+        tabsData.basic.push(makeSlot({
+          icon: 'fa-paw',
+          label: '命令夥伴',
+          cost: '額',
+          active: battleState.selectedActionMode === 'skill:rn_command_companion',
+          accent: 'emerald',
+          onClick: () => selectActionMode('skill:rn_command_companion'),
+          tooltipHtml: buildHotbarTooltipHtml({
+            title: '命令野獸夥伴攻擊',
+            subtitle: '替代額外攻擊',
+            desc: '指揮馴獸師野獸夥伴對射程內敵人發動攻擊。'
+          })
+        }));
+      }
+    }
 
-  const existingSkillTypes = new Set((unit.skills || []).map(sk => sk.type));
-  const stdActions = [
-    { key: 'std_dodge', skillType: 'dodge', name: '閃避 (Dodge)', icon: 'fa-shield', durationText: '持續 1 輪', desc: '【標準主要動作 · 持續 1 輪】直到你下回合開始前，任何敵人對你的攻擊檢定皆承受「劣勢」。' },
-    { key: 'std_dash', skillType: 'dash', name: '疾走 (Dash)', icon: 'fa-person-running', durationText: '持續本回合', desc: '【標準主要動作 · 持續本回合】本回合獲得額外移動力（移動力翻倍）。' },
-    { key: 'std_disengage', skillType: 'disengage', name: '撤離 (Disengage)', icon: 'fa-door-open', durationText: '持續本回合', desc: '【標準主要動作 · 持續本回合】本回合你的移動不會觸發任何敵人的借機攻擊。' }
-  ].filter(sa => !(unit.isSummon && existingSkillTypes.has(sa.skillType)));
-  const adjacentSleepyAllies = getAdjacentSleepyAllies(unit);
-  if (adjacentSleepyAllies.length > 0 && !isIncapacitated(unit)) {
-    const names = adjacentSleepyAllies.map(a => a.name.split(' · ')[0]).join('、');
-    stdActions.unshift({
-      key: 'std_wake_ally',
-      name: `👋 搖醒隊友（${names}）`,
-      icon: 'fa-hand',
-      durationText: '主要動作 · 相鄰 1 格',
-      desc: '【PHB 標準動作】消耗主要動作搖醒相鄰 1 格內處於《睡眠術》或《催眠圖紋》狀態的隊友，立即解除其沉睡／催眠狀態。'
+    /* 拆分角色技能：職業能力 vs 戲法與法術 */
+    const activeSkills = sortSkillsBySpellLevel(unit.skills || []).filter(sk => sk.type !== 'passive' && !sk.isReaction);
+    const classFeatureSkills = [];
+    const spellSkills = [];
+
+    activeSkills.forEach(sk => {
+      if ((sk.isCantrip || sk.spellLevel >= 1) && !sk.isKiSpell && !sk.isInvocationFeature) {
+        spellSkills.push(sk);
+      } else {
+        classFeatureSkills.push(sk);
+      }
+    });
+
+    /* --- 分頁 2：職業能力 --- */
+    const sustainActions = getSustainableSpellActions(unit);
+    sustainActions.forEach(act => {
+      tabsData.class.push(makeSlot({
+        icon: 'fa-bolt',
+        label: shortenHotbarLabel(act.label),
+        cost: act.actionTag === '附贈' ? '附' : '動',
+        active: battleState.selectedActionMode === act.mode,
+        disabled: !act.usable,
+        accent: 'sky',
+        onClick: () => selectActionMode(act.mode),
+        tooltipHtml: buildHotbarTooltipHtml({
+          title: act.label,
+          subtitle: act.actionTag || '持續法術控制',
+          desc: '操控目前已啟動的持續／專注法術效果。'
+        })
+      }));
+    });
+
+    classFeatureSkills.forEach(sk => tabsData.class.push(makeSkillSlot(sk, 'amber')));
+
+    if (unit.concentratingOn) {
+      tabsData.class.push(makeSlot({
+        icon: 'fa-ban',
+        label: '結束專注',
+        cost: '由',
+        accent: 'sky',
+        onClick: cancelCurrentConcentration,
+        tooltipHtml: buildHotbarTooltipHtml({
+          title: `結束《${unit.concentratingOn.name}》專注`,
+          subtitle: '自由動作',
+          desc: '立即主動中止目前的專注法術與對應地形。'
+        })
+      }));
+    }
+
+    /* --- 分頁 3：戲法與法術 --- */
+    spellSkills.forEach(sk => {
+      const accent = sk.isCantrip ? 'sky' : sk.spellLevel === 1 ? 'indigo' : sk.spellLevel === 2 ? 'purple' : 'fuchsia';
+      tabsData.spells.push(makeSkillSlot(sk, accent));
+    });
+
+    /* --- 分頁 4：道具與通用 --- */
+    const activeMagicItems = getActiveMagicItemActions(unit);
+    activeMagicItems.forEach(entry => {
+      tabsData.items.push(makeSlot({
+        icon: entry.icon || 'fa-wand-sparkles',
+        label: shortenHotbarLabel(entry.label),
+        cost: '裝備',
+        active: battleState.selectedActionMode === entry.mode,
+        disabled: !entry.usable,
+        accent: 'amber',
+        onClick: () => selectActionMode(entry.mode),
+        tooltipHtml: buildHotbarTooltipHtml({
+          title: entry.label,
+          subtitle: '魔法裝備主動能力',
+          desc: entry.item?.description || '啟動已裝備魔法物品的主動效果。'
+        })
+      }));
+    });
+
+    const availableConsumables = unit.isSummon
+      ? []
+      : Object.values(CONSUMABLES).filter(item => (campaignState.consumables[item.id] || 0) > 0);
+    availableConsumables.forEach(item => {
+      const stock = campaignState.consumables[item.id] || 0;
+      const mode = `consumable:${item.id}`;
+      const usable = canUseCampaignConsumable(unit, item.id);
+      tabsData.items.push(makeSlot({
+        icon: item.icon || 'fa-flask',
+        label: shortenHotbarLabel(item.name),
+        cost: `×${stock}`,
+        active: battleState.selectedActionMode === mode,
+        disabled: !usable,
+        accent: 'emerald',
+        onClick: () => useCampaignConsumable(item.id),
+        tooltipHtml: buildHotbarTooltipHtml({
+          title: `${item.name}（庫存 ×${stock}）`,
+          subtitle: item.action === 'bonus' ? '附贈動作' : '主要動作',
+          desc: item.desc || item.description || '消耗品道具／法術捲軸。'
+        })
+      }));
+    });
+
+    const existingSkillTypes = new Set((unit.skills || []).map(sk => sk.type));
+    const stdActions = [
+      { key: 'std_dodge', skillType: 'dodge', name: '閃避', fullName: '閃避 (Dodge)', icon: 'fa-shield', desc: '直到下回合開始前，任何敵人對你的攻擊檢定承受劣勢。' },
+      { key: 'std_dash', skillType: 'dash', name: '疾走', fullName: '疾走 (Dash)', icon: 'fa-person-running', desc: '本回合獲得額外移動力（移動速度翻倍）。' },
+      { key: 'std_disengage', skillType: 'disengage', name: '撤離', fullName: '撤離 (Disengage)', icon: 'fa-door-open', desc: '本回合移動不會觸發任何敵人的借機攻擊。' }
+    ].filter(sa => !(unit.isSummon && existingSkillTypes.has(sa.skillType)));
+
+    const adjacentSleepyAllies = getAdjacentSleepyAllies(unit);
+    if (adjacentSleepyAllies.length > 0 && !isIncapacitated(unit)) {
+      const names = adjacentSleepyAllies.map(a => a.name.split(' · ')[0]).join('、');
+      stdActions.unshift({
+        key: 'std_wake_ally',
+        name: '搖醒隊友',
+        fullName: `搖醒隊友（${names}）`,
+        icon: 'fa-hand',
+        desc: '消耗主要動作搖醒相鄰 1 格內沉睡或受催眠的隊友。'
+      });
+    }
+
+    stdActions.forEach(sa => {
+      const supportsHaste = sa.key === 'std_dash' || sa.key === 'std_disengage';
+      const hasteUnlocked = supportsHaste && !unit.hasAction && Boolean(unit.hasHasteAction);
+      const disabled = !unit.hasAction && !hasteUnlocked;
+      tabsData.items.push(makeSlot({
+        icon: sa.icon,
+        label: sa.name,
+        cost: hasteUnlocked ? '速' : '動',
+        disabled,
+        accent: hasteUnlocked ? 'sky' : 'slate',
+        onClick: () => selectActionMode(sa.key),
+        onDetail: () => openSkillDetailModal('D&D 5e 通用動作', { name: sa.fullName, range: 0, durationText: '主要動作', desc: sa.desc }),
+        tooltipHtml: buildHotbarTooltipHtml({
+          title: sa.fullName,
+          subtitle: hasteUnlocked ? '加速額外動作' : '通用主要動作',
+          desc: sa.desc
+        })
+      }));
     });
   }
-  stdActions.forEach(sa => {
-    const saBtn = document.createElement('button');
-    saBtn.type = 'button';
-    const needsAction = sa.key !== 'std_stand';
-    const supportsHaste = sa.key === 'std_dash' || sa.key === 'std_disengage';
-    const hasteUnlocked = supportsHaste && !unit.hasAction && Boolean(unit.hasHasteAction);
-    const disabled = needsAction && !unit.hasAction && !hasteUnlocked;
-    if (disabled) saBtn.setAttribute('aria-disabled', 'true');
-    saBtn.className = `px-2.5 py-1.5 rounded-xl border text-left text-[11px] transition flex items-center justify-between gap-1 ${
-      disabled
-        ? 'bg-slate-950/60 border-slate-800 text-slate-600'
-        : hasteUnlocked
-          ? 'bg-cyan-950/45 hover:bg-cyan-900/55 border-cyan-400 text-cyan-100 font-bold ring-1 ring-cyan-400/50'
-          : 'bg-slate-900/90 hover:bg-slate-800 border-slate-700 text-slate-300'
-    }`;
-    saBtn.innerHTML = `<span class="truncate"><i class="fa-solid ${sa.icon} mr-1 ${hasteUnlocked ? 'text-cyan-300' : 'text-slate-400'}"></i>${formatResponsiveSkillLabel(sa.name)}</span><span class="text-[9px] ${hasteUnlocked ? 'text-cyan-300 font-black' : 'text-slate-500'} shrink-0">${hasteUnlocked ? '[加速額外動作]' : '通用'}</span>`;
-    bindLongPress(
-      saBtn,
-      () => selectActionMode(sa.key),
-      () => openSkillDetailModal('D&D 5e 通用規則', { name: sa.name, range: 0, durationText: sa.durationText, desc: sa.desc })
-    );
-    itemAndStdItems.push(saBtn);
+
+  /* 同步 4 分頁籤文字、數量與高亮 */
+  const tabLabels = {
+    basic: '基礎與武器',
+    class: '職業能力',
+    spells: '戲法與法術',
+    items: '道具與通用'
+  };
+  document.querySelectorAll('#hotbar-tabs [data-hotbar-tab]').forEach(tabBtn => {
+    const key = tabBtn.dataset.hotbarTab;
+    const count = tabsData[key]?.length || 0;
+    tabBtn.textContent = count > 0 ? `${tabLabels[key]}(${count})` : tabLabels[key];
+    const isSelected = key === activeHotbarTab;
+    tabBtn.classList.toggle('hotbar-tab-active', isSelected);
+    tabBtn.classList.toggle('opacity-50', count === 0 && !isSelected);
   });
 
-  const totalConsumableQty = availableConsumables.reduce((sum, item) => sum + (campaignState.consumables[item.id] || 0), 0);
-  const itemHeaderParts = [];
-  if (activeMagicItems.length > 0) itemHeaderParts.push(`魔裝 ${activeMagicItems.length} 項`);
-  if (totalConsumableQty > 0) itemHeaderParts.push(`消耗品 ${totalConsumableQty} 件`);
-  appendCategorySection({
-    title: '隨身道具與通用動作',
-    icon: 'fa-bag-shopping',
-    resourceText: itemHeaderParts.length ? itemHeaderParts.join(' · ') : '通用戰術',
-    accentClass: 'text-emerald-300',
-    borderClass: 'border-emerald-500/25',
-    items: itemAndStdItems
-  });
+  /* 快捷上下文列（專長切換、術士超魔開關、酸液飛濺確認、略過額外攻擊） */
+  if (contextBar) {
+    contextBar.innerHTML = '';
+    const ctxButtons = [];
+    if (battleState.multiSelectState?.mode === 'acid_splash') {
+      const acidBtn = document.createElement('button');
+      acidBtn.type = 'button';
+      acidBtn.className = 'px-2 py-0.5 bg-lime-600/35 hover:bg-lime-500/45 border border-lime-400 text-lime-100 text-[10px] font-black shrink-0';
+      acidBtn.textContent = '🧪 酸液直接施放';
+      acidBtn.onclick = () => confirmAcidSplashSingle();
+      ctxButtons.push(acidBtn);
+    }
+    if (unit.extraAttackPending) {
+      const skipBtn = document.createElement('button');
+      skipBtn.type = 'button';
+      skipBtn.className = 'px-2 py-0.5 bg-slate-900 hover:bg-slate-800 border border-slate-600 text-slate-300 text-[10px] font-bold shrink-0';
+      skipBtn.textContent = `略過額外攻擊×${unit.extraAttackPending}`;
+      skipBtn.onclick = skipExtraAttack;
+      ctxButtons.push(skipBtn);
+    }
+    if (hasGreatWeaponMasterFeat(unit) && Boolean(unit.basicAttack?.heavyWeapon && !unit.basicAttack.isRangedWeapon)) {
+      const isOn = Boolean(unit.greatWeaponMasterMode);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.id = 'btn-toggle-gwm';
+      b.className = `px-2 py-0.5 border text-[10px] font-black shrink-0 ${isOn ? 'bg-amber-400 text-slate-950 border-amber-200' : 'bg-slate-900 text-amber-200 border-amber-500/50'}`;
+      b.textContent = `⚔️巨武 ${isOn ? '開' : '關'}`;
+      b.title = '巨武器大師 (-5 命中 / +10 傷害)';
+      b.onclick = () => toggleGreatWeaponMasterMode();
+      ctxButtons.push(b);
+    }
+    if (hasSharpshooterFeat(unit) && Boolean(unit.basicAttack?.isRangedWeapon || unit.offhandAttack?.isRangedWeapon)) {
+      const isOn = Boolean(unit.sharpshooterMode);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.id = 'btn-toggle-sharpshooter';
+      b.className = `px-2 py-0.5 border text-[10px] font-black shrink-0 ${isOn ? 'bg-emerald-400 text-slate-950 border-emerald-200' : 'bg-slate-900 text-emerald-200 border-emerald-500/50'}`;
+      b.textContent = `🎯神射 ${isOn ? '開' : '關'}`;
+      b.title = '神射手 (-5 命中 / +10 傷害)';
+      b.onclick = () => toggleSharpshooterMode();
+      ctxButtons.push(b);
+    }
+    if (unit.classId === 'sorcerer' && (unit.metamagicIds || []).length > 0) {
+      (unit.metamagicIds || []).forEach(metaId => {
+        const meta = SORCERER_METAMAGICS.find(m => m.metamagicId === metaId);
+        if (!meta) return;
+        const isEmp = metaId === 'empowered';
+        const isOn = !isEmp && unit.activeMetamagic === metaId;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `px-1.5 py-0.5 border text-[10px] font-bold shrink-0 ${isOn ? 'bg-rose-500 text-white border-rose-200' : 'bg-slate-900 text-rose-200 border-rose-500/45'}`;
+        b.textContent = `${isOn ? '✓' : ''}${meta.name.replace(/^超魔：/, '').replace(/\s*\(.*\)/, '')}`;
+        b.title = `${meta.name} (${meta.spCost || 1} SP)`;
+        b.onclick = () => toggleSorcererMetamagic(metaId);
+        ctxButtons.push(b);
+      });
+    }
+    if (ctxButtons.length > 0) {
+      ctxButtons.forEach(el => contextBar.appendChild(el));
+    } else {
+      contextBar.innerHTML = '<span class="font-mono-retro text-[9px] text-slate-400 hidden xl:inline shrink-0">[Tab] 切頁 · [1-9] 施放 · 右鍵詳情</span>';
+    }
+  }
 
-  commitBtnGrid();
+  /* 渲染目前分頁的復古方形技能格（1–9 熱鍵標記 ＋ 向上浮動 Tooltip） */
+  const currentSlots = tabsData[activeHotbarTab] || [];
+  if (btnGrid) {
+    const frag = document.createDocumentFragment();
+    if (currentSlots.length === 0) {
+      const emptyEl = document.createElement('div');
+      emptyEl.className = 'w-full h-full flex items-center justify-center text-xs text-slate-500 border border-dashed border-slate-700/80 bg-slate-950/40';
+      emptyEl.textContent = '此分頁目前無可用技能（按 Tab 切換其他分頁）';
+      frag.appendChild(emptyEl);
+    } else {
+      currentSlots.forEach((slot, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.hotbarIndex = String(idx + 1);
+        if (slot.disabled) btn.setAttribute('aria-disabled', 'true');
+        const accentCls = `hotbar-accent-${slot.accent || 'amber'}`;
+        btn.className = `hotbar-slot ${accentCls} ${slot.active ? 'hotbar-slot-active' : ''} ${slot.disabled ? 'hotbar-slot-disabled' : ''} ${slot.pulse ? 'animate-pulse' : ''}`.trim();
+        const hotkeyHtml = idx < 9 ? `<span class="hotbar-key">${idx + 1}</span>` : '';
+        const costHtml = slot.cost ? `<span class="hotbar-cost">${slot.cost}</span>` : '';
+        btn.innerHTML = `
+          ${hotkeyHtml}
+          ${costHtml}
+          <i class="fa-solid ${slot.icon} hotbar-icon"></i>
+          <span class="hotbar-label">${slot.label}</span>
+        `;
+        if (slot.onDetail) {
+          bindLongPress(btn, () => slot.onClick?.(), () => slot.onDetail());
+          btn.addEventListener('contextmenu', e => {
+            e.preventDefault();
+            slot.onDetail();
+          });
+        } else {
+          btn.addEventListener('click', () => slot.onClick?.());
+        }
+        if (slot.tooltipHtml) {
+          btn.addEventListener('mouseenter', () => showHotbarTooltip(slot.tooltipHtml));
+          btn.addEventListener('mouseleave', hideHotbarTooltip);
+          btn.addEventListener('focus', () => showHotbarTooltip(slot.tooltipHtml));
+          btn.addEventListener('blur', hideHotbarTooltip);
+        }
+        frag.appendChild(btn);
+      });
+    }
+    btnGrid.replaceChildren(frag);
+  }
+
+  /* 底部右側：悔棋與結束回合按鈕狀態 */
   const canUndo = hasUndoableAction() && !battleState.isAnimating && !awaitingRoll;
-  document.getElementById('undo-move-label').textContent = '悔棋（可還原未擲骰行動）';
-  undoBtn.disabled = !canUndo;
+  const undoLabel = document.getElementById('undo-move-label');
+  if (undoLabel) undoLabel.textContent = '悔棋(Z)';
+  if (undoBtn) undoBtn.disabled = !canUndo;
 
-  const hasAnyBonus = (unit.skills || []).some(sk => sk.isBonusAction && canUseSkill(unit, sk)) ||
-    sustainActions.some(a => a.usable) ||
-    Boolean(unit.gwmBonusAttackAvailable && unit.hasBonusAction);
-  const hasOffhandAttack = unit.mainHandLightAttackUsedThisTurn && unit.offhandAttackPending && unit.hasBonusAction;
-  const hasUsableMagicItem = activeMagicItems.some(a => a.usable);
-  const allActionsSpent = !unit.hasAction && !unit.hasHasteAction && !hasAnyBonus && !hasOffhandAttack && !unit.extraAttackPending && !hasUsableMagicItem;
+  const sustainActionsCheck = isBeastCompanion ? [] : getSustainableSpellActions(unit);
+  const activeMagicItemsCheck = isBeastCompanion ? [] : getActiveMagicItemActions(unit);
+  const hasAnyBonus = !isBeastCompanion && (
+    (unit.skills || []).some(sk => sk.isBonusAction && canUseSkill(unit, sk)) ||
+    sustainActionsCheck.some(a => a.usable) ||
+    Boolean(unit.gwmBonusAttackAvailable && unit.hasBonusAction)
+  );
+  const hasOffhandAttack = !isBeastCompanion && unit.mainHandLightAttackUsedThisTurn && unit.offhandAttackPending && unit.hasBonusAction;
+  const hasUsableMagicItem = activeMagicItemsCheck.some(a => a.usable);
+  const hasPendingMultiTarget = Boolean(battleState.multiSelectState?.isTwinnedSecondTarget) || (unit.flurryAttacksPending || 0) > 0;
+  const allActionsSpent = !unit.hasAction && !unit.hasHasteAction && !hasAnyBonus && !hasOffhandAttack && !unit.extraAttackPending && !hasUsableMagicItem && !hasPendingMultiTarget;
   const isEndArmed = battleState.endTurnConfirmArmedUid === unit.uid && battleState.endTurnConfirmArmedUntil > Date.now();
 
-  if (isEndArmed) {
-    endLabel.textContent = '⚠️ 尚有動作，再按一次結束';
-    endBtn.className = 'w-full lg:w-auto px-5 py-3 rounded-xl bg-gradient-to-r from-rose-500 to-amber-500 hover:from-rose-400 hover:to-amber-400 text-slate-950 text-xs sm:text-sm font-black shadow-lg ring-2 ring-rose-300 animate-pulse flex items-center justify-center gap-2 transition active:scale-95 whitespace-nowrap';
-    if (stepStatus) stepStatus.textContent = '防誤觸提醒：再次點擊「結束本回合」將直接跳過剩餘動作';
-  } else if (allActionsSpent) {
-    endLabel.textContent = '結束本回合（行動已完成）';
-    endBtn.className = 'w-full lg:w-auto px-5 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 text-xs sm:text-sm font-black shadow-lg ring-2 ring-amber-300 flex items-center justify-center gap-2 transition active:scale-95 whitespace-nowrap';
-    if (stepStatus) {
-      stepStatus.textContent = unit.hasBonusAction
-        ? '本回合已無可用技能（附贈動作受 5e 法術規則限制或無可用附贈技能），請手動結束回合'
-        : '主要、加速與附贈動作已用完，請手動結束回合';
+  if (endBtn && endLabel) {
+    if (isEndArmed) {
+      endLabel.textContent = '再按確認結束';
+      endBtn.className = 'flex-1 retro-end-turn-btn retro-end-turn-warn px-3 py-2 font-black text-xs xl:text-sm flex items-center justify-center gap-1.5 transition active:scale-95 whitespace-nowrap animate-pulse';
+    } else if (allActionsSpent) {
+      endLabel.textContent = '結束回合';
+      endBtn.className = 'flex-1 retro-end-turn-btn retro-end-turn-ready px-3 py-2 font-black text-xs xl:text-sm flex items-center justify-center gap-1.5 transition active:scale-95 whitespace-nowrap';
+    } else {
+      endLabel.textContent = '結束回合';
+      endBtn.className = 'flex-1 retro-end-turn-btn px-3 py-2 font-black text-xs xl:text-sm flex items-center justify-center gap-1.5 transition active:scale-95 whitespace-nowrap';
     }
-  } else {
-    endLabel.textContent = '結束本回合';
-    endBtn.className = 'w-full lg:w-auto px-5 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/45 text-amber-200 text-xs sm:text-sm font-bold shadow flex items-center justify-center gap-2 transition active:scale-95 whitespace-nowrap';
-    if (stepStatus) stepStatus.textContent = unit.hasHasteAction && !unit.hasAction
-      ? '⚡ 尚有 [加速額外動作] 可執行武器攻擊、疾走或撤離'
-      : '長按技能可查 5e 範圍與輪數 · 快捷鍵 1-9 / M / Z / E / Space';
-  }
-  endBtn.classList.toggle('opacity-40', awaitingRoll);
-  endBtn.classList.toggle('cursor-not-allowed', awaitingRoll);
-
-  /* 同步頂部自動結算按鈕與手機版精簡快捷動作列 */
-  const autoBtn = document.getElementById('btn-auto-resolve-toggle');
-  if (autoBtn) {
-    const autoOn = Boolean(battleState.autoResolveSimpleRolls);
-    autoBtn.innerHTML = `<i class="fa-solid fa-bolt mr-1 ${autoOn ? 'text-amber-300' : ''}"></i>自動結算：${autoOn ? '開' : '關'}`;
-    autoBtn.className = autoOn
-      ? 'px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400 text-amber-200 text-xs font-black shrink-0 transition whitespace-nowrap'
-      : 'px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-bold shrink-0 transition whitespace-nowrap';
-  }
-  const mqMove = document.getElementById('mq-move');
-  const mqMoveLabel = document.getElementById('mq-move-label');
-  const mqBasic = document.getElementById('mq-basic');
-  const mqUndo = document.getElementById('mq-undo');
-  const mqEnd = document.getElementById('mq-end');
-  const mqEndLabel = document.getElementById('mq-end-label');
-  if (mqMove && mqMoveLabel) {
-    const canMoveNow = isPlayer && unit.remainingMove >= 1 && !isMovementDisabled(unit) && !awaitingRoll;
-    mqMove.disabled = !canMoveNow;
-    mqMoveLabel.textContent = `移動(${formatMove(unit.remainingMove)})`;
-    mqMove.classList.toggle('ring-2', battleState.selectedActionMode === 'move');
-    mqMove.classList.toggle('ring-sky-400', battleState.selectedActionMode === 'move');
-  }
-  if (mqBasic) {
-    const canBasicNow = isPlayer && Boolean(unit.basicAttack) && (unit.hasAction || unit.hasHasteAction || (unit.extraAttackPending || 0) > 0) && !awaitingRoll;
-    mqBasic.disabled = !canBasicNow;
-    mqBasic.classList.toggle('ring-2', battleState.selectedActionMode === 'basic');
-    mqBasic.classList.toggle('ring-rose-400', battleState.selectedActionMode === 'basic');
-  }
-  if (mqUndo) mqUndo.disabled = !canUndo;
-  if (mqEnd && mqEndLabel) {
-    mqEnd.disabled = !isPlayer || awaitingRoll;
-    mqEndLabel.textContent = isEndArmed ? '確認結束' : (allActionsSpent ? '完成回合' : '結束');
-    mqEnd.className = isEndArmed
-      ? 'px-1.5 py-2 rounded-xl bg-rose-500 text-slate-950 text-[11px] font-black flex flex-col items-center justify-center gap-0.5 active:scale-95 transition animate-pulse'
-      : allActionsSpent
-        ? 'px-1.5 py-2 rounded-xl bg-amber-500 text-slate-950 text-[11px] font-black flex flex-col items-center justify-center gap-0.5 active:scale-95 transition'
-        : 'px-1.5 py-2 rounded-xl bg-slate-800 border border-amber-500/50 text-amber-200 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 active:scale-95 transition disabled:opacity-40';
+    endBtn.classList.toggle('opacity-40', awaitingRoll);
+    endBtn.classList.toggle('cursor-not-allowed', awaitingRoll);
   }
   renderD20ResolutionPanel(popD20Die);
 }
@@ -1744,18 +1717,108 @@ export function initGameUI() {
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       const tag = event.target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || event.target?.isContentEditable) return;
-      if (!battleState.active) return;
+
+      const key = event.key;
+
+      /* ESC 鍵：全域系統優先序（先關子彈窗 -> 取消技能／預覽 -> 開關 ESC 系統暫停選單） */
+      if (key === 'Escape') {
+        event.preventDefault();
+        const closeableModals = [
+          { id: 'prep-spell-picker-modal', close: () => closePrepSpellPickerModal() },
+          { id: 'prep-difficulty-vault-modal', close: () => closePrepDifficultyVaultModal() },
+          { id: 'skill-detail-modal', close: () => closeSkillDetailModal() },
+          { id: 'rules-modal', close: () => toggleRulesModal(false) },
+          { id: 'class-compendium-modal', close: () => toggleClassCompendiumModal(false) },
+          { id: 'system-settings-modal', close: () => toggleSystemSettingsModal(false) }
+        ];
+        for (const m of closeableModals) {
+          const el = document.getElementById(m.id);
+          if (el && !el.classList.contains('hidden')) {
+            m.close();
+            return;
+          }
+        }
+        const cbModal = document.getElementById('character-builder-modal');
+        if (cbModal && !cbModal.classList.contains('hidden')) {
+          cbModal.classList.add('hidden');
+          return;
+        }
+        if (isPauseMenuOpen()) {
+          togglePauseMenu(false);
+          return;
+        }
+        if (battleState.active) {
+          if (battleState.lockedAoeTarget) {
+            cancelLockedAoePreview();
+            return;
+          }
+          if (battleState.lockedMoveTarget) {
+            cancelLockedMovePreview();
+            return;
+          }
+          if (battleState.multiSelectState) {
+            cancelPendingMultiSelect();
+            return;
+          }
+          const curr = getCurrentUnit();
+          if (curr?.faction === 'player' && !battleState.pendingRollResolution && !battleState.isAnimating &&
+            battleState.selectedActionMode && battleState.selectedActionMode !== 'move') {
+            selectActionMode('move');
+            return;
+          }
+        }
+        const titleEl = document.getElementById('screen-title');
+        const onTitle = titleEl && !titleEl.classList.contains('hidden');
+        if (!onTitle) {
+          togglePauseMenu(true);
+        }
+        return;
+      }
+
+      /* 小隊編組畫面（Hero Dossier）：← / → 快速切換冒險者分頁 */
+      const prepEl = document.getElementById('screen-prep');
+      if (prepEl && !prepEl.classList.contains('hidden') && !isPauseMenuOpen()) {
+        const prepModalOpen = [
+          'prep-spell-picker-modal', 'prep-difficulty-vault-modal', 'character-builder-modal',
+          'rules-modal', 'skill-detail-modal', 'class-compendium-modal', 'system-settings-modal'
+        ].some(id => {
+          const el = document.getElementById(id);
+          return el && !el.classList.contains('hidden');
+        });
+        if (!prepModalOpen && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+          event.preventDefault();
+          stepPrepSlot(key === 'ArrowRight' ? 1 : -1);
+          return;
+        }
+      }
+
+      if (!battleState.active || isPauseMenuOpen()) return;
+
       const hasOpenModal = [
         'rules-modal', 'skill-detail-modal', 'class-compendium-modal',
         'character-builder-modal', 'campaign-camp-modal', 'campaign-inventory-modal',
-        'campaign-shop-modal', 'level-up-modal'
+        'campaign-shop-modal', 'level-up-modal', 'system-settings-modal', 'result-modal'
       ].some(id => {
         const el = document.getElementById(id);
         return el && !el.classList.contains('hidden');
       });
       if (hasOpenModal) return;
 
-      const key = event.key;
+      /* L：展開／收摺戰鬥日誌 */
+      if (key === 'l' || key === 'L') {
+        event.preventDefault();
+        toggleCombatLogExpand();
+        return;
+      }
+
+      /* Tab：切換 Hotbar 技能分頁 */
+      if (key === 'Tab') {
+        event.preventDefault();
+        cycleHotbarTab();
+        return;
+      }
+
+      /* R：旋轉範圍法術方向 */
       if (key === 'r' || key === 'R') {
         const curr = getCurrentUnit();
         const sk = curr?.faction === 'player' ? getSelectedAoeSkill(curr) : null;
@@ -1770,7 +1833,8 @@ export function initGameUI() {
         return;
       }
 
-      if (key === ' ' || key === 'Enter') {
+      /* Enter：確認待處理擲骰或鎖定預覽 */
+      if (key === 'Enter') {
         if (battleState.pendingRollResolution) {
           const confirmBtn = document.querySelector('#d20-confirm-row button');
           if (confirmBtn) {
@@ -1792,16 +1856,15 @@ export function initGameUI() {
         return;
       }
 
-      if (key === 'Escape') {
-        if (battleState.lockedAoeTarget) {
-          event.preventDefault();
-          cancelLockedAoePreview();
+      /* Space：結束當前角色回合（有反應彈窗、敵軍回合、動畫中或鎖定預覽時鎖定防止誤觸） */
+      if (key === ' ') {
+        event.preventDefault();
+        if (battleState.pendingRollResolution || battleState.isAnimating || battleState.lockedAoeTarget || battleState.lockedMoveTarget) {
           return;
         }
-        if (battleState.lockedMoveTarget) {
-          event.preventDefault();
-          cancelLockedMovePreview();
-          return;
+        const curr = getCurrentUnit();
+        if (curr && curr.faction === 'player') {
+          requestEndCurrentUnitTurn();
         }
         return;
       }
@@ -1810,11 +1873,13 @@ export function initGameUI() {
       const curr = getCurrentUnit();
       if (!curr || curr.faction !== 'player') return;
 
+      /* E：兼容舊結束回合熱鍵 */
       if (key === 'e' || key === 'E') {
         event.preventDefault();
         requestEndCurrentUnitTurn();
         return;
       }
+      /* Z：悔棋 */
       if (key === 'z' || key === 'Z') {
         if (hasUndoableAction()) {
           event.preventDefault();
@@ -1822,18 +1887,18 @@ export function initGameUI() {
         }
         return;
       }
+      /* M：快速切回移動 */
       if (key === 'm' || key === 'M') {
         event.preventDefault();
         selectActionMode('move');
         return;
       }
+      /* 1–9：快速選取底部 Hotbar 對應位置的技能／攻擊 */
       if (/^[1-9]$/.test(key)) {
-        const idx = Number(key) - 1;
-        const candidates = Array.from(document.querySelectorAll('#action-buttons-grid button'))
-          .filter(btn => !btn.disabled && btn.getAttribute('aria-disabled') !== 'true');
-        if (candidates[idx]) {
+        const slotBtn = document.querySelector(`#action-buttons-grid button[data-hotbar-index="${key}"]`);
+        if (slotBtn && !slotBtn.disabled && slotBtn.getAttribute('aria-disabled') !== 'true') {
           event.preventDefault();
-          candidates[idx].click();
+          slotBtn.click();
         }
       }
     });

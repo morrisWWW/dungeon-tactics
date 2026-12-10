@@ -16,6 +16,7 @@ export const HERO_TEMPLATES = [
     featName: '警覺 (Alert)',
     raceFeatures: ['額外專長：《警覺》（先攻 +5、免疫突襲、隱形敵人無優勢）'],
     roleTag: '重甲前衛 / 勇士：19–20 重擊',
+    portraitConfig: { skinColor: '#d89d6a', hairStyle: 'short', hairColor: '#6e4326', facialDetail: 'stubble', accentColor: '#2563eb', showHeadgear: true },
     icon: 'fa-shield-halved',
     tokenBg: 'from-amber-600 to-amber-800 border-amber-300',
     hitDie: 10,
@@ -54,6 +55,7 @@ export const HERO_TEMPLATES = [
       '高等精靈戲法（智力施法）：《冷凍射線》'
     ],
     roleTag: '4 大保留學派 / 奧術回想與魔寵',
+    portraitConfig: { skinColor: '#f4cba3', hairStyle: 'long', hairColor: '#dce5f2', facialDetail: 'none', accentColor: '#2563eb', showHeadgear: true },
     icon: 'fa-hat-wizard',
     tokenBg: 'from-purple-600 to-indigo-900 border-purple-300',
     hitDie: 6,
@@ -97,6 +99,7 @@ export const HERO_TEMPLATES = [
       '矮人堅韌（每級最大 HP +1）'
     ],
     roleTag: '重甲神術 / 5 大神聖領域',
+    portraitConfig: { skinColor: '#d89d6a', hairStyle: 'braids', hairColor: '#b83c2b', facialDetail: 'long_beard', accentColor: '#d97706', showHeadgear: true },
     icon: 'fa-sun',
     tokenBg: 'from-emerald-600 to-teal-900 border-emerald-300',
     hitDie: 8,
@@ -137,6 +140,7 @@ export const HERO_TEMPLATES = [
       '勇敢（對抗恐懼豁免優勢）'
     ],
     roleTag: '靈巧機動 / 2d6 偷襲（Lv.5 升 3d6）',
+    portraitConfig: { skinColor: '#d89d6a', hairStyle: 'short', hairColor: '#222634', facialDetail: 'none', accentColor: '#2a3040', showHeadgear: true },
     icon: 'fa-mask',
     tokenBg: 'from-sky-600 to-slate-900 border-sky-300',
     hitDie: 8,
@@ -177,6 +181,7 @@ export const HERO_TEMPLATES = [
       '兇猛攻擊（近戰武器重擊額外 +1 武器傷害骰）'
     ],
     roleTag: '無甲防禦 / 狂暴與原初道途',
+    portraitConfig: { skinColor: '#6e8f60', hairStyle: 'spiky', hairColor: '#222634', facialDetail: 'warpaint', accentColor: '#c53030', showHeadgear: false },
     hitDie: 12,
     savingThrows: ['str', 'con'],
     dangerSense: true,
@@ -216,6 +221,7 @@ export const HERO_TEMPLATES = [
       '煉獄遺澤（每長休免費反應施放 1 次 2 環《地獄叱喝》3d10 火焰傷）'
     ],
     roleTag: '短休契約法術 / 魔能祈喚與進階魔寵',
+    portraitConfig: { skinColor: '#b53a42', hairStyle: 'long', hairColor: '#222634', facialDetail: 'none', accentColor: '#7e22ce', showHeadgear: false },
     icon: 'fa-eye',
     tokenBg: 'from-fuchsia-700 to-purple-950 border-fuchsia-300',
     hitDie: 8,
@@ -257,6 +263,7 @@ export const HERO_TEMPLATES = [
       '精類血統（抗魅惑優勢＋免疫魔法睡眠）'
     ],
     roleTag: '激勵控場 / 語出驚人與休憩之歌',
+    portraitConfig: { skinColor: '#f4cba3', hairStyle: 'ponytail', hairColor: '#b83c2b', facialDetail: 'none', accentColor: '#c53030', showHeadgear: true },
     icon: 'fa-music',
     tokenBg: 'from-pink-600 to-rose-900 border-pink-300',
     hitDie: 8,
@@ -297,6 +304,7 @@ export const HERO_TEMPLATES = [
       '精類血統（抗魅惑優勢＋免疫魔法睡眠）'
     ],
     roleTag: '獵人之掠 / 馴獸師 8 種野獸夥伴',
+    portraitConfig: { skinColor: '#ab7043', hairStyle: 'ponytail', hairColor: '#e5b94c', facialDetail: 'scar', accentColor: '#15803d', showHeadgear: false },
     icon: 'fa-compass',
     tokenBg: 'from-lime-600 to-green-950 border-lime-300',
     hitDie: 10,
@@ -335,6 +343,7 @@ export const HERO_TEMPLATES = [
       '精類血統（抗魅惑優勢＋免疫魔法睡眠）'
     ],
     roleTag: '14 種野獸變身 / 自然控場',
+    portraitConfig: { skinColor: '#f4cba3', hairStyle: 'long', hairColor: '#2b8258', facialDetail: 'warpaint', accentColor: '#15803d', showHeadgear: true },
     icon: 'fa-leaf',
     tokenBg: 'from-teal-600 to-emerald-950 border-teal-300',
     hitDie: 8,
@@ -374,6 +383,7 @@ export const HERO_TEMPLATES = [
       '勇敢（對抗恐懼豁免優勢）'
     ],
     roleTag: '35呎無甲極速 / 真氣武術',
+    portraitConfig: { skinColor: '#d89d6a', hairStyle: 'spiky', hairColor: '#222634', facialDetail: 'none', accentColor: '#d97706', showHeadgear: true },
     icon: 'fa-yin-yang',
     tokenBg: 'from-orange-500 to-amber-900 border-orange-300',
     hitDie: 8,
@@ -412,6 +422,7 @@ export const HERO_TEMPLATES = [
       '龍息噴吐（15 呎錐形 2d6 火焰傷 · 敏捷豁免 DC 12，每場／短休 1 次）'
     ],
     roleTag: '聖療 / 至聖斬與 3 大神聖誓言',
+    portraitConfig: { skinColor: '#d9a438', hairStyle: 'long', hairColor: '#e5b94c', facialDetail: 'none', accentColor: '#d97706', showHeadgear: false },
     icon: 'fa-cross',
     tokenBg: 'from-yellow-500 to-amber-800 border-yellow-200',
     hitDie: 10,
@@ -454,6 +465,7 @@ export const HERO_TEMPLATES = [
       '煉獄遺澤（每長休免費反應施放 1 次 2 環《地獄叱喝》3d10 火焰傷）'
     ],
     roleTag: '魔力泉源 / 7 種超魔與狂野浪湧',
+    portraitConfig: { skinColor: '#715d8f', hairStyle: 'long', hairColor: '#dce5f2', facialDetail: 'none', accentColor: '#c53030', showHeadgear: false },
     icon: 'fa-dragon',
     tokenBg: 'from-rose-600 to-orange-950 border-rose-300',
     hitDie: 6,

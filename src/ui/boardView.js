@@ -13,7 +13,7 @@ import {
   triggerZoneEffectsOnUnit
 } from '../core/combat.js';
 import { sleep } from '../core/dice.js';
-import { getEffectiveMaxHp, getUnitConditions } from '../core/conditions.js';
+import { getEffectiveMaxHp, getUnitConditions, isIncapacitated } from '../core/conditions.js';
 import {
   CUBE_DIRECTIONS,
   canMakeFiveFootMeleeAttack,
@@ -34,11 +34,13 @@ import {
   isRotatableAoeShape,
   offsetToCube
 } from '../core/geometry.js';
-import { battleState, getCurrentUnit, getObstacleOccupiedTiles, getOccupyingUnitAt, getPillarAt, getUnitAt, getUnitOccupiedTiles } from '../core/state.js';
+import { battleState, getCurrentUnit, getFootprintTiles, getObstacleOccupiedTiles, getOccupyingUnitAt, getPillarAt, getUnitAt, getUnitOccupiedTiles } from '../core/state.js';
 import { BOARD_COLS, BOARD_ROWS } from '../data/constants.js';
 import { CONSUMABLES } from '../data/items.js';
 import { playSfx } from './audio.js';
 import { addCombatLog, renderAllBattleUI, renderD20ResolutionPanel, showToast, updateInspector } from './hudView.js';
+import { buildPixelSpriteImgHtml, resolveObstacleSpriteId, resolveUnitSpriteId } from './pixelSprites.js';
+import { ensureVfxOverlay, getTileCenter, syncCanvasSize } from './vfxEngine.js';
 
 const ATTACK_SKILL_TYPES = new Set([
   'attack', 'attack_save', 'auto_hit', 'save_dmg', 'save_status', 'aoe_save', 'aoe_attack',
@@ -51,55 +53,87 @@ const ATTACK_SKILL_TYPES = new Set([
 const ZONE_VISUALS = {
   moonbeam: ['zone-moonbeam', 'fa-moon', 'text-sky-200'],
   entangle: ['zone-entangle', 'fa-seedling', 'text-emerald-300'],
-  web: ['zone-entangle', 'fa-spider', 'text-slate-200'],
+  web: ['zone-web', 'fa-spider', 'text-slate-200'],
   spike_growth: ['zone-entangle', 'fa-seedling', 'text-lime-300'],
   darkness: ['zone-darkness', 'fa-moon', 'text-violet-200'],
   hunger_of_hadar: ['zone-darkness', 'fa-circle-dot', 'text-purple-200'],
   silence: ['zone-darkness', 'fa-volume-xmark', 'text-slate-200'],
   fog_cloud: ['zone-fog-cloud', 'fa-cloud', 'text-slate-200'],
-  stinking_cloud: ['zone-entangle', 'fa-smog', 'text-lime-200'],
+  stinking_cloud: ['zone-stinking-cloud', 'fa-smog', 'text-lime-200'],
   cloud_daggers: ['zone-cloud-daggers', 'fa-dagger', 'text-rose-200'],
   flaming_sphere: ['zone-flaming-sphere', 'fa-fire', 'text-orange-200'],
-  spirit_guardians: ['zone-moonbeam', 'fa-bahai', 'text-amber-200']
+  spirit_guardians: ['zone-spirit-guardians', 'fa-bahai', 'text-amber-200']
 };
 
 let savedBoardHintBeforeHover = null;
+let boardUserZoomFactor = 1;
+let boardViewportBound = false;
 
 export function isTouchOrNarrowViewport() {
   if (typeof window === 'undefined') return false;
   return Boolean(window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 1024);
 }
 
-export function toggleBoardZoom() {
-  battleState.boardZoomed = !battleState.boardZoomed;
-  playSfx('click');
-  syncBoardZoomUI(true);
+/** 自動等比例縮放 14×12 棋盤，確保在 1440×900、1280×800 與任何桌面視窗完美置中且無外部捲軸 */
+export function fitBattleBoardToViewport() {
+  if (typeof document === 'undefined') return;
+  const viewport = document.getElementById('battle-board-viewport');
+  const stage = document.getElementById('battle-board-stage');
+  const board = document.getElementById('battle-board');
+  if (!viewport || !stage || !board) return;
+
+  const cs = window.getComputedStyle(viewport);
+  const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+  const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+  const vpW = viewport.clientWidth - padX;
+  const vpH = viewport.clientHeight - padY;
+  const natW = stage.offsetWidth || 760;
+  const natH = board.offsetHeight || 560;
+  if (vpW <= 0 || vpH <= 0 || natW <= 0 || natH <= 0) return;
+
+  // 依可視內容區淨高寬等比例縮放，確保 14×12 整張六角棋盤含外框 100% 完整可見不裁切
+  const availW = Math.max(360, vpW - 12);
+  const availH = Math.max(260, vpH - 12);
+  const baseFit = Math.min(availW / natW, availH / natH, 1.32);
+  const finalScale = Math.max(0.55, Math.min(1.5, baseFit * boardUserZoomFactor));
+  stage.style.transform = `scale(${finalScale.toFixed(4)})`;
+  stage.style.transformOrigin = 'center center';
+  syncCanvasSize();
 }
 
-export function syncBoardZoomUI(centerOnActive = false) {
-  const board = document.getElementById('battle-board');
-  const scrollWrap = document.getElementById('battle-board-scroll');
-  const btn = document.getElementById('btn-toggle-board-zoom');
-  const zoomed = Boolean(battleState.boardZoomed);
-  if (board) {
-    board.classList.toggle('hex-board-zoomed', zoomed);
+export function resetBoardView() {
+  boardUserZoomFactor = 1;
+  playSfx('click');
+  fitBattleBoardToViewport();
+}
+
+export function initBattleViewportControls() {
+  if (boardViewportBound || typeof window === 'undefined') return;
+  boardViewportBound = true;
+  const viewport = document.getElementById('battle-board-viewport');
+  if (viewport) {
+    viewport.addEventListener('wheel', event => {
+      if (!battleState.active) return;
+      event.preventDefault();
+      const step = event.deltaY < 0 ? 0.08 : -0.08;
+      boardUserZoomFactor = Math.max(0.75, Math.min(1.4, Math.round((boardUserZoomFactor + step) * 100) / 100));
+      fitBattleBoardToViewport();
+    }, { passive: false });
   }
-  if (btn) {
-    btn.innerHTML = zoomed
-      ? '<i class="fa-solid fa-magnifying-glass-minus mr-1"></i>還原 1×'
-      : '<i class="fa-solid fa-magnifying-glass-plus mr-1"></i>放大 1.5×';
-    btn.classList.toggle('bg-amber-500/25', zoomed);
-    btn.classList.toggle('border-amber-400', zoomed);
-    btn.classList.toggle('text-amber-200', zoomed);
-  }
-  if (centerOnActive && zoomed && scrollWrap) {
-    const curr = getCurrentUnit();
-    const tile = curr ? document.getElementById(`tile-${curr.x}-${curr.y}`) : null;
-    if (tile) {
-      const targetLeft = tile.offsetLeft - (scrollWrap.clientWidth - tile.clientWidth) / 2;
-      scrollWrap.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
-    }
-  }
+  window.addEventListener('resize', () => {
+    if (battleState.active) fitBattleBoardToViewport();
+  });
+}
+
+export function toggleBoardZoom() {
+  boardUserZoomFactor = boardUserZoomFactor > 1.05 ? 1 : 1.25;
+  battleState.boardZoomed = boardUserZoomFactor > 1.05;
+  playSfx('click');
+  fitBattleBoardToViewport();
+}
+
+export function syncBoardZoomUI() {
+  fitBattleBoardToViewport();
 }
 
 export function cancelLockedMovePreview() {
@@ -273,6 +307,7 @@ export async function confirmLockedAoeCast() {
 }
 
 function getAttackRangeTiles(unit) {
+  const empty = { normalTiles: new Set(), longRangeTiles: new Set() };
   const mode = battleState.selectedActionMode;
   let originUnit = unit;
   let attack;
@@ -292,52 +327,66 @@ function getAttackRangeTiles(unit) {
           : unit.basicAttack;
   } else if (mode?.startsWith('skill:')) {
     attack = unit.skills.find(skill => `skill:${skill.id}` === mode);
-    if (!attack || !ATTACK_SKILL_TYPES.has(attack.type)) return new Set();
+    if (!attack || !ATTACK_SKILL_TYPES.has(attack.type)) return empty;
     if (attack.type === 'command_companion') {
       const companion = battleState.units.find(u =>
         u.isSummon && u.summonType === 'beast_companion' && u.summonerUid === unit.uid && !u.isDead && u.hp > 0
       );
-      if (!companion || !companion.basicAttack) return new Set();
+      if (!companion || !companion.basicAttack) return empty;
       originUnit = companion;
       attack = companion.basicAttack;
     }
   } else if (mode?.startsWith('consumable:')) {
     attack = CONSUMABLES[mode.slice('consumable:'.length)];
-    if (!attack || attack.kind !== 'scroll') return new Set();
+    if (!attack || attack.kind !== 'scroll') return empty;
   } else if (mode?.startsWith('magicitem:')) {
     const activeItem = getActiveMagicItemActions(unit).find(a => a.mode === mode)?.item;
-    if (!activeItem?.activeAbility || activeItem.activeAbility.aoeShape) return new Set();
+    if (!activeItem?.activeAbility || activeItem.activeAbility.aoeShape) return empty;
     attack = activeItem.activeAbility;
   } else {
-    return new Set();
+    return empty;
   }
   if (!attack || attack.aoeShape ||
-    ['aoe_save', 'aoe_buff', 'aoe_attack'].includes(attack.type)) return new Set();
+    ['aoe_save', 'aoe_buff', 'aoe_attack'].includes(attack.type)) return empty;
 
   const fireSnakeExtra = (attack.isUnarmedStrike || ['mk_martial_arts', 'mk_flurry'].includes(attack.id)) &&
     originUnit.statuses?.some(status => status.fireSnakeReach)
     ? 2
     : 0;
-  const range = ((attack.isSpell || attack.spellLevel || attack.isCantrip)
+  const isSpellLike = Boolean(attack.isSpell || attack.spellLevel || attack.isCantrip);
+  const range = (isSpellLike
     ? getEffectiveSpellRange(originUnit, attack)
     : (attack.range ?? 1)) + fireSnakeExtra;
+  const isRangedOrThrown = !isSpellLike && Boolean(attack.isRangedWeapon || attack.isThrownAttack || attack.thrown);
+  const hasSharpshooter = Boolean(originUnit.sharpshooter || originUnit.ignoreCoverFeat);
+  const normalRangeCap = isRangedOrThrown && attack.normalRangeTiles && attack.normalRangeTiles < range &&
+    !(attack.isRangedWeapon && !attack.isThrownAttack && hasSharpshooter)
+    ? attack.normalRangeTiles
+    : null;
   const effectiveAttack = range !== (attack.range ?? 1) ? { ...attack, range } : attack;
   const ignoresLineOfSight = range <= 1 || attack.ignoreCover ||
     attack.type === 'aoe_attack' ||
     ['cone15', 'cone30', 'cube15_self', 'line30', 'line60', 'line100'].includes(attack.aoeShape);
-  const tiles = new Set();
+  const normalTiles = new Set();
+  const longRangeTiles = new Set();
   for (let x = 0; x < BOARD_COLS; x++) {
     for (let y = 0; y < BOARD_ROWS; y++) {
-      if (getPointToUnitDistance(x, y, originUnit) === 0) continue;
-      if (getPointToUnitDistance(x, y, originUnit) > range) continue;
+      const distToPoint = getPointToUnitDistance(x, y, originUnit);
+      if (distToPoint === 0) continue;
+      if (distToPoint > range) continue;
       const target = getUnitAt(x, y);
       if (target && !canMakeFiveFootMeleeAttack(originUnit, target, effectiveAttack)) continue;
       if (!target && !canMakeFiveFootMeleeAttack(originUnit, null, effectiveAttack)) continue;
       if (!ignoresLineOfSight && !(target ? hasLineOfSightBetweenUnits(originUnit, target) : hasLineOfSight(originUnit.x, originUnit.y, x, y))) continue;
-      tiles.add(`${x},${y}`);
+      const checkDist = target ? getUnitDistance(originUnit, target) : distToPoint;
+      if (normalRangeCap !== null && checkDist > normalRangeCap) {
+        longRangeTiles.add(`${x},${y}`);
+      } else {
+        normalTiles.add(`${x},${y}`);
+      }
     }
   }
-  return tiles;
+  return { normalTiles, longRangeTiles };
 }
 
 async function executeConfirmedMoveToTile(unit, x, y) {
@@ -575,9 +624,11 @@ export function renderBoard() {
   const selectedAoeSkill = currUnit?.faction === 'player'
     ? getSelectedAoeSkill(currUnit)
     : null;
-  const attackRangeTiles = currUnit?.faction === 'player' && !selectedAoeSkill
+  const attackRangeInfo = currUnit?.faction === 'player' && !selectedAoeSkill
     ? getAttackRangeTiles(currUnit)
-    : new Set();
+    : { normalTiles: new Set(), longRangeTiles: new Set() };
+  const attackRangeTiles = attackRangeInfo.normalTiles;
+  const longRangeAttackTiles = attackRangeInfo.longRangeTiles;
 
   const reachableSet = new Set(battleState.reachableTiles.map(t => `${t.x},${t.y}`));
   const validTargetSet = new Set(battleState.validTargetTiles.map(t => `${t.x},${t.y}`));
@@ -633,6 +684,8 @@ export function renderBoard() {
       }
       if (attackRangeTiles.has(key)) {
         tile.classList.add('tile-attack-range');
+      } else if (longRangeAttackTiles.has(key)) {
+        tile.classList.add('tile-attack-range-long');
       }
       if (validTargetSet.has(key)) {
         if (selectedAoeSkill) {
@@ -644,6 +697,8 @@ export function renderBoard() {
             battleState.selectedActionMode === 'skill:flaming_sphere';
           if (isFriendlyPlacement || (occupant && occupant.faction === 'player')) {
             tile.classList.add('tile-heal');
+          } else if (longRangeAttackTiles.has(key)) {
+            tile.classList.add('tile-attack-long');
           } else {
             tile.classList.add('tile-attack');
           }
@@ -661,15 +716,15 @@ export function renderBoard() {
 
       const pillar = obstacleMap.get(key) || getPillarAt(x, y);
       if (pillar) {
+        const obsSpriteId = resolveObstacleSpriteId(pillar);
         if (pillar.isConjuredObstacle) {
           hexShape.title = `微型召喚障礙物（${pillar.conjuredByName || '法師'} · 提供半掩體 +2 AC）`;
-          content.innerHTML = `<div class="w-[62%] aspect-square rounded-md bg-gradient-to-br from-sky-700/90 to-indigo-900/95 border border-sky-300/75 flex items-center justify-center text-sky-200 shadow-[0_0_8px_rgba(56,189,248,0.45)]"><i class="fa-solid fa-cube text-[9px] sm:text-xs"></i></div>`;
+          content.innerHTML = `<div class="pixel-obstacle-box w-[72%] aspect-square bg-gradient-to-br from-sky-800/85 to-indigo-950/90 border border-sky-300/75 flex items-center justify-center shadow-[0_0_8px_rgba(56,189,248,0.45)] pointer-events-none">${buildPixelSpriteImgHtml(obsSpriteId, '召喚障礙物', 'w-[88%] h-[88%]')}</div>`;
         } else {
           const obSize = pillar.size || 'medium';
           const isMulti = obSize === 'large' || obSize === 'huge';
           const isAnchor = pillar.x === x && pillar.y === y;
           const obName = pillar.name || '戰術石柱';
-          const obIcon = pillar.icon || 'fa-monument';
           const obSizeLabel = obSize === 'huge' ? '巨型 7 格' : obSize === 'large' ? '大型 3 格' : '中型 1 格';
           tile.classList.add('tile-obstacle-base');
           if (isMulti) tile.classList.add('tile-obstacle-multi');
@@ -677,21 +732,21 @@ export function renderBoard() {
             tile.classList.add(`tile-obstacle-${pillar.theme}`);
           }
           const themeColors = {
-            altar: 'from-amber-800/95 to-stone-950 border-amber-400/75 text-amber-200',
-            obsidian: 'from-violet-900/95 to-slate-950 border-violet-400/70 text-violet-200',
-            brazier: 'from-orange-800/95 to-stone-950 border-orange-400/75 text-orange-200',
-            crystal: 'from-cyan-800/95 to-slate-950 border-cyan-300/75 text-cyan-200',
-            crag: 'from-stone-600/95 to-stone-900 border-stone-400/65 text-stone-200',
-            ruin: 'from-slate-600 to-slate-800 border-amber-500/45 text-slate-200'
+            altar: 'from-amber-900/90 to-stone-950 border-amber-400/75',
+            obsidian: 'from-violet-950/90 to-slate-950 border-violet-400/70',
+            brazier: 'from-orange-950/90 to-stone-950 border-orange-400/75',
+            crystal: 'from-cyan-950/90 to-slate-950 border-cyan-300/75',
+            crag: 'from-stone-700/90 to-stone-950 border-stone-400/65',
+            ruin: 'from-slate-700/90 to-slate-900 border-amber-500/45'
           };
           const boxTone = themeColors[pillar.theme] || themeColors.ruin;
           hexShape.title = `${obName}（${obSizeLabel} · 阻擋移動與視線 / 提供全掩體）`;
           if (isAnchor) {
-            const boxScale = obSize === 'huge' ? 'w-[88%] scale-115 z-20' : obSize === 'large' ? 'w-[78%] scale-105 z-20' : 'w-[62%]';
-            const iconScale = obSize === 'huge' ? 'text-xs sm:text-sm' : obSize === 'large' ? 'text-[11px] sm:text-xs' : 'text-[9px] sm:text-xs';
-            content.innerHTML = `<div class="${boxScale} aspect-square rounded-md bg-gradient-to-br ${boxTone} border flex items-center justify-center shadow-inner relative pointer-events-none"><i class="fa-solid ${obIcon} ${iconScale}"></i></div>`;
+            const boxScale = obSize === 'huge' ? 'w-[92%] scale-115 z-20' : obSize === 'large' ? 'w-[84%] scale-105 z-20' : 'w-[74%]';
+            const brazierGlow = pillar.theme === 'brazier' ? 'pixel-brazier-flicker' : '';
+            content.innerHTML = `<div class="pixel-obstacle-box ${boxScale} aspect-square bg-gradient-to-br ${boxTone} border flex items-center justify-center shadow-inner relative pointer-events-none">${buildPixelSpriteImgHtml(obsSpriteId, obName, `w-[92%] h-[92%] ${brazierGlow}`)}</div>`;
           } else {
-            content.innerHTML = `<div class="w-[50%] aspect-square rounded-md bg-gradient-to-br ${boxTone} border opacity-75 flex items-center justify-center pointer-events-none"><i class="fa-solid ${obIcon} text-[7px] sm:text-[9px] opacity-80"></i></div>`;
+            content.innerHTML = `<div class="pixel-obstacle-box w-[58%] aspect-square bg-gradient-to-br ${boxTone} border opacity-80 flex items-center justify-center pointer-events-none">${buildPixelSpriteImgHtml(obsSpriteId, obName, 'w-[86%] h-[86%] opacity-85')}</div>`;
           }
         }
       } else {
@@ -700,29 +755,27 @@ export function renderBoard() {
           const unit = anchorUnit;
           const isTurn = currUnit && currUnit.uid === unit.uid;
           const isDowned = unit.faction === 'player' && unit.hp <= 0;
+          const isIncap = isDowned || isIncapacitated(unit);
+          const unitIdx = battleState.units.indexOf(unit);
+          const hasActedThisRound = !isTurn && unitIdx >= 0 && unitIdx < battleState.turnIndex;
+          const spentCurrentTurn = isTurn && !unit.hasAction && !unit.hasBonusAction && !unit.hasHasteAction && !(unit.extraAttackPending > 0) && (unit.remainingMove || 0) <= 0;
+          const isIdleStopped = isIncap || hasActedThisRound || spentCurrentTurn;
           const conditions = getUnitConditions(unit);
           const hpPct = Math.max(0, Math.min(100, Math.round((unit.hp / getEffectiveMaxHp(unit)) * 100)));
-          const tokenBg = unit.faction === 'player'
-            ? (unit.tokenBg || 'from-sky-600 to-blue-900 border-sky-300')
-            : (unit.isBoss ? 'from-rose-700 to-red-950 border-amber-300' : 'from-rose-600 to-rose-900 border-rose-300');
           const isLevitating = unit.statuses.some(status => status.id === 'levitate');
           const statusAura = isTurn
-            ? (unit.faction === 'player'
-              ? 'ring-2 ring-amber-300 scale-105 shadow-[0_0_14px_rgba(251,191,36,0.95)] border-2 border-sky-200'
-              : 'ring-2 ring-amber-300 scale-105')
+            ? 'pixel-token-active'
             : isLevitating
               ? 'ring-2 ring-sky-300 shadow-[0_0_10px_rgba(125,211,252,0.8)]'
-              : (getUnitStatusAuraClass(unit) || (unit.faction === 'player'
-                ? 'ring-2 ring-sky-300/80 shadow-[0_0_10px_rgba(251,191,36,0.5)] border-2 border-amber-300/90'
-                : ''));
-          const playerHaloRing = unit.faction === 'player' && !isTurn
-            ? 'border-2 border-amber-300/90 shadow-[0_0_8px_rgba(56,189,248,0.55)]'
-            : '';
+              : getUnitStatusAuraClass(unit);
+          const factionBaseClass = unit.faction === 'player'
+            ? 'pixel-token-ally'
+            : (unit.isBoss ? 'pixel-token-boss' : 'pixel-token-enemy');
           const isInvisible = unit.statuses.some(status => status.id === 'invisibility');
           const isEthereal = unit.statuses.some(status => status.ethereal);
           const statusCount = unit.statuses.length;
           const statusBadgeHtml = statusCount > 0
-            ? `<span class="absolute -top-1 -right-1 px-1 rounded-full bg-slate-950 border border-amber-300 text-[7px] sm:text-[8px] font-black text-amber-200 leading-tight">${statusCount}</span>`
+            ? `<span class="absolute -top-1 -right-1 z-20 px-1 rounded bg-slate-950 border border-amber-300 text-[7px] sm:text-[8px] font-black text-amber-200 leading-tight">${statusCount}</span>`
             : '';
           const conditionIcons = conditions.slice(0, 3).map(condition =>
             `<span class="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-slate-950/95 border ${condition.color} flex items-center justify-center" title="${condition.name}${condition.level ? ` ${condition.level} 級` : ''}"><i class="fa-solid ${condition.icon} text-[5px] sm:text-[6px]"></i></span>`
@@ -740,32 +793,53 @@ export function renderBoard() {
             : 0;
           const isAcidFirstTarget = battleState.multiSelectState?.mode === 'acid_splash' &&
             battleState.multiSelectState.firstTargetUid === unit.uid;
+          const isTwinnedFirstTarget = Boolean(battleState.multiSelectState?.isTwinnedSecondTarget) &&
+            battleState.multiSelectState.firstTargetUid === unit.uid;
+          const isTwinnedValidSecond = Boolean(battleState.multiSelectState?.isTwinnedSecondTarget) &&
+            validTargetSet.has(key) && battleState.multiSelectState.firstTargetUid !== unit.uid;
+          const isFlurrySecondTarget = (battleState.multiSelectState?.mode === 'monk_flurry_second' ||
+            (battleState.selectedActionMode === 'skill:mk_flurry' && (currUnit?.flurryAttacksPending || 0) > 0)) &&
+            validTargetSet.has(key);
+          const isLongRangeTarget = validTargetSet.has(key) && longRangeAttackTiles.has(key);
           const multiTargetBadge = missileCount > 0
             ? `<span class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 z-30 px-1 rounded bg-fuchsia-600 border border-fuchsia-200 text-[7px] sm:text-[8px] font-black text-white whitespace-nowrap shadow">✨×${missileCount}</span>`
             : isAcidFirstTarget
               ? '<span class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 z-30 px-1 rounded bg-lime-600 border border-lime-200 text-[7px] sm:text-[8px] font-black text-white whitespace-nowrap shadow">🧪目標1</span>'
-              : '';
+              : isTwinnedFirstTarget
+                ? '<span class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 z-30 px-1 rounded bg-rose-700 border border-rose-200 text-[7px] sm:text-[8px] font-black text-white whitespace-nowrap shadow">✨已選1</span>'
+                : isTwinnedValidSecond
+                  ? '<span class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 z-30 px-1 rounded bg-fuchsia-600 border border-amber-200 text-[7px] sm:text-[8px] font-black text-white whitespace-nowrap shadow animate-pulse">🎯選第2</span>'
+                  : isFlurrySecondTarget
+                    ? '<span class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 z-30 px-1 rounded bg-orange-600 border border-amber-200 text-[7px] sm:text-[8px] font-black text-white whitespace-nowrap shadow animate-pulse">👊第2拳</span>'
+                    : isLongRangeTarget
+                      ? '<span class="long-range-warn-badge">⚠️長距劣勢</span>'
+                      : '';
 
           const sizeTokenScale = unit.size === 'huge'
-            ? 'w-[94%] scale-125 z-20'
+            ? 'w-[104%] scale-125 z-20'
             : unit.size === 'large'
-              ? 'w-[86%] scale-110 z-20'
-              : 'w-[70%]';
-          const iconSizeClass = unit.size === 'huge'
-            ? 'text-sm sm:text-base md:text-lg'
-            : unit.size === 'large'
-              ? 'text-xs sm:text-sm md:text-base'
-              : 'text-[10px] sm:text-xs md:text-sm';
+              ? 'w-[94%] scale-110 z-20'
+              : 'w-[84%]';
+          const spriteId = resolveUnitSpriteId(unit);
+          const animClass = isIdleStopped
+            ? (isIncap ? 'pixel-sprite-incap' : 'pixel-sprite-acted')
+            : (isTurn ? 'pixel-sprite-bounce-active' : 'pixel-sprite-bounce');
+          const hpBarColor = hpPct <= 25
+            ? 'pixel-hp-low'
+            : hpPct <= 55
+              ? 'pixel-hp-mid'
+              : (unit.faction === 'player' ? 'pixel-hp-ally' : 'pixel-hp-enemy');
 
           content.innerHTML = `${zoneIconsHtml}
-            <div class="${sizeTokenScale} aspect-square rounded-lg bg-gradient-to-br ${tokenBg} border ${playerHaloRing} ${isEthereal ? 'ring-2 ring-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.85)]' : statusAura} ${isDowned ? 'opacity-65 rotate-12' : isEthereal ? 'opacity-45' : isInvisible ? 'opacity-35' : ''} ${isLevitating ? '-translate-y-1.5' : ''} flex flex-col items-center justify-center text-white shadow relative pointer-events-none">
-              ${conditions.length ? `<span class="absolute -top-1 -left-1 flex gap-px">${conditionIcons}${extraConditions}</span>` : ''}
+            <div class="pixel-unit-token ${sizeTokenScale} ${factionBaseClass} ${isEthereal ? 'ring-2 ring-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.85)]' : statusAura} ${isDowned ? 'opacity-65 rotate-12' : isEthereal ? 'opacity-45' : isInvisible ? 'opacity-40' : ''} ${isLevitating ? '-translate-y-1.5' : ''}">
+              <span class="pixel-unit-base-ring ${unit.faction === 'player' ? 'pixel-base-ally' : (unit.isBoss ? 'pixel-base-boss' : 'pixel-base-enemy')}" aria-hidden="true"></span>
+              ${conditions.length ? `<span class="absolute -top-1 -left-1 z-20 flex gap-px">${conditionIcons}${extraConditions}</span>` : ''}
               ${statusBadgeHtml}
               ${multiTargetBadge}
-              ${isEthereal ? '<span class="absolute -top-2 left-1/2 -translate-x-1/2 rounded bg-cyan-950 border border-cyan-400/60 px-1 text-[6px] sm:text-[7px] font-bold text-cyan-200 whitespace-nowrap">🌌以太</span>' : isLevitating ? '<span class="absolute -top-2 left-1/2 -translate-x-1/2 rounded bg-sky-950 px-1 text-[6px] sm:text-[7px] font-bold text-sky-200 whitespace-nowrap">↑10呎</span>' : ''}
-              <i class="fa-solid ${unit.icon} ${iconSizeClass} leading-none"></i>
-              <div class="w-[82%] h-1 bg-black/70 rounded-full overflow-hidden mt-0.5">
-                <div class="h-full ${unit.faction === 'player' ? 'bg-emerald-400' : 'bg-rose-400'}" style="width:${hpPct}%"></div>
+              ${isEthereal ? '<span class="absolute -top-2 left-1/2 -translate-x-1/2 z-20 rounded bg-cyan-950 border border-cyan-400/60 px-1 text-[6px] sm:text-[7px] font-bold text-cyan-200 whitespace-nowrap">🌌以太</span>' : isLevitating ? '<span class="absolute -top-2 left-1/2 -translate-x-1/2 z-20 rounded bg-sky-950 px-1 text-[6px] sm:text-[7px] font-bold text-sky-200 whitespace-nowrap">↑10呎</span>' : ''}
+              ${buildPixelSpriteImgHtml(spriteId, unit.name, `pixel-unit-sprite ${animClass}`)}
+              <div class="pixel-hp-track">
+                <div class="pixel-hp-fill ${hpBarColor}" style="width:${hpPct}%"></div>
               </div>
             </div>
           `;
@@ -810,6 +884,7 @@ export function renderBoard() {
   }
 
   board.replaceChildren(boardFragment);
+  ensureVfxOverlay();
 
   board.onmouseleave = () => {
     battleState.hoverTile = null;
@@ -820,7 +895,100 @@ export function renderBoard() {
   updateAoeHoverPreview();
 }
 
+function clearMovePathArrowOverlay() {
+  const svg = document.getElementById('board-path-overlay');
+  if (svg) svg.innerHTML = '';
+}
+
+/** 繪製 GBA 經典亮藍像素折線移動箭咀（借機危險段自動切換紅閃警示箭咀） */
+function renderGbaMovePathArrows(path = [], triggerSteps = []) {
+  const svg = document.getElementById('board-path-overlay');
+  const board = document.getElementById('battle-board');
+  if (!svg || !board || !Array.isArray(path) || path.length < 2) {
+    clearMovePathArrowOverlay();
+    return;
+  }
+  const w = Math.max(1, Math.round(board.offsetWidth || board.getBoundingClientRect().width));
+  const h = Math.max(1, Math.round(board.offsetHeight || board.getBoundingClientRect().height));
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+
+  const points = path.map(pt => getTileCenter(pt.x, pt.y));
+  if (points.some(p => !p)) {
+    clearMovePathArrowOverlay();
+    return;
+  }
+
+  const dangerSegSet = new Set(
+    (triggerSteps || []).map(step => `${step.from.x},${step.from.y}->${step.to.x},${step.to.y}`)
+  );
+
+  const parts = [];
+  // 起點小方塊錨點
+  const p0 = points[0];
+  parts.push(
+    `<rect x="${Math.round(p0.cx - 4)}" y="${Math.round(p0.cy - 4)}" width="8" height="8" fill="#0c4a6e" stroke="#e0f2fe" stroke-width="1.5" shape-rendering="crispEdges" />`
+  );
+
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    const segKey = `${path[i - 1].x},${path[i - 1].y}->${path[i].x},${path[i].y}`;
+    const isDanger = dangerSegSet.has(segKey);
+    const isLast = i === points.length - 1;
+
+    const dx = b.cx - a.cx;
+    const dy = b.cy - a.cy;
+    const dist = Math.hypot(dx, dy) || 1;
+    const ux = dx / dist;
+    const uy = dy / dist;
+    // 終點保留箭頭尖端空間
+    const endX = isLast ? b.cx - ux * 8 : b.cx;
+    const endY = isLast ? b.cy - uy * 8 : b.cy;
+
+    const borderColor = isDanger ? '#450a0a' : '#082f49';
+    const fillColor = isDanger ? '#ef4444' : '#38bdf8';
+    const highlightColor = isDanger ? '#fecaca' : '#e0f2fe';
+    const segClass = isDanger ? 'gba-arrow-danger' : 'gba-arrow-safe';
+
+    parts.push(
+      `<g class="${segClass}">` +
+      `<line x1="${a.cx.toFixed(1)}" y1="${a.cy.toFixed(1)}" x2="${endX.toFixed(1)}" y2="${endY.toFixed(1)}" stroke="${borderColor}" stroke-width="9" stroke-linecap="square" />` +
+      `<line x1="${a.cx.toFixed(1)}" y1="${a.cy.toFixed(1)}" x2="${endX.toFixed(1)}" y2="${endY.toFixed(1)}" stroke="${fillColor}" stroke-width="5.5" stroke-linecap="square" />` +
+      `<line x1="${a.cx.toFixed(1)}" y1="${a.cy.toFixed(1)}" x2="${endX.toFixed(1)}" y2="${endY.toFixed(1)}" stroke="${highlightColor}" stroke-width="2" stroke-dasharray="4 5" stroke-linecap="square" />` +
+      `</g>`
+    );
+
+    // 轉折關節像素節點
+    if (!isLast) {
+      parts.push(
+        `<rect x="${Math.round(b.cx - 3.5)}" y="${Math.round(b.cy - 3.5)}" width="7" height="7" fill="${fillColor}" stroke="${borderColor}" stroke-width="1.5" shape-rendering="crispEdges" />`
+      );
+    } else {
+      // 終點 GBA 像素箭頭尖端
+      const pxPerp = -uy;
+      const pyPerp = ux;
+      const tipX = b.cx + ux * 4;
+      const tipY = b.cy + uy * 4;
+      const baseX = b.cx - ux * 9;
+      const baseY = b.cy - uy * 9;
+      const wing = 8.5;
+      const polyPts = [
+        `${tipX.toFixed(1)},${tipY.toFixed(1)}`,
+        `${(baseX + pxPerp * wing).toFixed(1)},${(baseY + pyPerp * wing).toFixed(1)}`,
+        `${(baseX - pxPerp * wing).toFixed(1)},${(baseY - pyPerp * wing).toFixed(1)}`
+      ].join(' ');
+      parts.push(
+        `<polygon class="${segClass}" points="${polyPts}" fill="${fillColor}" stroke="${borderColor}" stroke-width="2.2" stroke-linejoin="miter" />` +
+        `<rect x="${Math.round(b.cx - 2)}" y="${Math.round(b.cy - 2)}" width="4" height="4" fill="${highlightColor}" shape-rendering="crispEdges" />`
+      );
+    }
+  }
+
+  svg.innerHTML = parts.join('');
+}
+
 function clearHoverOverlays() {
+  clearMovePathArrowOverlay();
   for (let y = 0; y < BOARD_ROWS; y++) {
     for (let x = 0; x < BOARD_COLS; x++) {
       const el = document.getElementById(`tile-${x}-${y}`);
@@ -832,6 +1000,7 @@ function clearHoverOverlays() {
         'tile-aoe-locked',
         'tile-move-path',
         'tile-move-path-dest',
+        'tile-move-path-dest-footprint',
         'tile-oa-danger',
         'tile-oa-attacker'
       );
@@ -877,8 +1046,23 @@ export function updateAoeHoverPreview() {
       if (idx === moveOption.path.length - 1) el.classList.add('tile-move-path-dest');
     });
 
+    /* 大型（3格）／巨型（7格）生物：同步高亮停下後的完整多格佔位範圍，避免只看到單一錨點格 */
+    if (movingUnit.size === 'large' || movingUnit.size === 'huge') {
+      const destPt = moveOption.path[moveOption.path.length - 1];
+      getFootprintTiles(destPt.x, destPt.y, movingUnit.size).forEach(fp => {
+        const fpEl = document.getElementById(`tile-${fp.x}-${fp.y}`);
+        if (!fpEl) return;
+        if (fp.x === destPt.x && fp.y === destPt.y) {
+          fpEl.classList.add('tile-move-path-dest');
+        } else {
+          fpEl.classList.add('tile-move-path-dest-footprint');
+        }
+      });
+    }
+
     const ignoreAttackerUid = isManeuverAllyMove ? battleState.multiSelectState?.targetUid : null;
     const { attackers, triggerSteps } = getPathOpportunityEvents(movingUnit, moveOption.path, { ignoreAttackerUid });
+    renderGbaMovePathArrows(moveOption.path, triggerSteps);
     if (triggerSteps.length > 0) {
       triggerSteps.forEach(step => {
         const leaveEl = document.getElementById(`tile-${step.from.x}-${step.from.y}`);

@@ -35,6 +35,7 @@ import { getAvailableFamiliars } from '../data/companionsAndFamiliars.js';
 import { getHeroTemplate } from './customHeroes.js';
 import { getEffectiveMaxHp } from './conditions.js';
 import { rollDiceSet, rollDie } from './dice.js';
+import { generateActDungeon } from './dungeonGenerator.js';
 
 export const HIT_DIE_SIDES_BY_CLASS = Object.freeze({
   barbarian: 12,
@@ -78,6 +79,13 @@ export function ensureMemberHitDice(member) {
 }
 
 export const STARTING_EXPEDITION_GOLD = 60;
+export const MAX_ALERTNESS = 6;
+export const MAX_PARTY_LEVEL = 5;
+export const XP_THRESHOLDS = Object.freeze({
+  3: 0,
+  4: 300,
+  5: 700
+});
 
 export function createInitialConsumables() {
   const stock = {};
@@ -92,6 +100,153 @@ export function rollBattleGoldReward(nodeType) {
   if (nodeType === 'boss') return randInt(120, 150);
   if (nodeType === 'elite') return randInt(60, 85);
   return randInt(30, 45);
+}
+
+export function rollBattleXpReward(nodeType, act = 1) {
+  const actOffset = Math.max(0, Math.min(2, (act || 1) - 1));
+  if (nodeType === 'boss') return 150 + actOffset * 15; // 150 / 165 / 180 XP
+  if (nodeType === 'elite') return 95 + actOffset * 5;  // 95 / 100 / 105 XP
+  return 80 + actOffset * 10;                           // 80 / 90 / 100 XP
+}
+
+export function getAlertnessTier(alertness = campaignState.alertness) {
+  const value = Math.max(0, Math.min(MAX_ALERTNESS, Math.round(alertness || 0)));
+  if (value >= 5) {
+    return {
+      value,
+      tier: 'high',
+      label: '高度戒備',
+      shortLabel: '高度戒備',
+      colorClass: 'text-rose-300 border-rose-500/60 bg-rose-950/55',
+      barColor: 'bg-rose-500',
+      enemyInitBonus: 3,
+      enemyTempHp: 5,
+      extraScout: true,
+      summary: '敵軍已察覺入侵者：戰鬥中敵軍先攻 +3、全體開局獲得 +5 暫時 HP，且一般遭遇可能增派 1 名輕裝斥候！'
+    };
+  }
+  if (value >= 3) {
+    return {
+      value,
+      tier: 'suspicious',
+      label: '起疑警戒',
+      shortLabel: '起疑',
+      colorClass: 'text-amber-300 border-amber-500/60 bg-amber-950/55',
+      barColor: 'bg-amber-400',
+      enemyInitBonus: 2,
+      enemyTempHp: 0,
+      extraScout: false,
+      summary: '地城守軍提高警覺：接下來戰鬥中敵軍先攻檢定 +2。'
+    };
+  }
+  return {
+    value,
+    tier: 'calm',
+    label: '平靜無備',
+    shortLabel: '平靜',
+    colorClass: 'text-emerald-300 border-emerald-500/50 bg-emerald-950/45',
+    barColor: 'bg-emerald-400',
+    enemyInitBonus: 0,
+    enemyTempHp: 0,
+    extraScout: false,
+    summary: '無懲罰，敵軍毫無防備。'
+  };
+}
+
+export function adjustAlertness(delta) {
+  const before = campaignState.alertness || 0;
+  const after = Math.max(0, Math.min(MAX_ALERTNESS, before + delta));
+  campaignState.alertness = after;
+  return {
+    before,
+    after,
+    delta: after - before,
+    tier: getAlertnessTier(after)
+  };
+}
+
+/**
+ * 探索全新房間時的警戒度節奏控制：
+ * - 探索安全室（safe）不增加警戒度。
+ * - 其他房間每累積探索 2 間全新房間才使警戒度 +1（避免純走圖就鎖死在 6/6）。
+ */
+export function recordNewRoomExplored(roomType) {
+  if (roomType === 'safe') {
+    return {
+      increased: false,
+      alertRes: { before: campaignState.alertness, after: campaignState.alertness, delta: 0, tier: getAlertnessTier() },
+      stepsUntilNext: Math.max(1, 2 - (campaignState.exploreAlertCounter || 0))
+    };
+  }
+  campaignState.exploreAlertCounter = (campaignState.exploreAlertCounter || 0) + 1;
+  if (campaignState.exploreAlertCounter >= 2) {
+    campaignState.exploreAlertCounter = 0;
+    const alertRes = adjustAlertness(1);
+    return { increased: true, alertRes, stepsUntilNext: 2 };
+  }
+  return {
+    increased: false,
+    alertRes: { before: campaignState.alertness, after: campaignState.alertness, delta: 0, tier: getAlertnessTier() },
+    stepsUntilNext: 2 - campaignState.exploreAlertCounter
+  };
+}
+
+export function getNextUnlockableLevel(level = campaignState.level, xp = campaignState.xp) {
+  if (level < 4 && xp >= XP_THRESHOLDS[4]) return 4;
+  if (level < 5 && xp >= XP_THRESHOLDS[5]) return 5;
+  return null;
+}
+
+export function getXpProgressInfo() {
+  const level = campaignState.level || 3;
+  const xp = campaignState.xp || 0;
+  const nextLevel = getNextUnlockableLevel(level, xp);
+  if (level >= MAX_PARTY_LEVEL) {
+    return {
+      level,
+      xp,
+      isMax: true,
+      nextTargetLevel: MAX_PARTY_LEVEL,
+      currentFloor: XP_THRESHOLDS[5],
+      nextThreshold: XP_THRESHOLDS[5],
+      remaining: 0,
+      percent: 100,
+      canLevelUp: false,
+      unlockableLevel: null
+    };
+  }
+  const targetLevel = level + 1;
+  const currentFloor = XP_THRESHOLDS[level] ?? 0;
+  const nextThreshold = XP_THRESHOLDS[targetLevel] ?? 700;
+  const span = Math.max(1, nextThreshold - currentFloor);
+  const gainedInLevel = Math.max(0, xp - currentFloor);
+  const percent = Math.max(0, Math.min(100, Math.round((gainedInLevel / span) * 100)));
+  return {
+    level,
+    xp,
+    isMax: false,
+    nextTargetLevel: targetLevel,
+    currentFloor,
+    nextThreshold,
+    remaining: Math.max(0, nextThreshold - xp),
+    percent,
+    canLevelUp: Boolean(nextLevel),
+    unlockableLevel: nextLevel
+  };
+}
+
+export function awardPartyXp(amount) {
+  const gain = Math.max(0, Math.floor(Number(amount) || 0));
+  const beforeUnlock = getNextUnlockableLevel(campaignState.level, campaignState.xp);
+  campaignState.xp = (campaignState.xp || 0) + gain;
+  const afterUnlock = getNextUnlockableLevel(campaignState.level, campaignState.xp);
+  return {
+    gained: gain,
+    totalXp: campaignState.xp,
+    canLevelUp: Boolean(afterUnlock),
+    unlockableLevel: afterUnlock,
+    justUnlockedLevel: afterUnlock && afterUnlock !== beforeUnlock ? afterUnlock : null
+  };
 }
 
 export function deriveAbilityScores(hero) {
@@ -111,11 +266,21 @@ export const campaignState = {
   isCampaignMode: true,
   act: 1,
   level: 3,
+  xp: 0,
+  alertness: 0,
+  exploreAlertCounter: 0,
   partySize: 4,
   gold: STARTING_EXPEDITION_GOLD,
+  dungeonRooms: [],
+  currentRoomId: null,
+  bossRoomId: null,
+  actBoss: null,
   mapLayers: [],
   currentNodeId: null,
   completedNodeIds: [],
+  usedEventIds: [],
+  usedPreCombatIds: [],
+  pendingBattleModifiers: null,
   party: [],
   bagItems: [],
   consumables: createInitialConsumables(),
@@ -123,47 +288,34 @@ export const campaignState = {
   isComplete: false
 };
 
-function makeNode(act, layer, index, type) {
-  return {
-    id: `act-${act}-layer-${layer}-node-${index}`,
-    act,
-    layer,
-    type,
-    nextNodeIds: []
-  };
+export function findDungeonRoom(roomId) {
+  if (!roomId) return null;
+  return (campaignState.dungeonRooms || []).find(room => room.id === roomId) || null;
 }
 
-function shuffle(items) {
-  const shuffled = [...items];
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-  }
-  return shuffled;
+export function getCurrentCampaignRoom() {
+  const id = campaignState.currentRoomId || campaignState.currentNodeId;
+  return findDungeonRoom(id) ||
+    (campaignState.mapLayers || []).flat().find(node => node.id === id) ||
+    null;
 }
 
-function connectLayers(currentLayer, nextLayer) {
-  currentLayer.forEach((node, index) => {
-    const first = Math.min(index, nextLayer.length - 1);
-    const second = Math.min(index + 1, nextLayer.length - 1);
-    node.nextNodeIds = [...new Set([first, second])].map(nextIndex => nextLayer[nextIndex].id);
-  });
+export function isRoomAdjacentToCurrent(roomId) {
+  const current = getCurrentCampaignRoom();
+  if (!current || !Array.isArray(current.neighbors)) return false;
+  return current.neighbors.includes(roomId);
 }
 
-function createMapLayers(act) {
-  const startCount = 2 + Math.floor(Math.random() * 2);
-  const middleTypes = shuffle(['combat', 'combat', 'elite', 'elite', 'shop', 'shop']);
-  const layers = [
-    Array.from({ length: startCount }, (_, index) => makeNode(act, 0, index, 'combat')),
-    Array.from({ length: 3 }, (_, index) => makeNode(act, 1, index, middleTypes[index])),
-    Array.from({ length: 3 }, (_, index) => makeNode(act, 2, index, middleTypes[index + 3])),
-    [makeNode(act, 3, 0, 'boss')]
-  ];
-
-  connectLayers(layers[0], layers[1]);
-  connectLayers(layers[1], layers[2]);
-  connectLayers(layers[2], layers[3]);
-  return layers;
+function setupActDungeon(act) {
+  const { rooms, entranceId, bossRoomId, actBoss } = generateActDungeon(act);
+  campaignState.dungeonRooms = rooms;
+  campaignState.currentRoomId = entranceId;
+  campaignState.currentNodeId = entranceId;
+  campaignState.bossRoomId = bossRoomId || null;
+  campaignState.actBoss = actBoss || null;
+  campaignState.mapLayers = [rooms];
+  campaignState.completedNodeIds = [entranceId];
+  campaignState.pendingBattleModifiers = null;
 }
 
 function copySpellSlots(spellSlots) {
@@ -592,6 +744,7 @@ export function startNewCampaign(
       className: `${hero.className.split(' Lv.')[0]} Lv.3（${selectedSubclass.name}）`,
       raceId: hero.raceId || null,
       raceName: hero.raceName || null,
+      portraitConfig: hero.portraitConfig ? { ...hero.portraitConfig } : null,
       darkvision: hero.darkvision || 0,
       raceFeatures: Array.isArray(hero.raceFeatures) ? [...hero.raceFeatures] : [],
       dragonAncestryId: hero.dragonAncestryId || null,
@@ -666,11 +819,14 @@ export function startNewCampaign(
   campaignState.isCampaignMode = true;
   campaignState.act = 1;
   campaignState.level = 3;
+  campaignState.xp = 0;
+  campaignState.alertness = 0;
+  campaignState.exploreAlertCounter = 0;
   campaignState.partySize = party.length;
   campaignState.gold = STARTING_EXPEDITION_GOLD + party.reduce((sum, member) => sum + member.backgroundGoldBonus, 0);
-  campaignState.mapLayers = createMapLayers(campaignState.act);
-  campaignState.currentNodeId = null;
-  campaignState.completedNodeIds = [];
+  campaignState.usedEventIds = [];
+  campaignState.usedPreCombatIds = [];
+  setupActDungeon(campaignState.act);
   campaignState.party = party;
   campaignState.bagItems = legacyItem ? [createItemInstance(legacyItem, 'legacy')] : [];
   campaignState.consumables = createInitialConsumables();
@@ -827,9 +983,9 @@ export function syncPartyFromBattle(battleUnits, goldReward = 0) {
 
 export function beginNextAct() {
   campaignState.act += 1;
-  campaignState.mapLayers = createMapLayers(campaignState.act);
-  campaignState.currentNodeId = null;
-  campaignState.completedNodeIds = [];
+  campaignState.alertness = 0;
+  campaignState.exploreAlertCounter = 0;
+  setupActDungeon(campaignState.act);
   campaignState.party.forEach(member => {
     member.exhaustion = Math.max(0, (member.exhaustion ?? member.exhaustionLevel ?? 0) - 1);
     member.exhaustionLevel = member.exhaustion;
@@ -846,4 +1002,73 @@ export function beginNextAct() {
     recoverPartyResources(member, true);
   });
   (campaignState.bagItems || []).forEach(item => rechargeItemOnLongRest(item));
+}
+
+const CAMPAIGN_SAVE_KEY = 'sdt_saved_campaign_v1';
+
+export function saveCampaignToStorage() {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  if (!campaignState.party?.length || !campaignState.dungeonRooms?.length || campaignState.isComplete) {
+    return false;
+  }
+  try {
+    const payload = {
+      savedAt: Date.now(),
+      state: structuredClone(campaignState)
+    };
+    window.localStorage.setItem(CAMPAIGN_SAVE_KEY, JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getSavedCampaignSummary() {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(CAMPAIGN_SAVE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const st = parsed?.state;
+    if (!st || !Array.isArray(st.party) || st.party.length === 0 || !Array.isArray(st.dungeonRooms) || st.dungeonRooms.length === 0 || st.isComplete) {
+      return null;
+    }
+    return {
+      act: st.act || 1,
+      level: st.level || 3,
+      partySize: st.party.length,
+      gold: st.gold || 0,
+      savedAt: parsed.savedAt || Date.now()
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function hasSavedCampaign() {
+  return Boolean(getSavedCampaignSummary());
+}
+
+export function loadCampaignFromStorage() {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    const raw = window.localStorage.getItem(CAMPAIGN_SAVE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    const st = parsed?.state;
+    if (!st || !Array.isArray(st.party) || st.party.length === 0 || !Array.isArray(st.dungeonRooms) || st.dungeonRooms.length === 0) {
+      return false;
+    }
+    Object.assign(campaignState, st);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearSavedCampaign() {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.removeItem(CAMPAIGN_SAVE_KEY);
+  } catch {}
 }

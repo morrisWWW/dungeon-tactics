@@ -1,22 +1,46 @@
 import './style.css'
-import { toggleSound } from './ui/audio.js'
 import { confirmAcidSplashSingle, confirmMultiBuffSelection, endCurrentUnitTurn, requestEndCurrentUnitTurn, selectActionMode, toggleAutoResolveSimpleRolls, undoPlayerMove } from './core/combat.js'
 import { runRosterDiagnostics } from './core/diagnostics.js'
-import { initGameUI, showToast } from './ui/hudView.js'
-import { rotateAoeDirection, toggleBoardZoom } from './ui/boardView.js'
+import {
+  dismissIdleD20Banner,
+  initGameUI,
+  selectHotbarTab,
+  showToast,
+  toggleCombatLogExpand
+} from './ui/hudView.js'
+import { initBattleViewportControls, resetBoardView, rotateAoeDirection, toggleBoardZoom } from './ui/boardView.js'
 import { closeSkillDetailModal, toggleRulesModal } from './ui/modals.js'
 import { toggleClassCompendiumModal } from './ui/classCompendiumModal.js'
+import { registerExternalSpritePack } from './ui/pixelSprites.js'
+import {
+  continueSavedExpedition,
+  initDesktopMenus,
+  quitDesktopGame,
+  showTitleScreen,
+  startNewAdventureFromTitle,
+  toggleFullscreenMode,
+  togglePauseMenu,
+  toggleSoundUnified,
+  toggleSystemSettingsModal,
+  toggleVfxUnified
+} from './ui/desktopMenu.js'
 import {
   applyRandomBuild,
+  applyRandomCurrentParty,
   applyRecommendedBuild,
+  closePrepDifficultyVaultModal,
+  closePrepSpellPickerModal,
   deleteCustomHeroFromRoster,
   deleteLegacyVaultItem,
+  openPrepDifficultyVaultModal,
+  openPrepSpellPickerModal,
   renderLegacyVault,
   renderPrepCards,
   returnToPrep,
   selectDifficulty,
   selectLegacyVaultItem,
   selectPartySize,
+  selectPrepSlot,
   startCampaign,
   toggleHeroSelection
 } from './ui/prepView.js'
@@ -36,13 +60,32 @@ import {
   returnToCampaignMap
 } from './ui/mapView.js'
 
-window.toggleSound = toggleSound
+window.toggleSound = toggleSoundUnified
+window.toggleVfx = toggleVfxUnified
+window.registerExternalSpritePack = registerExternalSpritePack
+window.showTitleScreen = showTitleScreen
+window.startNewAdventureFromTitle = startNewAdventureFromTitle
+window.continueSavedExpedition = continueSavedExpedition
+window.togglePauseMenu = togglePauseMenu
+window.toggleSystemSettingsModal = toggleSystemSettingsModal
+window.toggleFullscreenMode = toggleFullscreenMode
+window.quitDesktopGame = quitDesktopGame
+window.selectHotbarTab = selectHotbarTab
+window.toggleCombatLogExpand = toggleCombatLogExpand
+window.dismissIdleD20Banner = dismissIdleD20Banner
+window.resetBoardView = resetBoardView
 window.toggleRulesModal = toggleRulesModal
 window.toggleClassCompendiumModal = toggleClassCompendiumModal
 window.selectDifficulty = selectDifficulty
 window.selectPartySize = selectPartySize
+window.selectPrepSlot = selectPrepSlot
 window.applyRecommendedBuild = applyRecommendedBuild
 window.applyRandomBuild = applyRandomBuild
+window.applyRandomCurrentParty = applyRandomCurrentParty
+window.openPrepDifficultyVaultModal = openPrepDifficultyVaultModal
+window.closePrepDifficultyVaultModal = closePrepDifficultyVaultModal
+window.openPrepSpellPickerModal = openPrepSpellPickerModal
+window.closePrepSpellPickerModal = closePrepSpellPickerModal
 window.openCharacterBuilder = openCharacterBuilder
 window.deleteCustomHeroFromRoster = deleteCustomHeroFromRoster
 window.selectLegacyVaultItem = selectLegacyVaultItem
@@ -86,5 +129,7 @@ window.runRosterDiagnosticsCheck = () => {
 }
 
 initGameUI()
+initDesktopMenus()
+initBattleViewportControls()
 initializeCharacterBuilder()
 initializeCampaignMapUI()

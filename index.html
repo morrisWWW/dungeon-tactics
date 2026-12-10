@@ -3,390 +3,660 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>暗影地牢：D20 戰棋試煉 (D&D 5e Lv.3)</title>
+  <title>暗影地牢：D20 戰棋試煉</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=JetBrains+Mono:wght@600;700;800&family=Noto+Sans+TC:wght@400;500;700;900&family=Press+Start+2P&display=swap" rel="stylesheet" />
 </head>
-<body class="min-h-screen flex flex-col">
-<!-- 頂部導航列 -->
-  <header class="border-b border-amber-500/25 bg-slate-950/90 backdrop-blur-md sticky top-0 z-30">
-    <div class="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2">
-      <div class="flex items-center gap-2.5">
-        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-500 to-amber-700 flex items-center justify-center text-slate-950 font-black shadow-lg shadow-amber-500/20">
-          <i class="fa-solid fa-dice-d20 text-lg"></i>
-        </div>
-        <div>
-          <h1 class="font-fantasy text-base sm:text-xl font-bold tracking-wider text-amber-400 leading-tight">
-            暗影地牢：D20 戰棋試煉
-          </h1>
-          <p class="text-[11px] text-slate-400 hidden sm:block">依 D&D 5e (2014) 規則設計 · 4/6 人小隊 · 自選職業與自創角色</p>
-        </div>
-      </div>
+<body class="desktop-game-root overflow-hidden w-screen h-screen bg-[#0a0f1d] text-slate-100">
 
-      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        <button id="btn-sound-toggle" onclick="toggleSound()" class="px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-amber-300 text-[11px] sm:text-xs font-medium flex items-center gap-1.5 transition whitespace-nowrap">
-          <i id="sound-icon" class="fa-solid fa-volume-high"></i>
-          <span class="hidden sm:inline">音效開</span>
-        </button>
-        <button onclick="toggleClassCompendiumModal(true)" class="px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-indigo-400/40 text-indigo-200 text-[11px] sm:text-xs font-medium flex items-center gap-1.5 transition whitespace-nowrap">
-          <i class="fa-solid fa-scroll"></i>
-          <span class="hidden sm:inline">職業成長表</span>
-          <span class="sm:hidden">職業表</span>
-        </button>
-        <button onclick="toggleRulesModal(true)" class="px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/35 text-amber-300 text-[11px] sm:text-xs font-medium flex items-center gap-1.5 transition whitespace-nowrap">
-          <i class="fa-solid fa-book-open"></i>
-          <span class="hidden sm:inline">5e 規則書</span>
-          <span class="sm:hidden">規則書</span>
-        </button>
-      </div>
-    </div>
-  </header>
-
-  <!-- Toast 提示框 -->
-  <div id="toast-box" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-opacity duration-200">
-    <div id="toast-msg" class="px-4 py-2 rounded-xl bg-slate-900/95 border border-amber-400/70 text-amber-200 text-xs sm:text-sm font-bold shadow-2xl"></div>
+  <!-- 全域 Toast 提示框 -->
+  <div id="toast-box" class="fixed top-14 left-1/2 -translate-x-1/2 z-[80] pointer-events-none opacity-0 transition-opacity duration-200">
+    <div id="toast-msg" class="retro-box px-4 py-2 text-amber-200 text-xs sm:text-sm font-bold shadow-2xl"></div>
   </div>
 
   <!-- =========================================================
-       畫面一：簡化冒險者欄位與小隊編成
+       畫面零：全螢幕復古像素電腦單機主標題畫面（Title Screen）
        ========================================================= -->
-  <main id="screen-prep" class="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 py-5 flex flex-col gap-4">
-    <section class="fantasy-panel rounded-2xl p-4 sm:p-5">
-      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <span class="text-[11px] font-bold tracking-widest text-amber-300">ADVENTURER PARTY</span>
-          <h2 class="text-xl sm:text-2xl font-black text-white mt-1">編成你的冒險小隊</h2>
-          <p class="text-xs sm:text-sm text-slate-400 mt-1">每個欄位可選一個職業或自訂角色；職業可以重複。</p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <div class="flex items-center gap-1 p-1 rounded-xl bg-slate-950 border border-amber-500/40" id="party-size-selector" aria-label="小隊規模">
-            <button type="button" class="party-size-btn px-3 py-2 rounded-lg text-xs font-bold transition" data-party-size="4" onclick="selectPartySize(4)">4 位冒險者</button>
-            <button type="button" class="party-size-btn px-3 py-2 rounded-lg text-xs font-bold transition" data-party-size="6" onclick="selectPartySize(6)">6 位冒險者</button>
-          </div>
-          <span id="prep-roster-counter" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-bold text-amber-300">已選冒險者：0 / 4</span>
-        </div>
-      </div>
-      <div class="mt-4 flex flex-wrap items-center gap-2">
-        <button type="button" onclick="openCharacterBuilder()" class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-violet-500 to-amber-400 hover:from-violet-400 hover:to-amber-300 text-slate-950 text-xs sm:text-sm font-black flex items-center gap-2 shadow-lg shadow-violet-500/20 transition active:scale-95">
-          <i class="fa-solid fa-wand-sparkles"></i><span>創建自訂角色</span>
-        </button>
-        <button type="button" onclick="applyRecommendedBuild()" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-bold flex items-center gap-2 transition">
-          <i class="fa-solid fa-wand-magic-sparkles text-amber-400"></i><span>推薦陣容</span>
-        </button>
-        <button type="button" onclick="applyRandomBuild(4)" class="px-3 py-2.5 rounded-xl bg-indigo-950/70 hover:bg-indigo-900/75 border border-indigo-400/50 text-indigo-100 text-xs font-bold flex items-center gap-1.5 transition active:scale-95">
-          <span>🎲 隨機 4 人陣容</span>
-        </button>
-        <button type="button" onclick="applyRandomBuild(6)" class="px-3 py-2.5 rounded-xl bg-purple-950/70 hover:bg-purple-900/75 border border-purple-400/50 text-purple-100 text-xs font-bold flex items-center gap-1.5 transition active:scale-95">
-          <span>🎲 隨機 6 人陣容</span>
-        </button>
-        <button id="btn-start-battle" onclick="startBattle()" class="ml-auto px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/25 flex items-center gap-2 transition active:scale-95 disabled:cursor-not-allowed">
-          <i class="fa-solid fa-swords"></i><span>開始遠征</span>
-        </button>
-      </div>
-    </section>
+  <section id="screen-title" class="game-screen title-dungeon-bg flex flex-col items-center justify-center relative px-6 py-8">
+    <!-- 地牢兩側像素微光火把裝飾 -->
+    <div class="title-torch title-torch-left" aria-hidden="true">
+      <div class="torch-flame"></div>
+      <div class="torch-bracket"></div>
+    </div>
+    <div class="title-torch title-torch-right" aria-hidden="true">
+      <div class="torch-flame"></div>
+      <div class="torch-bracket"></div>
+    </div>
 
-    <section aria-labelledby="prep-slots-heading">
-      <div class="flex items-center justify-between gap-2 px-1 mb-2">
-        <h3 id="prep-slots-heading" class="text-sm font-bold text-white"><i class="fa-solid fa-users text-amber-300 mr-1.5"></i>選擇冒險者</h3>
-        <span class="text-[10px] text-slate-500">能力配搭可在欄位內展開調整</span>
+    <div class="relative z-10 w-full max-w-2xl flex flex-col items-center text-center">
+      <!-- 復古徽章 -->
+      <div class="retro-emblem w-16 h-16 flex items-center justify-center mb-4">
+        <i class="fa-solid fa-dice-d20 text-3xl text-amber-300 drop-shadow-[0_2px_0_#1a0f00]"></i>
       </div>
-      <div id="prep-heroes-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
-    </section>
 
-    <details class="fantasy-panel rounded-2xl border border-slate-700/80">
-      <summary class="cursor-pointer px-4 py-3 text-xs font-bold text-slate-300">
-        遠征設定與傳承裝備
-        <span id="prep-enemy-badge" class="ml-2 rounded-full bg-rose-500/15 px-2 py-1 text-[10px] text-rose-200">敵軍：4 隻怪物</span>
-      </summary>
-      <div class="border-t border-slate-800 p-4 grid grid-cols-1 lg:grid-cols-[auto_1fr] gap-4">
-        <div>
-          <h4 class="text-xs font-bold text-slate-300 mb-2">遭遇難度</h4>
-          <div class="flex items-center gap-1 p-1 rounded-xl bg-slate-950 border border-slate-700" id="difficulty-selector">
-            <button type="button" data-diff="easy" onclick="selectDifficulty('easy')" class="diff-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">簡單</button>
-            <button type="button" data-diff="normal" onclick="selectDifficulty('normal')" class="diff-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">普通</button>
-            <button type="button" data-diff="hard" onclick="selectDifficulty('hard')" class="diff-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">困難</button>
-          </div>
+      <p class="font-pixel text-[10px] sm:text-xs tracking-[0.22em] text-amber-300/90 uppercase mb-2">
+        D&amp;D 5e (2014) · PIXEL TACTICAL RPG
+      </p>
+      <h1 class="title-pixel-logo font-fantasy text-3xl sm:text-5xl font-black tracking-wider text-amber-300 mb-2">
+        暗影地牢：D20 戰棋試煉
+      </h1>
+      <p class="text-xs sm:text-sm text-slate-300/90 max-w-lg mb-8 leading-relaxed">
+        14×12 六角格經典戰棋 · 十二大職業 Lv.3–5 完整成長 · 羊皮紙微型地城三幕遠征
+      </p>
+
+      <!-- 經典電腦單機遊戲主選單 -->
+      <div class="retro-box retro-panel-navy w-full max-w-md p-5 flex flex-col gap-2.5">
+        <button type="button" onclick="startNewAdventureFromTitle()" class="retro-menu-btn retro-menu-btn-primary">
+          <span class="flex items-center gap-3">
+            <span class="font-pixel text-[11px] text-slate-950">▶</span>
+            <span>開始新冒險</span>
+          </span>
+          <span class="font-mono-retro text-[11px] opacity-80">NEW GAME</span>
+        </button>
+
+        <button id="btn-title-continue" type="button" onclick="continueSavedExpedition()" class="retro-menu-btn">
+          <span class="flex flex-col items-start text-left">
+            <span class="flex items-center gap-2.5">
+              <span class="text-amber-300 font-black">↺</span>
+              <span>繼續遠征</span>
+            </span>
+            <span id="title-continue-meta" class="text-[10px] text-slate-400 font-normal mt-0.5 pl-6">檢查本地遠征存檔中...</span>
+          </span>
+          <span class="font-mono-retro text-[10px] text-amber-300/80">CONTINUE</span>
+        </button>
+
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" onclick="toggleRulesModal(true)" class="retro-menu-btn !py-2.5 !px-3 justify-center gap-2 text-xs">
+            <span>📖</span>
+            <span>5e 規則書</span>
+          </button>
+          <button type="button" onclick="toggleClassCompendiumModal(true)" class="retro-menu-btn !py-2.5 !px-3 justify-center gap-2 text-xs">
+            <span>📜</span>
+            <span>職業成長表</span>
+          </button>
         </div>
-        <div class="min-w-0">
-          <div class="flex items-center justify-between gap-2 mb-2">
-            <div>
-              <h4 class="text-xs font-bold text-white"><i class="fa-solid fa-landmark text-amber-300 mr-1.5"></i>公會傳承寶庫</h4>
-              <p class="text-[10px] text-slate-500 mt-1">每次遠征可選擇帶入 1 件已保存的裝備。</p>
-            </div>
-            <span id="legacy-vault-count" class="text-[10px] text-amber-200">0 / 12 件</span>
-          </div>
-          <div id="legacy-vault-content" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2"></div>
+
+        <button type="button" onclick="toggleSystemSettingsModal(true)" class="retro-menu-btn">
+          <span class="flex items-center gap-3">
+            <span class="text-sky-300">⚙</span>
+            <span>系統設定</span>
+          </span>
+          <span class="font-mono-retro text-[10px] text-slate-400">OPTIONS</span>
+        </button>
+
+        <button id="btn-title-quit" data-desktop-only-quit type="button" onclick="quitDesktopGame()" class="retro-menu-btn retro-menu-btn-danger">
+          <span class="flex items-center gap-3">
+            <span class="text-rose-400">✖</span>
+            <span>離開遊戲</span>
+          </span>
+          <span class="font-mono-retro text-[10px] text-rose-300/80">QUIT</span>
+        </button>
+      </div>
+
+      <div class="mt-6 flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-400 font-mono-retro">
+        <span>[1-9] 技能快捷</span>
+        <span>[Tab] 切換技能頁</span>
+        <span>[Space] 結束回合</span>
+        <span>[L] 展開日誌</span>
+        <span>[ESC] 系統選單</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       畫面一：方案二「戰術一頁全覽『英雄檔案』風」（100vw × 100vh Zero-Scroll PC HUD）
+       ========================================================= -->
+  <main id="screen-prep" class="hidden game-screen prep-dossier-screen flex flex-col overflow-hidden">
+    <!-- 1. 頂部小隊分頁與行動列（固定高度 56px） -->
+    <header class="prep-topbar retro-subbar shrink-0 h-[56px] px-3 flex items-center justify-between gap-2.5">
+      <div class="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+        <!-- 冒險者分頁籤 A–D（6人模式 A–F） -->
+        <div id="prep-party-tabs" class="flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar py-0.5" role="tablist" aria-label="冒險者小隊分頁"></div>
+        <!-- 輕量 4人 / 6人 切換鈕 -->
+        <div id="party-size-selector" class="flex items-center bg-slate-950 border border-amber-500/50 p-0.5 shrink-0" aria-label="小隊規模">
+          <button type="button" class="party-size-btn px-2 py-1 text-[11px] font-black transition" data-party-size="4" onclick="selectPartySize(4)">4人</button>
+          <button type="button" class="party-size-btn px-2 py-1 text-[11px] font-black transition" data-party-size="6" onclick="selectPartySize(6)">6人</button>
+        </div>
+        <span id="prep-roster-counter" class="hidden xl:inline-flex items-center px-2 py-1 bg-slate-950/90 border border-slate-700 font-mono-retro text-[11px] font-bold text-amber-300 shrink-0">4/4</span>
+      </div>
+
+      <!-- 右側遠征核心操作列 -->
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button type="button" onclick="openCharacterBuilder()" class="retro-btn-sm prep-action-custom flex items-center gap-1.5 !py-1.5 !px-2.5 text-xs font-black">
+          <span>✨ 自訂角色</span>
+        </button>
+        <button type="button" id="btn-prep-diff-vault" onclick="openPrepDifficultyVaultModal()" class="retro-btn-sm flex items-center gap-1.5 !py-1.5 !px-2.5 text-xs font-bold">
+          <span>🏛️ 難度與寶庫</span>
+          <span id="prep-vault-diff-badge" class="font-mono-retro text-[10px] px-1.5 py-0.5 bg-slate-950/90 border border-amber-400/45 text-amber-200">普通 · 寶庫0/1</span>
+        </button>
+        <button id="btn-start-battle" type="button" onclick="startBattle()" class="retro-menu-btn-primary px-4 py-1.5 font-black text-xs sm:text-sm flex items-center gap-1.5 transition active:scale-95 disabled:cursor-not-allowed">
+          <span>▶ 開始遠征</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 2 & 3. 中央雙欄主戰術檔案區（零外部捲軸，嚴格填滿視口剩餘高度） -->
+    <div id="prep-dossier-main" class="flex-1 min-h-0 overflow-hidden px-3 py-2.5 grid grid-cols-[37%_minmax(0,1fr)] gap-3">
+      <!-- 左側欄：英雄立繪展示台與六大屬性面板（37%） -->
+      <aside id="prep-left-col" class="retro-box retro-panel-navy p-2.5 flex flex-col gap-2 min-h-0 overflow-hidden"></aside>
+
+      <!-- 右側欄：裝備、職業能力與技能法術「一頁全覽」（63%，4 個固定比例區塊） -->
+      <section id="prep-right-col" class="flex flex-col gap-2 min-h-0 overflow-hidden">
+        <!-- 區塊 A：武器與護甲配搭 -->
+        <div id="prep-block-equipment" class="retro-box retro-panel-navy px-3 py-2 shrink-0"></div>
+        <!-- 區塊 B：職業特性與配搭選項 -->
+        <div id="prep-block-features" class="retro-box retro-panel-navy px-3 py-2 shrink-0"></div>
+        <!-- 區塊 C：已配搭技能／法術圖示格（與戰鬥 Hotbar 100% 統一） -->
+        <div id="prep-block-skills" class="retro-box retro-panel-navy px-3 py-2 flex-1 min-h-0 flex flex-col overflow-hidden"></div>
+        <!-- 區塊 D：底部固定高度「規則詳情檢視框」（嚴禁跳動） -->
+        <div id="prep-detail-inspector" class="retro-box retro-panel-parchment px-3 py-2 h-[88px] min-h-[88px] max-h-[88px] shrink-0 overflow-hidden flex flex-col justify-center"></div>
+      </section>
+    </div>
+
+    <!-- 4. 底部快捷工具列（固定高度 44px） -->
+    <footer class="prep-footer shrink-0 h-[44px] px-3 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button type="button" onclick="showTitleScreen()" class="retro-btn-sm flex items-center gap-1 text-[11px]">
+          <span>← 返回主標題</span>
+        </button>
+        <button type="button" onclick="applyRecommendedBuild()" class="retro-btn-sm flex items-center gap-1 text-[11px] text-amber-200 border-amber-400/50">
+          <span>✨ 推薦陣容</span>
+        </button>
+        <button type="button" onclick="applyRandomCurrentParty()" class="retro-btn-sm flex items-center gap-1 text-[11px]">
+          <span>🎲 隨機陣容</span>
+        </button>
+        <span class="hidden lg:inline-block text-[10px] text-slate-400 ml-1 font-mono-retro">←/→ 切換隊員 · ESC 選單</span>
+      </div>
+
+      <div class="flex items-center gap-2 min-w-0">
+        <div id="prep-role-balance" class="flex items-center gap-1.5 text-[11px] font-bold overflow-hidden"></div>
+        <div class="flex items-center gap-1 shrink-0 pl-1.5 border-l border-slate-700/80">
+          <button type="button" onclick="toggleClassCompendiumModal(true)" class="retro-btn-sm !px-2 !py-1 text-[11px]" title="職業成長表">📜</button>
+          <button type="button" onclick="toggleRulesModal(true)" class="retro-btn-sm !px-2 !py-1 text-[11px]" title="5e 規則書">📖</button>
+          <button type="button" onclick="togglePauseMenu(true)" class="retro-btn-sm !px-2 !py-1 text-[11px]" title="系統選單 (ESC)">⚙</button>
         </div>
       </div>
-    </details>
+    </footer>
   </main>
   <div id="character-builder-modal" class="hidden"></div>
 
+  <!-- 難度與公會傳承寶庫彈窗 -->
+  <div id="prep-difficulty-vault-modal" class="hidden fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="closePrepDifficultyVaultModal()">
+    <div class="retro-box retro-panel-navy max-w-3xl w-full max-h-[82vh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-amber-500/35 shrink-0">
+        <div>
+          <span class="font-mono-retro text-[10px] font-bold tracking-widest text-amber-300">EXPEDITION CONFIG &amp; LEGACY VAULT</span>
+          <h3 class="font-fantasy text-lg font-black text-white leading-tight">🏛️ 遭遇難度與公會傳承寶庫</h3>
+        </div>
+        <button type="button" onclick="closePrepDifficultyVaultModal()" class="retro-icon-btn" title="關閉 (ESC)">✕</button>
+      </div>
+      <div class="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+        <div class="p-3 bg-slate-950/70 border border-slate-700/80">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div>
+              <h4 class="text-xs font-black text-amber-200">⚔️ 遭遇難度設定</h4>
+              <p class="text-[11px] text-slate-400 mt-0.5">影響三幕地牢的怪物數量、強度配置與首領戰壓力。</p>
+            </div>
+            <span id="prep-enemy-badge" class="bg-rose-500/20 border border-rose-400/50 px-2.5 py-1 font-mono-retro text-[11px] font-bold text-rose-200">敵軍：4 隻怪物</span>
+          </div>
+          <div class="flex items-center gap-1.5 p-1 bg-slate-950 border border-slate-700 w-fit" id="difficulty-selector">
+            <button type="button" data-diff="easy" onclick="selectDifficulty('easy')" class="diff-btn px-4 py-1.5 text-xs font-bold transition">簡單</button>
+            <button type="button" data-diff="normal" onclick="selectDifficulty('normal')" class="diff-btn px-4 py-1.5 text-xs font-bold transition">普通</button>
+            <button type="button" data-diff="hard" onclick="selectDifficulty('hard')" class="diff-btn px-4 py-1.5 text-xs font-bold transition">困難</button>
+          </div>
+        </div>
+
+        <div class="p-3 bg-slate-950/70 border border-slate-700/80">
+          <div class="flex items-center justify-between gap-2 mb-2.5">
+            <div>
+              <h4 class="text-xs font-black text-amber-200"><i class="fa-solid fa-landmark text-amber-300 mr-1.5"></i>公會傳承寶庫</h4>
+              <p class="text-[11px] text-slate-400 mt-0.5">每次遠征可攜帶 1 件先前通關保存的魔法裝備。</p>
+            </div>
+            <span id="legacy-vault-count" class="text-[11px] font-mono-retro font-bold text-amber-200">0 / 12 件</span>
+          </div>
+          <div id="legacy-vault-content" class="grid grid-cols-1 md:grid-cols-2 gap-2"></div>
+        </div>
+      </div>
+      <div class="px-4 py-2.5 border-t border-slate-800 flex items-center justify-end bg-slate-950/75 shrink-0">
+        <button type="button" onclick="closePrepDifficultyVaultModal()" class="retro-menu-btn-primary px-5 py-1.5 text-xs font-black">確認並返回小隊編組</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 復古法術書挑選視窗（Spell Picker Modal） -->
+  <div id="prep-spell-picker-modal" class="hidden fixed inset-0 z-[62] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="closePrepSpellPickerModal()">
+    <div class="retro-box retro-panel-navy max-w-4xl w-full max-h-[84vh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-amber-500/40 shrink-0">
+        <div class="min-w-0">
+          <span class="font-mono-retro text-[10px] font-bold tracking-widest text-indigo-300">GRIMOIRE · SPELLBOOK SELECTION</span>
+          <h3 id="spell-picker-title" class="font-fantasy text-lg font-black text-amber-200 truncate leading-tight">✎ 法術書挑選</h3>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <div id="spell-picker-counters" class="flex items-center gap-1.5 font-mono-retro text-[11px]"></div>
+          <button type="button" onclick="closePrepSpellPickerModal()" class="retro-icon-btn" title="關閉 (ESC)">✕</button>
+        </div>
+      </div>
+      <div id="spell-picker-validation" class="hidden px-4 py-1.5 bg-rose-950/70 border-b border-rose-500/50 text-xs font-bold text-rose-200 shrink-0"></div>
+      <div id="spell-picker-body" class="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3"></div>
+      <div class="px-4 py-2.5 border-t border-amber-500/35 bg-slate-950/85 shrink-0 flex items-center justify-between gap-3">
+        <div id="spell-picker-preview" class="min-w-0 flex-1 text-xs text-slate-300 truncate">點擊法術卡片切換已選狀態；滑鼠移過可檢視詳細規則。</div>
+        <button type="button" onclick="closePrepSpellPickerModal()" class="retro-menu-btn-primary px-5 py-1.5 text-xs font-black shrink-0">✔ 確認法術配搭</button>
+      </div>
+    </div>
+  </div>
+
   <!-- =========================================================
-       畫面二：地牢遠征路線圖
+       畫面二：羊皮紙微型地城探索圖（鎖定全螢幕視口，內部局部捲動）
        ========================================================= -->
-  <section id="screen-map" class="hidden flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 flex flex-col gap-4">
-    <div class="fantasy-panel rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-      <div>
-        <span class="text-[11px] font-bold text-amber-300">ROGUELIKE EXPEDITION</span>
-        <h2 id="campaign-act-title" class="font-fantasy text-xl sm:text-2xl font-black text-white mt-1">第 1 幕：暗影地牢外圍</h2>
-        <p id="campaign-act-description" class="text-xs text-slate-400 mt-1">隊伍 Lv.3 · 4 人編制；資源跨場保留，隨時可進入營地消耗生命骰短休與整備施法。</p>
+  <section id="screen-map" class="hidden game-screen flex flex-col">
+    <!-- 頂部遠征工具列 -->
+    <div class="retro-subbar shrink-0 px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="font-pixel text-[9px] px-2 py-1 bg-amber-500/20 border border-amber-400/60 text-amber-200 shrink-0">MAP</span>
+        <div class="min-w-0">
+          <h2 id="campaign-act-title" class="font-fantasy text-base sm:text-lg font-black text-amber-200 truncate leading-tight">第 1 幕：暗影地牢外圍</h2>
+          <p id="campaign-act-description" class="text-[11px] text-slate-400 truncate">隊伍 Lv.3 · 點擊相鄰迷霧房間推門探索</p>
+        </div>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <span class="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 font-bold text-sm">
-          <i class="fa-solid fa-coins mr-1.5"></i><span id="campaign-gold">60</span> G
-        </span>
-        <button id="btn-campaign-short-rest" type="button" title="無次數上限：花費生命骰回血、恢復短休職業資源、喝藥水與施放整備法術" class="px-3.5 py-2 rounded-xl bg-orange-950/75 hover:bg-orange-900/80 border border-orange-400/50 text-orange-200 text-xs font-bold transition shadow">
-          ⛺ 營地短休與整備
+
+      <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+        <button id="btn-campaign-level-up" type="button" class="hidden px-3 py-1.5 bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 font-black text-xs border border-amber-200 animate-pulse transition">
+          ⬆️ 小隊可升級
         </button>
-        <button id="btn-campaign-inventory" type="button" onclick="openCampaignInventory()" class="px-3 py-2 rounded-xl bg-indigo-950/60 hover:bg-indigo-900/70 border border-indigo-400/40 text-indigo-200 text-xs font-bold transition">🎒 裝備與背包</button>
-        <button type="button" onclick="endCampaign()" class="px-3 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-200 text-xs font-bold transition">結束遠征並返回整備</button>
+        <span class="px-2.5 py-1 bg-amber-500/15 border border-amber-400/50 text-amber-200 font-mono-retro font-bold text-xs">
+          <i class="fa-solid fa-coins mr-1"></i><span id="campaign-gold">60</span> G
+        </span>
+        <button id="btn-campaign-shop" type="button" class="retro-btn-sm text-emerald-200 border-emerald-400/50">🏪 黑市商人</button>
+        <button id="btn-campaign-short-rest" type="button" class="retro-btn-sm text-orange-200 border-orange-400/50">🏕️ 安全室短休</button>
+        <button id="btn-campaign-inventory" type="button" onclick="openCampaignInventory()" class="retro-btn-sm text-indigo-200 border-indigo-400/50">🎒 背包</button>
+        <button type="button" onclick="endCampaign()" class="retro-btn-sm text-rose-200 border-rose-500/50">結束遠征</button>
+        <button type="button" onclick="togglePauseMenu(true)" class="retro-btn-sm" title="系統選單 (ESC)">⚙ ESC</button>
       </div>
     </div>
 
-    <div id="campaign-complete-banner" class="hidden fantasy-panel rounded-2xl p-4 border border-amber-400/60 bg-amber-950/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-      <div>
-        <div class="font-bold text-amber-200">🏆 恭喜完成遠征！</div>
-        <p class="text-xs text-slate-300 mt-1">整備隊伍後，可使用目前英雄開啟新一輪遠征。</p>
-      </div>
-      <button type="button" onclick="endCampaign()" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition">前往整備選擇傳承神器</button>
-    </div>
-
-    <div id="campaign-party" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3"></div>
-
-    <div class="fantasy-panel rounded-2xl p-3 sm:p-4">
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <h3 class="font-bold text-white"><i class="fa-solid fa-route text-amber-300 mr-1.5"></i>暗影地牢路線</h3>
-        <div class="flex flex-wrap items-center gap-3 text-[10px] text-slate-400">
-          <span><i class="fa-solid fa-skull text-rose-300 mr-1"></i>戰鬥</span>
-          <span><i class="fa-solid fa-crown text-fuchsia-300 mr-1"></i>精英</span>
-          <span><i class="fa-solid fa-store text-emerald-300 mr-1"></i>商店</span>
-          <span><i class="fa-solid fa-dragon text-red-300 mr-1"></i>首領</span>
+    <div class="flex-1 min-h-0 overflow-y-auto px-4 py-3">
+      <div class="max-w-7xl mx-auto flex flex-col gap-3 pb-3">
+        <!-- 雙核心狀態條：XP 與警戒度 -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div id="campaign-xp-bar" class="retro-box retro-panel-navy px-3.5 py-2 flex flex-col justify-center gap-1.5"></div>
+          <div id="campaign-alertness-bar" class="retro-box retro-panel-navy relative group px-3.5 py-2 flex flex-col justify-center gap-1.5"></div>
         </div>
-      </div>
-      <div class="overflow-x-auto">
-        <div id="campaign-map-layers" class="relative min-w-[980px] h-[420px] rounded-xl border border-slate-800 bg-slate-950/70 overflow-hidden">
-          <!-- 路線與節點由 mapView.js 動態生成 -->
+
+        <div id="campaign-complete-banner" class="hidden retro-box retro-panel-parchment p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div class="font-bold text-amber-200">🏆 恭喜完成遠征！</div>
+            <p class="text-xs text-slate-300 mt-0.5">整備隊伍後，可使用目前英雄開啟新一輪遠征。</p>
+          </div>
+          <button type="button" onclick="endCampaign()" class="retro-menu-btn-primary px-4 py-2 text-xs font-black">前往整備選擇傳承神器</button>
         </div>
+
+        <!-- 羊皮紙微型地城平面圖 -->
+        <div class="retro-box retro-panel-parchment p-3 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <h3 class="font-fantasy font-bold text-amber-200 text-sm"><i class="fa-solid fa-map text-amber-300 mr-1.5"></i>羊皮紙地城平面圖</h3>
+              <span id="dungeon-explored-counter" class="px-2 py-0.5 bg-slate-950 border border-amber-500/40 font-mono-retro text-[10px] font-bold text-amber-200">已探索 1 / 9 室</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2.5 text-[10px] text-slate-300">
+              <span>🚪 入口</span>
+              <span>⚔️ 怪物巢穴</span>
+              <span>👑 菁英戰</span>
+              <span>📜 機關事件</span>
+              <span>🏕️ 安全營地</span>
+              <span class="text-amber-300">🧭 頭目方位線索</span>
+              <span class="text-amber-300/80">❓ 迷霧未探</span>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <div id="campaign-map-layers" class="dungeon-parchment-canvas relative min-w-[920px] h-[390px] overflow-hidden"></div>
+          </div>
+
+          <div id="dungeon-current-room-panel" class="border border-amber-500/35 bg-slate-950/85 px-3.5 py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-3"></div>
+        </div>
+
+        <div id="campaign-party" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5"></div>
       </div>
-      <p class="text-[11px] text-slate-500 mt-2">已完成節點會標示勾選；只可前往目前路線相連的節點。</p>
     </div>
   </section>
 
   <!-- =========================================================
-       畫面三：14×12 Odd-R 六角格戰棋戰場
+       畫面三：風格 B 全螢幕復古像素 PC 戰棋 HUD（100vw × 100vh Zero-Scroll）
        ========================================================= -->
-  <section id="screen-battle" class="hidden flex-1 max-w-7xl w-full mx-auto px-2.5 sm:px-5 py-3 flex flex-col gap-3">
-    
-    <!-- 頂部先攻行動條 (Initiative Tracker) -->
-    <div class="fantasy-panel rounded-2xl p-2.5 sm:p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-      <div class="flex items-center gap-2 shrink-0">
-        <span class="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 font-bold text-xs">
-          第 <span id="round-number">1</span> 輪
-        </span>
-        <span class="text-xs text-slate-400 font-medium">先攻順序 (1d20+敏捷)：</span>
-      </div>
+  <section id="screen-battle" class="hidden game-screen battle-pc-stage relative overflow-hidden">
 
-      <div id="initiative-bar" class="flex-1 flex items-center gap-1.5 overflow-x-auto py-1">
-        <!-- 由 JS 渲染先攻條 -->
-      </div>
-
-      <div class="flex items-center gap-1.5 shrink-0">
-        <button id="btn-auto-resolve-toggle" type="button" onclick="toggleAutoResolveSimpleRolls()" title="無可介入反應／至聖斬／偷襲時自動結算擲骰，加快 6v6 戰鬥節奏" class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-bold shrink-0 transition whitespace-nowrap">
-          <i class="fa-solid fa-bolt mr-1"></i>自動結算：關
-        </button>
-        <button onclick="returnToPrep()" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-bold shrink-0 transition whitespace-nowrap">
-          <i class="fa-solid fa-rotate-left mr-1"></i>撤退重編
-        </button>
+    <!-- 中央全螢幕戰場（14×12 六角格棋盤，佔據視口核心 75–85%，支援等比例自動縮放與滾輪微調） -->
+    <div id="battle-board-viewport" class="battle-board-viewport">
+      <div id="battle-board-scroll" class="battle-board-zoom-container">
+        <div id="battle-board-stage" class="relative w-[760px]">
+          <div id="battle-board" class="hex-board w-full">
+            <!-- 14×12 Odd-R 六角格由 boardView.js 動態生成 -->
+          </div>
+          <svg id="board-path-overlay" class="board-path-overlay" aria-hidden="true"></svg>
+          <canvas id="battle-vfx-canvas" class="battle-vfx-canvas" aria-hidden="true"></canvas>
+          <div id="battle-vfx-text-layer" class="battle-vfx-text-layer" aria-hidden="true"></div>
+        </div>
       </div>
     </div>
 
-    <!-- 頂部橫向通欄：🎲 D20 擲骰與反應結算區 ＋ 最右側「結束本回合」按鈕 -->
-    <div id="d20-resolution-panel" class="fantasy-panel rounded-2xl border border-amber-400/40 bg-slate-950/90 px-3 py-2.5 transition">
-      <div class="flex flex-col lg:flex-row lg:items-center gap-3">
-        <div class="flex-1 min-w-0 flex flex-col gap-2">
-          <div class="flex flex-wrap items-center gap-3">
-            <div id="d20-die-box" class="w-12 h-12 rounded-xl bg-gradient-to-br from-amber-500/25 to-slate-900 border-2 border-amber-400/70 flex flex-col items-center justify-center shrink-0 shadow-inner">
-              <span id="d20-die-label" class="text-[9px] text-amber-300 font-bold tracking-wider">1D20</span>
-              <span id="d20-number" class="font-fantasy text-lg font-black text-white leading-none">--</span>
+    <!-- 左上角：浮動戰術預覽框（Floating Tactical Preview，固定尺寸絕不閃動、不遮擋點擊） -->
+    <div id="inspector-panel" class="hud-float hud-top-left retro-box retro-panel-navy p-2.5 text-xs overflow-y-auto">
+      <div class="h-full flex items-center text-slate-300 gap-2">
+        <i class="fa-solid fa-crosshairs text-amber-400 shrink-0"></i>
+        <span>懸停或點擊單位、石柱或持續地形，即時檢視 HP、AC、掩體與預估命中率。</span>
+      </div>
+    </div>
+
+    <!-- 正上方中央：浮動先攻行動條 ＋ 精簡戰術提示條 -->
+    <div id="hud-top-center" class="hud-float hud-top-center flex flex-col items-center gap-1.5 pointer-events-none">
+      <div class="retro-box retro-panel-navy px-2.5 py-1.5 flex items-center gap-2 max-w-[min(640px,calc(100vw-650px))] min-w-[340px] pointer-events-auto">
+        <span class="px-2 py-0.5 bg-amber-500/20 border border-amber-400/65 text-amber-200 font-mono-retro font-extrabold text-[11px] shrink-0">
+          第 <span id="round-number">1</span> 輪
+        </span>
+        <div id="initiative-bar" class="flex-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <!-- 由 hudView.js 渲染像素頭像先攻條 -->
+        </div>
+      </div>
+
+      <!-- 單行精簡戰術提示條 -->
+      <div id="board-hint-container" class="retro-hint-strip px-3 py-1 flex items-center gap-2 max-w-[min(640px,calc(100vw-640px))] pointer-events-auto">
+        <div id="board-hint" class="min-w-0 truncate text-amber-200 font-bold text-[11px]">
+          <i class="fa-solid fa-compass mr-1 text-amber-300"></i> 準備進入戰鬥...
+        </div>
+      </div>
+    </div>
+
+    <!-- 右上角：極簡復古像素方塊圖示工具列 -->
+    <div id="hud-top-tools" class="hud-float hud-top-right flex items-center gap-1.5">
+      <button id="btn-auto-resolve-toggle" type="button" onclick="toggleAutoResolveSimpleRolls()" title="無可介入反應時自動結算擲骰，加快戰鬥節奏" class="retro-icon-btn retro-icon-btn-wide gap-1 text-[11px] font-bold">
+        <i class="fa-solid fa-bolt"></i>
+        <span>自動</span>
+      </button>
+      <button id="btn-reset-view" type="button" onclick="resetBoardView()" title="重設戰場縮放視角（亦可用滑鼠滾輪縮放）" class="retro-icon-btn">
+        <i class="fa-solid fa-maximize"></i>
+      </button>
+      <button id="btn-battle-sound" type="button" onclick="toggleSound()" title="開關音效" class="retro-icon-btn retro-icon-active">
+        <i id="battle-sound-icon" class="fa-solid fa-volume-high"></i>
+      </button>
+      <button id="btn-battle-vfx" type="button" onclick="toggleVfx()" title="開關大地圖戰鬥特效 (VFX)" class="retro-icon-btn retro-icon-active">
+        <span aria-hidden="true">✨</span>
+      </button>
+      <button type="button" onclick="toggleClassCompendiumModal(true)" title="十二職業成長表" class="retro-icon-btn">
+        <i class="fa-solid fa-scroll"></i>
+      </button>
+      <button type="button" onclick="toggleRulesModal(true)" title="D&D 5e 規則書" class="retro-icon-btn">
+        <i class="fa-solid fa-book-open"></i>
+      </button>
+      <button type="button" onclick="togglePauseMenu(true)" title="系統選單 (ESC)" class="retro-icon-btn border-amber-400/75 text-amber-200">
+        <i class="fa-solid fa-gear"></i>
+      </button>
+    </div>
+
+    <!-- 中下方浮動：D20 擲骰與反應結算橫幅（待命時自動收起，擲骰／鎖定 AoE 時優雅浮現） -->
+    <div id="d20-resolution-panel" class="hud-float hud-d20-banner hidden retro-box retro-panel-navy px-3.5 py-2.5">
+      <div class="flex flex-col gap-2">
+        <div class="flex items-center gap-3">
+          <div id="d20-die-box" class="w-12 h-12 bg-gradient-to-br from-amber-500/25 to-slate-950 border-2 border-amber-400/80 flex flex-col items-center justify-center shrink-0 shadow-inner">
+            <span id="d20-die-label" class="font-mono-retro text-[9px] text-amber-300 font-extrabold tracking-wider">1D20</span>
+            <span id="d20-number" class="font-pixel text-base font-black text-white leading-none mt-0.5">--</span>
+          </div>
+          <div class="flex-1 min-w-0">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-[11px] font-black text-amber-300 flex items-center gap-1">
+                <i class="fa-solid fa-dice-d20"></i> D20 結算
+              </span>
+              <span id="d20-status-badge" class="text-[10px] font-bold px-1.5 py-0.5 bg-slate-800 text-slate-300">待命</span>
+              <span id="d20-title" class="text-xs font-bold text-amber-100 truncate">D20 擲骰就緒</span>
             </div>
-            <div class="flex-1 min-w-[200px]">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="text-[11px] font-black tracking-wide text-amber-300 flex items-center gap-1">
-                  <i class="fa-solid fa-dice-d20"></i> 🎲 D20 擲骰與反應結算區
-                </span>
-                <span id="d20-status-badge" class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400">待命</span>
-                <span id="d20-title" class="text-xs font-bold text-amber-200 break-words">D20 擲骰與反應結算就緒</span>
-              </div>
-              <div class="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 mt-0.5">
-                <span id="d20-formula" class="text-[11px] text-slate-300 break-words">敵我雙方所有攻擊檢定、豁免檢定與反應介入皆會暫停於此，由您確認後結算。</span>
-                <span id="d20-outcome" class="text-[11px] font-bold text-slate-400">長按任何技能按鈕可查看完整規則與作用幾何</span>
-              </div>
+            <div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 mt-0.5">
+              <span id="d20-formula" class="text-[11px] text-slate-200 break-words"></span>
+              <span id="d20-outcome" class="text-[11px] font-bold text-amber-200"></span>
             </div>
           </div>
-          <div id="d20-interventions" class="hidden pt-2 border-t border-slate-800/80 space-y-1.5"></div>
-          <div id="d20-confirm-row" class="hidden flex flex-wrap gap-2"></div>
+          <button id="btn-d20-dismiss-last" type="button" onclick="dismissIdleD20Banner()" title="收起上次擲骰結果" class="hidden shrink-0 w-7 h-7 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-400 text-xs flex items-center justify-center">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        <div id="d20-interventions" class="hidden pt-2 border-t border-slate-700/80 space-y-1.5"></div>
+        <div id="d20-confirm-row" class="hidden flex flex-wrap items-center gap-2"></div>
+      </div>
+    </div>
+
+    <!-- 底部復古三段式 PC 戰棋 HUD 停靠列 -->
+    <div id="hud-bottom-dock" class="hud-bottom-dock">
+
+      <!-- 左下方：當前行動者復古狀態盒（像素頭像、分段 HP 條、動作經濟光點燈號、職業資源） -->
+      <div id="active-unit-card" class="retro-box retro-panel-navy hud-unit-box p-2.5 flex flex-col justify-between gap-1.5">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div id="active-unit-badge" class="w-11 h-11 shrink-0 bg-slate-950 border-2 border-amber-300 flex items-center justify-center overflow-hidden shadow-inner">
+            <i class="fa-solid fa-shield-halved text-amber-300"></i>
+          </div>
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center justify-between gap-1">
+              <h3 id="active-unit-name" class="font-bold text-white text-xs xl:text-sm truncate">等待行動</h3>
+              <span id="active-unit-ac-badge" class="font-mono-retro text-[10px] px-1.5 py-0.5 bg-slate-950 border border-slate-500/80 text-sky-200 font-bold shrink-0">AC --</span>
+            </div>
+            <div class="flex items-center justify-between gap-1 text-[10px] text-slate-400">
+              <span id="active-unit-status" class="truncate">--</span>
+              <span id="active-unit-stats" class="font-mono-retro text-slate-300 shrink-0 hidden"></span>
+            </div>
+            <!-- 高對比 GBA 分段像素血條 -->
+            <div class="mt-1 flex items-center gap-1.5">
+              <div class="retro-hp-bar flex-1">
+                <div id="active-unit-hp-fill" class="retro-hp-fill pixel-hp-ally" style="width: 100%"></div>
+              </div>
+              <span id="active-unit-hp-text" class="font-mono-retro text-[10px] font-extrabold text-emerald-300 shrink-0">--/--</span>
+            </div>
+          </div>
         </div>
 
-        <div class="shrink-0 flex items-center justify-end lg:border-l lg:border-slate-800 lg:pl-3">
-          <button id="btn-end-turn" onclick="requestEndCurrentUnitTurn()" class="w-full lg:w-auto px-5 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 text-xs sm:text-sm font-black shadow-lg flex items-center justify-center gap-2 transition active:scale-95 whitespace-nowrap">
-            <span id="end-turn-label">結束本回合</span>
-            <i class="fa-solid fa-forward-step"></i>
+        <!-- 動作經濟光點燈號：🟢主要(圓) · 🟠附贈(三角) · 🟣反應(菱形) · 🔵移動格數 -->
+        <div class="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-700/70">
+          <div class="flex items-center gap-2">
+            <span id="econ-action" class="econ-pip-wrap" title="主要動作：可用">
+              <span class="econ-shape econ-circle econ-on-green"></span>
+              <span class="text-[10px] font-bold">主</span>
+            </span>
+            <span id="econ-bonus" class="econ-pip-wrap" title="附贈動作：可用">
+              <span class="econ-shape econ-triangle econ-on-orange"></span>
+              <span class="text-[10px] font-bold">附</span>
+            </span>
+            <span id="econ-reaction" class="econ-pip-wrap" title="反應動作：可用">
+              <span class="econ-shape econ-diamond econ-on-purple"></span>
+              <span class="text-[10px] font-bold">反</span>
+            </span>
+            <span id="econ-haste-action" class="hidden econ-pip-wrap text-cyan-300 font-black animate-pulse" title="加速術額外動作：可用">
+              ⚡<span class="text-[10px]">速</span>
+            </span>
+          </div>
+          <span id="econ-move" class="font-mono-retro text-[10px] px-1.5 py-0.5 bg-sky-950/80 border border-sky-400/55 text-sky-200 font-bold flex items-center gap-1" title="本回合剩餘移動力">
+            <span class="econ-shape econ-circle econ-on-blue !w-2 !h-2"></span>
+            <span>6/6</span>
+          </span>
+        </div>
+
+        <!-- 職業資源（法術位圓點、真氣、戰技骰、專注與專長狀態） -->
+        <div id="active-resources-bar" class="flex items-center gap-1 overflow-x-auto no-scrollbar text-[10px] min-h-[18px]"></div>
+      </div>
+
+      <!-- 正下方中央：經典 PC 遊戲底部技能快捷欄 Hotbar（含 4 分頁、1-9 熱鍵與向上彈出 Tooltip） -->
+      <div id="hotbar-panel" class="retro-box retro-panel-navy hud-hotbar-box p-2 flex flex-col gap-1.5 relative">
+        <!-- 向上彈出的復古技能說明卡 Tooltip -->
+        <div id="hotbar-tooltip" class="hidden hotbar-tooltip retro-box retro-panel-parchment p-2.5 text-xs pointer-events-none"></div>
+
+        <!-- 分頁籤與超魔／專長快速條 -->
+        <div class="flex items-center justify-between gap-2">
+          <div id="hotbar-tabs" class="flex items-center gap-1" role="tablist">
+            <button type="button" data-hotbar-tab="basic" onclick="selectHotbarTab('basic')" class="hotbar-tab hotbar-tab-active">基礎與武器</button>
+            <button type="button" data-hotbar-tab="class" onclick="selectHotbarTab('class')" class="hotbar-tab">職業能力</button>
+            <button type="button" data-hotbar-tab="spells" onclick="selectHotbarTab('spells')" class="hotbar-tab">戲法與法術</button>
+            <button type="button" data-hotbar-tab="items" onclick="selectHotbarTab('items')" class="hotbar-tab">道具與通用</button>
+          </div>
+          <div id="hotbar-context-bar" class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono-retro text-[9px] text-slate-400 hidden xl:inline shrink-0">[Tab] 切頁 · [1-9] 施放 · 右鍵詳情</span>
+          </div>
+        </div>
+
+        <!-- 方形復古技能快捷格（保留 #action-buttons-grid ID） -->
+        <div id="action-buttons-grid" class="hotbar-slots-row"></div>
+      </div>
+
+      <!-- 右下方：可收摺戰鬥日誌 ＋ 醒目結束回合／悔棋／旋轉按鈕 -->
+      <div id="hud-bottom-right" class="hud-right-box flex flex-col justify-end gap-1.5 relative">
+        <!-- 可展開／收摺半透明戰鬥日誌 -->
+        <div id="combat-log-shell" class="retro-box retro-panel-log combat-log-collapsed flex flex-col">
+          <div class="flex items-center justify-between px-2.5 py-1 border-b border-slate-700/80 shrink-0 bg-slate-950/80">
+            <span class="text-[10px] font-bold text-amber-300 flex items-center gap-1.5">
+              <i class="fa-solid fa-scroll"></i> 戰鬥紀錄
+            </span>
+            <button id="btn-toggle-log" type="button" onclick="toggleCombatLogExpand()" class="font-mono-retro text-[10px] px-1.5 py-0.5 bg-slate-900 hover:bg-slate-800 border border-amber-400/45 text-amber-200 font-bold transition">
+              📜 日誌 (L) ▲
+            </button>
+          </div>
+          <div id="combat-log-list" class="flex-1 min-h-0 overflow-y-auto px-2 py-1 space-y-1 text-[11px] leading-snug">
+            <!-- 戰鬥日誌動態插入 -->
+          </div>
+        </div>
+
+        <!-- 底部回合控制列 -->
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="btn-undo-move" type="button" onclick="undoPlayerMove()" disabled title="悔棋：還原未擲骰前的移動 (Z)" class="retro-ctrl-btn px-2.5 py-2 text-sky-200 disabled:opacity-35 disabled:cursor-not-allowed">
+            <i class="fa-solid fa-rotate-left"></i>
+            <span id="undo-move-label" class="font-mono-retro text-[11px]">悔棋(Z)</span>
+          </button>
+          <button id="btn-rotate-aoe" type="button" onclick="rotateAoeDirection()" title="旋轉範圍法術方向 (R)" class="hidden retro-ctrl-btn px-2.5 py-2 border-amber-400/80 text-amber-200">
+            🔄(R)
+          </button>
+          <button id="btn-end-turn" type="button" onclick="requestEndCurrentUnitTurn()" class="flex-1 retro-end-turn-btn px-3 py-2 font-black text-xs xl:text-sm flex items-center justify-center gap-1.5 transition active:scale-95 whitespace-nowrap">
+            <span id="end-turn-label">結束回合</span>
+            <span class="font-mono-retro text-[10px] opacity-85">(Space)</span>
+          </button>
+        </div>
+        <span id="turn-step-status" class="hidden"></span>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- =========================================================
+       ESC 系統暫停選單（Pause / System Modal）
+       ========================================================= -->
+  <div id="pause-menu-modal" class="hidden fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onclick="togglePauseMenu(false)">
+    <div class="retro-box retro-panel-navy w-full max-w-sm p-5 flex flex-col gap-2.5" onclick="event.stopPropagation()">
+      <div class="text-center pb-2.5 mb-1 border-b border-amber-500/35">
+        <span class="font-pixel text-[9px] text-amber-300/90 tracking-widest">SYSTEM MENU</span>
+        <h3 class="font-fantasy text-xl font-black text-white mt-1">系統暫停選單</h3>
+      </div>
+
+      <button type="button" onclick="togglePauseMenu(false)" class="retro-menu-btn retro-menu-btn-primary justify-center">
+        ▶ 繼續遊戲 (ESC)
+      </button>
+      <button type="button" onclick="toggleFullscreenMode()" class="retro-menu-btn">
+        <span>🖥️ 全螢幕切換</span>
+        <span class="font-mono-retro text-[10px] text-slate-400">FULLSCREEN</span>
+      </button>
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" onclick="toggleSound()" class="retro-menu-btn !py-2 !px-3 text-xs justify-between">
+          <span>🔊 音效</span>
+          <span data-sync-sound class="font-mono-retro text-amber-300">開</span>
+        </button>
+        <button type="button" onclick="toggleVfx()" class="retro-menu-btn !py-2 !px-3 text-xs justify-between">
+          <span>✨ 特效</span>
+          <span data-sync-vfx class="font-mono-retro text-amber-300">開</span>
+        </button>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" onclick="togglePauseMenu(false); toggleRulesModal(true)" class="retro-menu-btn !py-2 !px-3 text-xs justify-center">
+          📖 5e 規則書
+        </button>
+        <button type="button" onclick="togglePauseMenu(false); toggleClassCompendiumModal(true)" class="retro-menu-btn !py-2 !px-3 text-xs justify-center">
+          📜 職業成長表
+        </button>
+      </div>
+      <button type="button" onclick="showTitleScreen()" class="retro-menu-btn">
+        <span>🏰 返回主標題</span>
+        <span class="font-mono-retro text-[10px] text-slate-400">TITLE</span>
+      </button>
+      <button id="btn-pause-quit" data-desktop-only-quit type="button" onclick="quitDesktopGame()" class="retro-menu-btn retro-menu-btn-danger">
+        <span>✖ 離開遊戲</span>
+        <span class="font-mono-retro text-[10px] text-rose-300/80">QUIT</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       系統設定彈窗（System Settings Modal）
+       ========================================================= -->
+  <div id="system-settings-modal" class="hidden fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onclick="toggleSystemSettingsModal(false)">
+    <div class="retro-box retro-panel-navy w-full max-w-md p-5 flex flex-col gap-3" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between pb-2.5 border-b border-amber-500/35">
+        <div>
+          <span class="font-pixel text-[9px] text-amber-300 tracking-widest">OPTIONS</span>
+          <h3 class="font-fantasy text-xl font-black text-white mt-0.5">⚙ 系統設定</h3>
+        </div>
+        <button type="button" onclick="toggleSystemSettingsModal(false)" class="retro-icon-btn">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="space-y-2.5 text-sm">
+        <div class="flex items-center justify-between p-3 bg-slate-950/75 border border-slate-700/80">
+          <div>
+            <div class="font-bold text-white">🔊 遊戲音效</div>
+            <div class="text-[11px] text-slate-400">擲骰、命中、暴擊與治療合成音效</div>
+          </div>
+          <button type="button" onclick="toggleSound()" class="retro-btn-sm px-3 py-1.5 font-mono-retro text-amber-200">
+            <span data-sync-sound>開</span>
+          </button>
+        </div>
+
+        <div class="flex items-center justify-between p-3 bg-slate-950/75 border border-slate-700/80">
+          <div>
+            <div class="font-bold text-white">✨ 大地圖戰鬥特效（VFX）</div>
+            <div class="text-[11px] text-slate-400">像素火球爆炸、斬擊刀光、棋盤震動與粒子特效</div>
+          </div>
+          <button type="button" onclick="toggleVfx()" class="retro-btn-sm px-3 py-1.5 font-mono-retro text-amber-200">
+            <span data-sync-vfx>開</span>
+          </button>
+        </div>
+
+        <div class="flex items-center justify-between p-3 bg-slate-950/75 border border-slate-700/80">
+          <div>
+            <div class="font-bold text-white">🖥️ 全螢幕顯示</div>
+            <div id="settings-fullscreen-desc" class="text-[11px] text-slate-400">切換獨立全螢幕遊戲視窗</div>
+          </div>
+          <button type="button" onclick="toggleFullscreenMode()" class="retro-btn-sm px-3 py-1.5 text-sky-200 border-sky-400/50">
+            切換全螢幕
           </button>
         </div>
       </div>
+
+      <button type="button" onclick="toggleSystemSettingsModal(false)" class="retro-menu-btn retro-menu-btn-primary justify-center mt-1">
+        完成並返回
+      </button>
     </div>
-
-    <!-- 主戰場雙欄佈局：左側 14×12 六角格棋盤，右側角色技能與戰鬥資訊 -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
-      
-      <!-- 左側 7 欄：14×12 Odd-R 六角格戰棋地圖 -->
-      <div class="lg:col-span-7 flex flex-col gap-3 lg:sticky lg:top-3">
-        <div class="fantasy-panel rounded-2xl p-2.5 sm:p-4 flex flex-col items-center">
-          <div class="w-full flex flex-col gap-1.5 mb-2">
-            <div class="w-full flex items-center justify-between gap-2 text-[11px] text-slate-400 leading-none">
-              <span class="font-bold text-slate-300 shrink-0">14×12 六角格</span>
-              <span class="truncate text-right hidden sm:inline">1 格 = 5 呎 · 六方向等距 (1 格) · 石柱提供掩體 (+2/+5 AC)</span>
-              <button id="btn-toggle-board-zoom" type="button" onclick="toggleBoardZoom()" class="lg:hidden px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-bold transition whitespace-nowrap">
-                <i class="fa-solid fa-magnifying-glass-plus mr-1"></i>放大 1.5×
-              </button>
-            </div>
-            <div id="board-hint-container" class="w-full h-12 min-h-[48px] px-2.5 rounded-xl bg-slate-950/75 border border-amber-500/25 flex items-center justify-between gap-2 overflow-hidden">
-              <div id="board-hint" class="min-w-0 flex-1 text-amber-300 font-bold text-xs leading-snug line-clamp-2">
-                <i class="fa-solid fa-compass mr-1"></i> 準備進入戰鬥...
-              </div>
-              <button id="btn-rotate-aoe" type="button" onclick="rotateAoeDirection()" class="hidden shrink-0 px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/70 text-amber-200 text-[11px] font-black transition active:scale-95 whitespace-nowrap">
-                🔄 旋轉範圍方向 (R)
-              </button>
-            </div>
-          </div>
-
-          <div id="battle-board-scroll" class="w-full overflow-x-auto pb-1">
-            <div id="battle-board" class="hex-board w-full max-w-[720px] mx-auto rounded-xl">
-              <!-- 14×12 Odd-R 六角格由 JS 動態生成 -->
-            </div>
-          </div>
-
-          <!-- 手機版精簡快捷動作列（減少棋盤與技能區來回捲動） -->
-          <div id="mobile-quick-bar" class="lg:hidden w-full mt-2 pt-2 border-t border-slate-800/90 grid grid-cols-5 gap-1.5">
-            <button id="mq-move" type="button" onclick="selectActionMode('move')" class="px-1.5 py-2 rounded-xl bg-slate-900 border border-sky-500/40 text-sky-300 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 active:scale-95 transition">
-              <i class="fa-solid fa-shoe-prints text-xs"></i>
-              <span id="mq-move-label">移動</span>
-            </button>
-            <button id="mq-basic" type="button" onclick="selectActionMode('basic')" class="px-1.5 py-2 rounded-xl bg-slate-900 border border-rose-500/40 text-rose-300 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 active:scale-95 transition disabled:opacity-40">
-              <i class="fa-solid fa-khanda text-xs"></i>
-              <span>普攻</span>
-            </button>
-            <button id="mq-skills" type="button" onclick="scrollToBattleSection('active-unit-card')" class="px-1.5 py-2 rounded-xl bg-slate-900 border border-indigo-500/40 text-indigo-200 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 active:scale-95 transition">
-              <i class="fa-solid fa-wand-sparkles text-xs"></i>
-              <span>技能欄</span>
-            </button>
-            <button id="mq-undo" type="button" onclick="undoPlayerMove()" disabled class="px-1.5 py-2 rounded-xl bg-slate-900 border border-slate-600 text-sky-200 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 active:scale-95 transition disabled:opacity-35">
-              <i class="fa-solid fa-rotate-left text-xs"></i>
-              <span>悔棋</span>
-            </button>
-            <button id="mq-end" type="button" onclick="requestEndCurrentUnitTurn()" class="px-1.5 py-2 rounded-xl bg-slate-800 border border-amber-500/50 text-amber-200 text-[11px] font-black flex flex-col items-center justify-center gap-0.5 active:scale-95 transition">
-              <i class="fa-solid fa-forward-step text-xs"></i>
-              <span id="mq-end-label">結束</span>
-            </button>
-          </div>
-        </div>
-
-      </div>
-
-      <!-- 右側 5 欄：目標檢視器、當前行動角色控制面板與戰鬥日誌 -->
-      <div class="lg:col-span-5 flex flex-col gap-3">
-        <!-- 懸停／點擊目標單位、掩體與持續地形檢視器（固定高度防閃動） -->
-        <div id="inspector-panel" class="fantasy-panel rounded-2xl p-3 text-xs h-24 min-h-[96px] max-h-24 overflow-y-auto shrink-0">
-          <div class="h-full flex items-center text-slate-400 gap-1.5">
-            <i class="fa-solid fa-crosshairs text-amber-400 shrink-0"></i>
-            <span>懸停或點擊棋盤上的單位、障礙物或持續法術領域，可檢視體型、掩體與狀態剩餘輪數。</span>
-          </div>
-        </div>
-
-        <!-- 當前行動角色控制面板 -->
-        <div id="active-unit-card" class="fantasy-panel rounded-2xl p-3 sm:p-4">
-          <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-800">
-            <div class="flex items-center gap-2.5">
-              <div id="active-unit-badge" class="w-10 h-10 rounded-xl bg-amber-600 flex items-center justify-center text-white font-bold text-lg shadow">
-                <i class="fa-solid fa-shield-halved"></i>
-              </div>
-              <div>
-                <div class="flex items-center gap-2">
-                  <h3 id="active-unit-name" class="font-bold text-white text-sm sm:text-base">等待行動</h3>
-                  <span id="active-unit-status" class="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300"></span>
-                </div>
-                <p id="active-unit-stats" class="text-[11px] sm:text-xs text-slate-400">HP: --/-- · AC: --</p>
-              </div>
-            </div>
-
-            <!-- 動作經濟與悔棋控制 -->
-            <div class="flex flex-wrap items-center gap-1.5 text-xs">
-              <span id="econ-move" class="px-2 py-1 rounded-lg bg-sky-500/20 border border-sky-500/40 text-sky-300 font-bold">移動: 6/6</span>
-              <span id="econ-action" class="px-2 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold">主要動作: 可用</span>
-              <span id="econ-haste-action" class="hidden px-2 py-1 rounded-lg bg-cyan-500/25 border border-cyan-400 text-cyan-200 font-black animate-pulse">⚡ 加速額外動作: 可用</span>
-              <span id="econ-bonus" class="px-2 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 font-bold">附贈動作: 可用</span>
-              <span id="econ-reaction" class="px-2 py-1 rounded-lg bg-purple-500/20 border border-purple-500/40 text-purple-300 font-bold">反應: 可用</span>
-            </div>
-          </div>
-
-          <!-- 法術位、持續狀態剩餘輪數與資源條 -->
-          <div id="active-resources-bar" class="flex flex-wrap items-center gap-2 mb-3 text-xs"></div>
-
-          <!-- 分區分類行動技能與通用動作區 -->
-          <div id="action-buttons-grid" class="flex flex-col gap-2.5 mb-3 lg:max-h-[420px] lg:overflow-y-auto lg:pr-1"></div>
-
-          <!-- 底部功能列：悔棋與回合狀態 -->
-          <div class="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-800">
-            <div class="flex items-center gap-2">
-              <button id="btn-undo-move" onclick="undoPlayerMove()" disabled class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-600 text-sky-300 text-xs font-bold flex items-center gap-1.5 transition">
-                <i class="fa-solid fa-rotate-left"></i>
-                <span id="undo-move-label">悔棋（限未擲骰行動）</span>
-              </button>
-              <button type="button" onclick="scrollToBattleSection('battle-board-scroll')" class="lg:hidden px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/35 text-amber-200 text-xs font-bold flex items-center gap-1 transition whitespace-nowrap">
-                <i class="fa-solid fa-arrow-up"></i>回棋盤
-              </button>
-              <span id="turn-step-status" class="text-[11px] text-slate-400 hidden sm:inline"></span>
-            </div>
-          </div>
-        </div>
-
-        <!-- 即時戰鬥日誌 -->
-        <div class="fantasy-panel rounded-2xl p-3.5 flex flex-col h-[380px] lg:h-[440px]">
-          <div class="flex items-center justify-between pb-2 mb-2 border-b border-slate-800">
-            <span class="text-xs font-bold text-amber-300 flex items-center gap-1.5">
-              <i class="fa-solid fa-scroll"></i> D20 戰鬥與擲骰日誌
-            </span>
-            <span class="text-[11px] text-slate-500">即時判定紀錄</span>
-          </div>
-          <div id="combat-log-list" class="flex-1 overflow-y-auto space-y-1.5 pr-1 text-xs leading-relaxed">
-            <!-- 日誌動態插入 -->
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
+  </div>
 
   <!-- =========================================================
        勝負結算彈窗
        ========================================================= -->
   <div id="result-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="fantasy-panel max-w-lg w-full max-h-[90vh] overflow-y-auto rounded-2xl p-6 text-center border-2 border-amber-400/70">
-      <div id="result-icon" class="w-16 h-16 mx-auto rounded-2xl bg-amber-500/20 border border-amber-400 flex items-center justify-center text-3xl text-amber-300 mb-3">
+    <div class="retro-box retro-panel-navy max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 text-center">
+      <div id="result-icon" class="w-16 h-16 mx-auto bg-amber-500/20 border-2 border-amber-400 flex items-center justify-center text-3xl text-amber-300 mb-3">
         <i class="fa-solid fa-trophy"></i>
       </div>
       <h2 id="result-title" class="font-fantasy text-2xl font-black text-white mb-2">試煉勝利！</h2>
-      <p id="result-desc" class="text-sm text-slate-300 mb-5 leading-relaxed">你的冒險小隊成功擊潰了地牢中的哥布林大軍！</p>
+      <p id="result-desc" class="text-sm text-slate-300 mb-5 leading-relaxed">你的冒險小隊成功擊潰了地牢中的敵軍！</p>
       <div id="result-loot-choices" class="hidden text-left mb-4"></div>
       <div id="result-legacy-choices" class="hidden text-left mb-4"></div>
       <div class="flex gap-3 justify-center">
-        <button id="result-primary-button" onclick="claimCampaignReward()" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition">
+        <button id="result-primary-button" onclick="claimCampaignReward()" class="retro-menu-btn-primary px-4 py-2.5 font-bold text-sm transition">
           領取獎勵並返回路線圖
         </button>
-        <button id="result-secondary-button" onclick="returnToPrep()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-sm transition">
+        <button id="result-secondary-button" onclick="returnToPrep()" class="retro-btn-sm px-4 py-2.5 text-white font-bold text-sm transition">
           返回調整陣容
         </button>
       </div>
@@ -397,30 +667,30 @@
        黑市商人彈窗
        ========================================================= -->
   <div id="campaign-shop-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4" onclick="leaveCampaignShop()">
-    <div class="fantasy-panel max-w-4xl w-full max-h-[90vh] overflow-y-auto rounded-2xl p-4 sm:p-5 border border-emerald-400/50" onclick="event.stopPropagation()">
-      <div class="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-slate-800">
+    <div class="retro-box retro-panel-navy max-w-4xl w-full max-h-[90vh] overflow-y-auto p-4 sm:p-5" onclick="event.stopPropagation()">
+      <div class="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-slate-700">
         <div>
-          <span id="shop-act-badge" class="text-[11px] font-bold text-emerald-300">BLACK MARKET · ACT 1</span>
+          <span id="shop-act-badge" class="font-mono-retro text-[11px] font-bold text-emerald-300">BLACK MARKET · ACT 1</span>
           <h2 class="font-fantasy text-xl font-black text-white mt-1">黑市商人</h2>
         </div>
-        <span class="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 font-bold text-sm"><i class="fa-solid fa-coins mr-1.5"></i><span id="shop-gold">60</span> G</span>
+        <span class="px-3 py-1.5 bg-amber-500/15 border border-amber-400/50 text-amber-200 font-mono-retro font-bold text-sm"><i class="fa-solid fa-coins mr-1.5"></i><span id="shop-gold">60</span> G</span>
       </div>
       <div id="campaign-shop-content" class="space-y-4"></div>
-      <button type="button" onclick="leaveCampaignShop()" class="w-full mt-4 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-sm transition">離開商店並繼續</button>
+      <button type="button" onclick="leaveCampaignShop()" class="w-full mt-4 retro-menu-btn justify-center">離開商店並繼續</button>
     </div>
   </div>
 
   <!-- =========================================================
        十二職業 Lv.1–5 成長典籍全螢幕彈窗
        ========================================================= -->
-  <div id="class-compendium-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onclick="toggleClassCompendiumModal(false)">
-    <div class="fantasy-panel max-w-6xl w-full max-h-[92vh] flex flex-col rounded-2xl border border-indigo-400/55 overflow-hidden" onclick="event.stopPropagation()">
-      <div class="flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-slate-800 bg-slate-950/90 shrink-0">
+  <div id="class-compendium-modal" class="hidden fixed inset-0 z-[65] bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onclick="toggleClassCompendiumModal(false)">
+    <div class="retro-box retro-panel-navy max-w-6xl w-full max-h-[92vh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-slate-700 bg-slate-950/90 shrink-0">
         <div>
-          <span class="text-[11px] font-bold tracking-widest text-indigo-300">D&amp;D 5e (2014) · 07_ROSTER_DECISIONS VERIFIED</span>
+          <span class="font-mono-retro text-[11px] font-bold tracking-widest text-indigo-300">D&amp;D 5e (2014) · 07_ROSTER_DECISIONS VERIFIED</span>
           <h2 class="font-fantasy text-lg sm:text-xl font-black text-white mt-0.5">📖 十二職業 Lv.1–5 成長典籍</h2>
         </div>
-        <button type="button" onclick="toggleClassCompendiumModal(false)" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center transition">
+        <button type="button" onclick="toggleClassCompendiumModal(false)" class="retro-icon-btn">
           <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
@@ -431,33 +701,42 @@
   <!-- =========================================================
        隊伍通關升級結算頁面（Lv.3 ➔ Lv.4 / Lv.4 ➔ Lv.5）
        ========================================================= -->
-  <div id="level-up-modal" class="hidden fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-2 sm:p-4">
-    <div class="fantasy-panel max-w-6xl w-full max-h-[94vh] flex flex-col rounded-2xl border-2 border-amber-400/70 overflow-hidden" onclick="event.stopPropagation()">
-      <div class="flex items-start justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-slate-800 bg-slate-950/95 shrink-0">
+  <div id="level-up-modal" class="hidden fixed inset-0 z-[65] bg-black/90 backdrop-blur-md flex items-center justify-center p-2 sm:p-4">
+    <div class="retro-box retro-panel-navy max-w-6xl w-full max-h-[94vh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">
+      <div class="flex items-start justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-slate-700 bg-slate-950/95 shrink-0">
         <div>
-          <span id="level-up-badge" class="text-[11px] font-black tracking-widest text-amber-300">LEVEL UP · MILESTONE</span>
+          <span id="level-up-badge" class="font-mono-retro text-[11px] font-black tracking-widest text-amber-300">LEVEL UP · MILESTONE</span>
           <h2 id="level-up-title" class="font-fantasy text-lg sm:text-2xl font-black text-white mt-0.5">⬆️ 隊伍升級結算頁面</h2>
           <p id="level-up-subtitle" class="text-xs text-slate-400 mt-0.5">為每位英雄確認升級選項後即可踏入下一幕。</p>
         </div>
-        <span id="level-up-progress-badge" class="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-black shrink-0">0 / 4 已確認</span>
+        <span id="level-up-progress-badge" class="px-3 py-1.5 bg-amber-500/15 border border-amber-400/50 text-amber-200 font-mono-retro text-xs font-black shrink-0">0 / 4 已確認</span>
       </div>
       <div id="level-up-content" class="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4"></div>
-      <div id="level-up-footer" class="px-4 sm:px-6 py-3.5 border-t border-slate-800 bg-slate-950/95 flex flex-wrap items-center justify-between gap-3 shrink-0"></div>
+      <div id="level-up-footer" class="px-4 sm:px-6 py-3.5 border-t border-slate-700 bg-slate-950/95 flex flex-wrap items-center justify-between gap-3 shrink-0"></div>
     </div>
   </div>
 
   <!-- =========================================================
-       營地短休與整備彈窗（無次數上限 · 生命骰 / 職業資源 / 整備施法）
+       羊皮紙 DM 地城事件／戰前偵察／頭目大廳彈窗
+       ========================================================= -->
+  <div id="dungeon-event-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+    <div class="dungeon-event-card retro-box max-w-2xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-6 shadow-2xl" onclick="event.stopPropagation()">
+      <div id="dungeon-event-content"></div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       營地短休與整備彈窗（生命骰 / 職業資源 / 整備施法）
        ========================================================= -->
   <div id="campaign-camp-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-    <div class="fantasy-panel max-w-5xl w-full max-h-[92vh] overflow-y-auto rounded-2xl p-4 sm:p-5 border border-orange-400/55" onclick="event.stopPropagation()">
-      <div class="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-slate-800">
+    <div class="retro-box retro-panel-navy max-w-5xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-5" onclick="event.stopPropagation()">
+      <div class="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-slate-700">
         <div>
-          <span class="text-[11px] font-bold tracking-wider text-orange-300">CAMP SHORT REST &amp; PREPARATION · PHB p.186</span>
+          <span class="font-mono-retro text-[11px] font-bold tracking-wider text-orange-300">CAMP SHORT REST &amp; PREPARATION · PHB p.186</span>
           <h2 class="font-fantasy text-xl font-black text-white mt-1">⛺ 營地短休與整備</h2>
           <p class="text-[11px] text-slate-400 mt-0.5">無短休次數上限：可隨時喝藥水、施放整備法術、或花費生命骰回血（本次消耗至少 1 顆生命骰的英雄，結束短休時自動恢復所有短休職業資源）。</p>
         </div>
-        <button type="button" id="btn-camp-close-x" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 shrink-0">✕</button>
+        <button type="button" id="btn-camp-close-x" class="retro-icon-btn shrink-0">✕</button>
       </div>
       <div id="campaign-camp-content" class="space-y-4"></div>
     </div>
@@ -467,66 +746,66 @@
        遠征裝備與背包彈窗
        ========================================================= -->
   <div id="campaign-inventory-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="closeCampaignInventory()">
-    <div class="fantasy-panel max-w-4xl w-full max-h-[88vh] overflow-y-auto rounded-2xl p-5 border border-indigo-400/50" onclick="event.stopPropagation()">
-      <div class="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-slate-800">
+    <div class="retro-box retro-panel-navy max-w-4xl w-full max-h-[88vh] overflow-y-auto p-5" onclick="event.stopPropagation()">
+      <div class="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-slate-700">
         <div>
-          <span class="text-[11px] font-bold text-indigo-300">EXPEDITION INVENTORY</span>
+          <span class="font-mono-retro text-[11px] font-bold text-indigo-300">EXPEDITION INVENTORY</span>
           <h2 class="font-fantasy text-xl font-black text-white mt-1">裝備與背包</h2>
         </div>
-        <button type="button" onclick="closeCampaignInventory()" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300">✕</button>
+        <button type="button" onclick="closeCampaignInventory()" class="retro-icon-btn">✕</button>
       </div>
       <div id="campaign-inventory-content" class="space-y-4"></div>
     </div>
   </div>
 
   <!-- =========================================================
-       長按技能典籍詳情彈窗
+       長按／右鍵技能典籍詳情彈窗
        ========================================================= -->
-  <div id="skill-detail-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onclick="closeSkillDetailModal()">
-    <div class="fantasy-panel max-w-md w-full rounded-2xl p-5 border border-amber-400/60" onclick="event.stopPropagation()">
-      <div class="flex items-start justify-between gap-2 pb-3 mb-3 border-b border-slate-800">
+  <div id="skill-detail-modal" class="hidden fixed inset-0 z-[65] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onclick="closeSkillDetailModal()">
+    <div class="retro-box retro-panel-navy max-w-md w-full p-5" onclick="event.stopPropagation()">
+      <div class="flex items-start justify-between gap-2 pb-3 mb-3 border-b border-slate-700">
         <div>
-          <span id="sd-tag" class="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">技能典籍</span>
+          <span id="sd-tag" class="text-[11px] font-bold px-2 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-500/50">技能典籍</span>
           <h3 id="sd-name" class="text-lg font-black text-white mt-1">技能名稱</h3>
         </div>
-        <button onclick="closeSkillDetailModal()" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center">
+        <button onclick="closeSkillDetailModal()" class="retro-icon-btn">
           <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
       <div id="sd-meta" class="grid grid-cols-2 gap-2 text-xs mb-3"></div>
-      <p id="sd-desc" class="text-xs sm:text-sm text-slate-200 leading-relaxed bg-slate-950/80 p-3 rounded-xl border border-slate-800"></p>
+      <p id="sd-desc" class="text-xs sm:text-sm text-slate-200 leading-relaxed bg-slate-950/80 p-3 border border-slate-700"></p>
     </div>
   </div>
 
   <!-- =========================================================
        D&D 5e (2014) 規則說明書彈窗
        ========================================================= -->
-  <div id="rules-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="toggleRulesModal(false)">
-    <div class="fantasy-panel max-w-2xl w-full max-h-[85vh] overflow-y-auto rounded-2xl p-5 sm:p-6 border border-amber-400/60" onclick="event.stopPropagation()">
-      <div class="flex items-center justify-between pb-3 mb-4 border-b border-slate-800">
-        <h3 class="font-fantasy text-xl font-bold text-amber-400">D&D 5e (2014) 戰鬥規則摘要與棋盤抽象</h3>
-        <button onclick="toggleRulesModal(false)" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center">
+  <div id="rules-modal" class="hidden fixed inset-0 z-[65] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onclick="toggleRulesModal(false)">
+    <div class="retro-box retro-panel-navy max-w-2xl w-full max-h-[85vh] overflow-y-auto p-5 sm:p-6" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between pb-3 mb-4 border-b border-slate-700">
+        <h3 class="font-fantasy text-xl font-bold text-amber-300">D&amp;D 5e (2014) 戰鬥規則摘要與棋盤抽象</h3>
+        <button onclick="toggleRulesModal(false)" class="retro-icon-btn">
           <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
       <div class="space-y-3 text-xs sm:text-sm text-slate-300 leading-relaxed">
-        <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
+        <div class="p-3 bg-slate-950/75 border border-slate-700">
           <h4 class="font-bold text-amber-300 mb-1">1. 14×12 Odd-R 六角格比例尺與多格體型（1 格 = 5 呎）</h4>
           <p>戰場採 <b>14×12 Odd-R 六角格</b>（六方向等距，每格固定消耗 1 格移動力，無斜角誤差）。真實還原多格生物體型：<b>中型 1 格</b>、<b>大型 3 格</b>、<b>巨型 7 格</b>；錐形、立方體、方形、半徑與直線範圍均依六角座標精準投影。</p>
         </div>
-        <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
+        <div class="p-3 bg-slate-950/75 border border-slate-700">
           <h4 class="font-bold text-amber-300 mb-1">2. 動作經濟、倒地起立與 15 大標準狀態</h4>
           <p>每回合擁有對應種族／職業的移動力（預設 6 格／30 呎）、1 個主要動作、1 個附贈動作與每輪 1 個反應；若以附贈動作施放法術，同回合其他法術僅限施法時間為 1 個動作的戲法。<b>倒地（Prone）</b>站起身固定消耗<b>一半最大速度</b>（<code>Math.floor(速度/2)</code>，速度為 0 或剩餘移動不足則無法站起）；<b>束縛／擒抱</b>可消耗主要動作進行力量檢定掙脫；<b>目盲</b>無法指定超過 1 格之視覺目標法術，<b>沉默</b>區內無法施放言語（V）法術；相鄰 1 格隊友可用主要動作<b>搖醒</b>沉睡或催眠隊友。</p>
         </div>
-        <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
+        <div class="p-3 bg-slate-950/75 border border-slate-700">
           <h4 class="font-bold text-amber-300 mb-1">3. 專注維持、持續法術地形與環境互動</h4>
           <p>同時最多維持 1 個專注法術，受傷須過體質豁免（<code>DC = max(10, ⌊傷害/2⌋)</code>），失能或昏迷立即中斷。《月華之光》《匕首之雲》《靈體衛士》於首次進入或回合開始觸發；《熾焰法球》於 1 格內結束回合灼燒並可用附贈動作衝撞；《糾纏術》與《蛛網術》於施法當下即刻豁免並形成困難地形（《蛛網術》進入／開始回合續檢定，遇火焰即燃燒並對網內生物造成 <code>2d4</code> 火焰傷）。</p>
         </div>
-        <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
+        <div class="p-3 bg-slate-950/75 border border-slate-700">
           <h4 class="font-bold text-amber-300 mb-1">4. 借機攻擊、瀕死死亡豁免與三幕戰役系統</h4>
           <p>離開敵軍近戰觸及格（未撤離／非傳送）將觸發借機攻擊。冒險者跌至 <code>0 HP</code> 倒地瀕死，回合開始擲死亡豁免（10+ 成功、9− 失敗、自然 1 計 2 次失敗、自然 20 恢復 1 HP，3 成穩定、3 敗死亡）。遠征支援 <b>4 人／6 人編制</b>，全隊由 <b>Lv.3</b> 起步，每幕擊敗頭目長休並升級至 <b>Lv.4／Lv.5</b>（解鎖專長／屬性提升、3 環法術與額外攻擊），並可隨時於<b>營地無限次短休</b>消耗生命骰回血與重置短休資源。</p>
         </div>
-        <p class="text-[11px] text-slate-500">本遊戲完整對齊 D&D 5e (2014) PHB／DMG／MM 戰鬥模型，難度與人數規模會同步調整三幕敵軍編制與頭目陣容。</p>
+        <p class="text-[11px] text-slate-500">本遊戲完整對齊 D&amp;D 5e (2014) PHB／DMG／MM 戰鬥模型，難度與人數規模會同步調整三幕敵軍編制與頭目陣容。</p>
       </div>
     </div>
   </div>

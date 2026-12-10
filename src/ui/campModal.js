@@ -1,11 +1,13 @@
 /** 隨時營地短休與整備頁面（無次數上限 · 生命骰回血 / 短休職業資源 / 整備施法與藥水）。 */
 import {
+  adjustAlertness,
   campaignState,
   castCampArmorOfAgathys,
   castCampFindFamiliar,
   castCampMageArmor,
   completeCampShortRest,
   ensureMemberHitDice,
+  getAlertnessTier,
   getHeroCampSpellCapabilities,
   isHeroUnarmored,
   spendHeroHitDie,
@@ -110,17 +112,22 @@ export function finishCampShortRest() {
   }
   const summaries = completeCampShortRest(campSession.spentHitDice, campSession.recoverySlots);
   const totalDiceSpent = Object.values(campSession.spentHitDice).reduce((s, n) => s + n, 0);
+  let alertNote = '';
+  if (totalDiceSpent > 0) {
+    const alertRes = adjustAlertness(1);
+    alertNote = `（👁️ 地城警戒度 +1 ➔ ${alertRes.after}/6 ${alertRes.tier.shortLabel}）`;
+  }
   campSession = null;
   closeCampaignCampModal();
   if (onCampUpdatedCallback) onCampUpdatedCallback();
   if (summaries.length > 0) {
     playSfx('heal');
-    showToast(`⛺ 短休結束！${summaries.join('；')}`);
+    showToast(`⛺ 短休結束！${summaries.join('；')}${alertNote}`);
   } else if (totalDiceSpent > 0) {
     playSfx('heal');
-    showToast(`⛺ 短休結束（共花費 ${totalDiceSpent} 顆生命骰）。`);
+    showToast(`⛺ 短休結束（共花費 ${totalDiceSpent} 顆生命骰）${alertNote}。`);
   } else {
-    showToast('⛺ 已離開營地整備。');
+    showToast('⛺ 已離開安全室整備。');
   }
 }
 
@@ -336,13 +343,19 @@ export function renderCampModal() {
   }).join('');
 
   const totalSpent = Object.values(campSession.spentHitDice).reduce((s, n) => s + n, 0);
+  const alertTier = getAlertnessTier();
 
   container.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-orange-400/30 bg-orange-950/20 px-3 py-2 text-[11px]">
-      <div class="text-orange-200">
-        ${hasAliveBard
-          ? '🎵 隊伍中有吟遊詩人：每位英雄本次短休首次花費生命骰時，自動觸發<b>《休憩之歌》額外恢復 +1d6 HP</b>！'
-          : '🔥 營火休整：點擊「花費 1 顆生命骰」逐顆擲骰回血（即使滿血也可花費 1 顆以重置短休資源；邪術師可先施放《艾嘉西斯之鎧》再花生命骰回滿契約位）。'}
+      <div class="text-orange-200 space-y-0.5">
+        <div>
+          ${hasAliveBard
+            ? '🎵 隊伍中有吟遊詩人：每位英雄本次短休首次花費生命骰時，自動觸發<b>《休憩之歌》額外恢復 +1d6 HP</b>！'
+            : '🔥 安全室營火休整：點擊「花費 1 顆生命骰」逐顆擲骰回血（即使滿血也可花費 1 顆以重置短休資源）。'}
+        </div>
+        <div class="text-amber-300/90 text-[10px]">
+          👁️ <b>警戒提醒</b>：本次若有花費生命骰進行短休，結束時將使地城警戒度 <b>+1</b>（目前 <b>${alertTier.value}/6 ${alertTier.shortLabel}</b>）；僅喝藥水或整備施法不增加警戒度。
+        </div>
       </div>
       <div class="text-slate-300 shrink-0">
         藥水存量：治療 ×<b>${potionHealStock}</b> · 高等 ×<b>${potionGreaterStock}</b>${potionSuperiorStock > 0 ? ` · 超強 ×<b>${potionSuperiorStock}</b>` : ''}
@@ -367,7 +380,7 @@ export function renderCampModal() {
         本次已消耗生命骰：<b>${totalSpent}</b> 顆（幕間長休時將恢復各角色生命骰上限的一半，最少 1 顆）
       </span>
       <button type="button" id="btn-camp-finish" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-slate-950 font-black text-xs sm:text-sm shadow-lg transition active:scale-95">
-        ✅ 結束短休${totalSpent > 0 ? '並套用短休資源恢復' : '並返回路線圖'}
+        ✅ 結束短休${totalSpent > 0 ? '並套用恢復（警戒 +1）' : '並返回地城'}
       </button>
     </div>
   `;
